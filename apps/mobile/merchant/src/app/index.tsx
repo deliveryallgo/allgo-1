@@ -9,7 +9,8 @@ export default function Index() {
 
   useEffect(() => {
     let active = true;
-    void bootstrap().then((res) => {
+    async function init() {
+      const res = await bootstrap();
       if (!active) return;
       if (res.target === 'home') {
         setTarget('/(tabs)/dashboard');
@@ -18,7 +19,8 @@ export default function Index() {
       } else {
         setTarget('/(auth)/register');
       }
-    });
+    }
+    void init();
     return () => {
       active = false;
     };

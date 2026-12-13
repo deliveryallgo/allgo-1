@@ -10,6 +10,7 @@ import {
   BundleDeliveryCard,
   SegmentedControl,
   detectCurrentLocation,
+  formatPaiseAsInr,
   isValidGeoPoint,
   useToast,
 } from '@org/ui-mobile';
@@ -41,6 +42,7 @@ interface BundleOrderQuoteResponse {
   discountAmount: number;
   taxAmount: number;
   deliveryFee: number;
+  platformFee: number;
   extraStopCount: number;
   extraStopSurcharge: number;
   totalAmount: number;
@@ -66,16 +68,27 @@ interface BundleOrderQuoteResponse {
   }>;
 }
 
+interface WalletMineResponse {
+  balancePaise: number;
+  currency: string;
+}
+
+type BundlePaymentMethod = 'online' | 'wallet' | 'cod';
+
 export default function CustomerBundleCheckoutScreen() {
   const { showToast } = useToast();
-  const { identity, clearCachedStoreCart, runWithStoreOrderLock } = useSession();
+  const { identity, clearCachedStoreCart, clearAppliedOfferCode, runWithStoreOrderLock } =
+    useSession();
   const [stores, setStores] = useState<NearbyStoreResult[]>([]);
   const [activeCarts, setActiveCarts] = useState<ActiveStoreCartSummary[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [addresses, setAddresses] = useState<CustomerAddressSummary[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
-  const [paymentMethod, setPaymentMethod] = useState<'online' | 'cod'>('online');
+  const [paymentMethod, setPaymentMethod] = useState<BundlePaymentMethod>('online');
+  const [walletBalancePaise, setWalletBalancePaise] = useState<number | null>(null);
+  const [walletError, setWalletError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [quoting, setQuoting] = useState(false);
@@ -89,40 +102,70 @@ export default function CustomerBundleCheckoutScreen() {
   const rawLon = identity?.customerProfile?.defaultLongitude;
 
   const loadBundleData = useCallback(async () => {
-    const [addressList, cartList] = await Promise.all([
-      mobileCustomerApi.request<CustomerAddressSummary[]>('/customers/addresses').catch(() => []),
-      mobileCustomerApi.request<ActiveStoreCartSummary[]>('/cart/mine').catch(() => []),
-    ]);
-    setAddresses(addressList);
-    setActiveCarts(cartList);
-    setSelectedIds((prev) => (prev.length > 0 ? prev : cartList.slice(0, 3).map((c) => c.storeId)));
-    const preferred = addressList.find((a) => a.isDefault) ?? addressList[0];
-    if (preferred) setSelectedAddressId((prev) => prev ?? preferred.id);
+    setLoadError(null);
+    setWalletError(null);
+    try {
+      const [addressList, cartList, walletResult] = await Promise.all([
+        mobileCustomerApi.request<CustomerAddressSummary[]>('/customers/addresses'),
+        mobileCustomerApi.request<ActiveStoreCartSummary[]>('/cart/mine'),
+        mobileCustomerApi
+          .request<WalletMineResponse>('/wallet/mine')
+          .then((res) => ({ ok: true as const, res }))
+          .catch((err: unknown) => ({
+            ok: false as const,
+            message: err instanceof Error ? err.message : 'Unable to check wallet balance',
+          })),
+      ]);
 
-    let lat: number | null = isValidGeoPoint(rawLat, rawLon) ? (rawLat as number) : null;
-    let lon: number | null = isValidGeoPoint(rawLat, rawLon) ? (rawLon as number) : null;
-
-    if (
-      (lat === null || lon === null) &&
-      preferred &&
-      isValidGeoPoint(preferred.latitude, preferred.longitude)
-    ) {
-      lat = preferred.latitude;
-      lon = preferred.longitude;
-    }
-    if (lat === null || lon === null) {
-      const detected = await detectCurrentLocation();
-      if (detected) {
-        lat = detected.latitude;
-        lon = detected.longitude;
+      setAddresses(addressList);
+      setActiveCarts(cartList);
+      setSelectedIds((prev) =>
+        prev.length > 0 ? prev : cartList.slice(0, 3).map((c) => c.storeId),
+      );
+      const preferred = addressList.find((a) => a.isDefault) ?? addressList[0];
+      if (preferred) {
+        setSelectedAddressId((prev) =>
+          prev && addressList.some((a) => a.id === prev) ? prev : preferred.id,
+        );
       }
-    }
 
-    if (lat !== null && lon !== null) {
-      const storeList = await mobileCustomerApi
-        .request<NearbyStoreResult[]>(`/discovery/nearby?latitude=${lat}&longitude=${lon}`)
-        .catch(() => []);
-      setStores(storeList);
+      if (walletResult.ok) {
+        setWalletBalancePaise(walletResult.res.balancePaise);
+      } else {
+        setWalletError(walletResult.message);
+      }
+
+      let lat: number | null = isValidGeoPoint(rawLat, rawLon) ? (rawLat as number) : null;
+      let lon: number | null = isValidGeoPoint(rawLat, rawLon) ? (rawLon as number) : null;
+
+      if (
+        (lat === null || lon === null) &&
+        preferred &&
+        isValidGeoPoint(preferred.latitude, preferred.longitude)
+      ) {
+        lat = preferred.latitude;
+        lon = preferred.longitude;
+      }
+      if (lat === null || lon === null) {
+        const detected = await detectCurrentLocation();
+        if (detected) {
+          lat = detected.latitude;
+          lon = detected.longitude;
+        }
+      }
+
+      if (lat !== null && lon !== null) {
+        const storeResult = await mobileCustomerApi.request<{ items: NearbyStoreResult[] }>(
+          `/discovery/nearby?latitude=${lat}&longitude=${lon}`,
+        );
+        setStores(storeResult.items);
+      } else {
+        setStores([]);
+      }
+    } catch (err) {
+      setLoadError(
+        err instanceof Error ? err.message : 'Unable to load bundle checkout details',
+      );
     }
   }, [rawLat, rawLon]);
 
@@ -253,6 +296,35 @@ export default function CustomerBundleCheckoutScreen() {
     );
   }
 
+  if (loadError) {
+    return (
+      <View className="flex-1 justify-center bg-background p-4">
+        <AppEmptyState
+          title="Unable to load bundle checkout"
+          description={loadError}
+          action={
+            <Button
+              className="rounded-full"
+              onPress={() => {
+                setLoading(true);
+                void loadBundleData().finally(() => setLoading(false));
+              }}
+            >
+              <Button.Label>Retry</Button.Label>
+            </Button>
+          }
+        />
+      </View>
+    );
+  }
+
+  const requiredPaise = quote ? Math.round(quote.totalAmount * 100) : 0;
+  const walletInsufficient =
+    paymentMethod === 'wallet' &&
+    walletBalancePaise !== null &&
+    quote !== null &&
+    walletBalancePaise < requiredPaise;
+
   return (
     <ScrollView
       className="flex-1 bg-background"
@@ -276,7 +348,12 @@ export default function CustomerBundleCheckoutScreen() {
       {stores.length === 0 ? (
         <AppEmptyState
           title="No nearby stores found"
-          description="Add items to carts from 2 or more stores to bundle them into one delivery."
+          description="Set a delivery address and add items to carts from 2 or more stores to bundle them."
+          action={
+            <Button variant="secondary" className="rounded-full" onPress={() => router.push('/addresses')}>
+              <Button.Label>Choose Address</Button.Label>
+            </Button>
+          }
         />
       ) : (
         <View className="gap-2">
@@ -332,12 +409,46 @@ export default function CustomerBundleCheckoutScreen() {
         <Text className="text-base font-bold text-foreground">Payment Method</Text>
         <SegmentedControl
           value={paymentMethod}
-          onChange={(v) => setPaymentMethod(v as 'online' | 'cod')}
+          onChange={(v) => setPaymentMethod(v as BundlePaymentMethod)}
           options={[
             { value: 'online', label: 'Online' },
+            { value: 'wallet', label: 'Wallet' },
             { value: 'cod', label: 'Cash (COD)' },
           ]}
         />
+        {paymentMethod === 'wallet' ? (
+          <View className="rounded-2xl border border-border bg-surface p-3">
+            {walletBalancePaise !== null ? (
+              <View className="gap-1">
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-xs font-medium text-muted">AllGo Wallet Balance</Text>
+                  <Text className="text-sm font-extrabold text-accent">
+                    {formatPaiseAsInr(walletBalancePaise)}
+                  </Text>
+                </View>
+                {walletInsufficient ? (
+                  <Text className="text-xs font-semibold text-danger">
+                    Insufficient wallet balance for this bundle. Choose Online or Cash (COD).
+                  </Text>
+                ) : null}
+              </View>
+            ) : (
+              <View className="flex-row items-center justify-between gap-2">
+                <Text className="flex-1 text-xs text-danger">
+                  {walletError ?? 'Wallet balance unavailable'}
+                </Text>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="rounded-full"
+                  onPress={() => void loadBundleData()}
+                >
+                  <Button.Label>Retry</Button.Label>
+                </Button>
+              </View>
+            )}
+          </View>
+        ) : null}
       </View>
 
       <Text className="text-base font-bold text-foreground">Delivery Address</Text>
@@ -400,7 +511,13 @@ export default function CustomerBundleCheckoutScreen() {
                 </Text>
               </View>
               <View className="flex-row items-center justify-between">
-                <Text className="text-sm text-muted">Tax (5%)</Text>
+                <Text className="text-sm text-muted">Platform fee</Text>
+                <Text className="text-sm font-medium text-foreground">
+                  ₹{quote.platformFee.toFixed(2)}
+                </Text>
+              </View>
+              <View className="flex-row items-center justify-between">
+                <Text className="text-sm text-muted">Tax</Text>
                 <Text className="text-sm font-medium text-foreground">
                   ₹{quote.taxAmount.toFixed(2)}
                 </Text>
@@ -433,7 +550,8 @@ export default function CustomerBundleCheckoutScreen() {
           !quote ||
           !!quoteError ||
           orderedStops.length < 2 ||
-          !selectedAddressId
+          !selectedAddressId ||
+          walletInsufficient
         }
         onPress={async () => {
           if (!selectedAddressId || orderedStops.length < 2 || !quote) return;
@@ -464,6 +582,7 @@ export default function CustomerBundleCheckoutScreen() {
                 if (status === 'confirmed') {
                   for (const s of orderedStops) {
                     clearCachedStoreCart(s.id);
+                    clearAppliedOfferCode(s.id);
                   }
                 }
                 return status;
@@ -482,13 +601,18 @@ export default function CustomerBundleCheckoutScreen() {
                 tone: 'warning',
               });
             }
-            router.replace('/(tabs)/explore');
+            router.replace('/(tabs)/orders');
           } catch (err) {
             const apiErr = err as {
+              code?: string;
               statusCode?: number;
               details?: { code?: string; quote?: BundleOrderQuoteResponse };
             };
-            if (apiErr?.statusCode === 409 || apiErr?.details?.code === 'PRICE_CHANGED') {
+            if (
+              apiErr?.statusCode === 409 ||
+              apiErr?.code === 'PRICE_CHANGED' ||
+              apiErr?.details?.code === 'PRICE_CHANGED'
+            ) {
               if (apiErr.details?.quote) {
                 setQuote(apiErr.details.quote);
               } else {

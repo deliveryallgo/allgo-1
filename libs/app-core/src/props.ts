@@ -97,6 +97,7 @@ export interface CartLineItemProps {
 
 export interface PriceSummaryProps {
   summary: PriceSummaryData;
+  lines?: Array<{ label: string; amount: number }>;
   currency?: string;
 }
 

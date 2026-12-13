@@ -8,11 +8,11 @@ import {
   DriverInfoCard,
   SegmentedControl,
   detectCurrentLocation,
-  geocodeAddress,
   useLivePolling,
   useToast,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../lib/auth';
+import { searchCustomerAddresses } from '../../lib/geocoder';
 
 interface ParcelEstimateResponse {
   distanceKm: number;
@@ -45,7 +45,7 @@ const SIZE_OPTIONS: Array<{ key: ParcelSize; label: string }> = [
 ];
 
 async function geocodePlace(query: string): Promise<{ lat: number; lng: number } | null> {
-  const result = await geocodeAddress(query);
+  const [result] = await searchCustomerAddresses(query);
   return result ? { lat: result.latitude, lng: result.longitude } : null;
 }
 
@@ -393,22 +393,25 @@ export default function CustomerParcelScreen() {
                         text: 'Cancel Parcel',
                         style: 'destructive',
                         onPress: () => {
-                          setCancellingId(parcel.id);
-                          void mobileCustomerApi
-                            .request(`/parcels/${parcel.id}/cancel`, { method: 'POST' })
-                            .then(async () => {
+                          void (async () => {
+                            setCancellingId(parcel.id);
+                            try {
+                              await mobileCustomerApi.request(`/parcels/${parcel.id}/cancel`, {
+                                method: 'POST',
+                              });
                               showToast({ title: 'Parcel cancelled', tone: 'info' });
                               await loadParcels();
-                            })
-                            .catch((err) => {
+                            } catch (err) {
                               showToast({
                                 title: 'Cancel failed',
                                 description:
                                   err instanceof Error ? err.message : 'Unable to cancel parcel',
                                 tone: 'danger',
                               });
-                            })
-                            .finally(() => setCancellingId(null));
+                            } finally {
+                              setCancellingId(null);
+                            }
+                          })();
                         },
                       },
                     ]);

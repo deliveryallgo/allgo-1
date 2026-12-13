@@ -139,7 +139,7 @@ export class RealtimeService implements OnModuleDestroy {
             eventType: params.eventType,
             title: params.customerTitle,
             body: params.customerBody,
-            payload: { orderId: row.orderId, ...(params.payload ?? {}) },
+            payload: { orderId: row.orderId, ...params.payload },
             persist: params.persist,
           }),
         );
@@ -153,7 +153,7 @@ export class RealtimeService implements OnModuleDestroy {
             eventType: params.eventType,
             title: params.merchantTitle,
             body: params.merchantBody,
-            payload: { orderId: row.orderId, ...(params.payload ?? {}) },
+            payload: { orderId: row.orderId, ...params.payload },
             persist: params.persist,
           }),
         );
@@ -205,7 +205,7 @@ export class RealtimeService implements OnModuleDestroy {
               eventType: params.eventType,
               title: params.customerTitle,
               body: params.customerBody,
-              payload: { bundleId: params.bundleId, orderId: row.orderId, ...(params.payload ?? {}) },
+              payload: { bundleId: params.bundleId, orderId: row.orderId, ...params.payload },
               persist: params.persist,
             }),
           );
@@ -219,7 +219,7 @@ export class RealtimeService implements OnModuleDestroy {
               eventType: params.eventType,
               title: params.merchantTitle,
               body: params.merchantBody,
-              payload: { bundleId: params.bundleId, orderId: row.orderId, ...(params.payload ?? {}) },
+              payload: { bundleId: params.bundleId, orderId: row.orderId, ...params.payload },
               persist: params.persist,
             }),
           );
@@ -322,7 +322,7 @@ export class RealtimeService implements OnModuleDestroy {
             sound: 'default',
             title: input.title,
             body: input.body,
-            data: { eventType: input.eventType, ...(input.payload ?? {}) },
+            data: { eventType: input.eventType, ...input.payload },
           })),
         ),
       });

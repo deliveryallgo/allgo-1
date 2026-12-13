@@ -14,6 +14,10 @@ import { RidesModule } from '../rides/rides.module';
 import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
 import { UploadsModule } from '../uploads/uploads.module';
 import { UsersModule } from '../users/users.module';
+import { PlatformModule } from '../platform/platform.module';
+import { WalletModule } from '../wallet/wallet.module';
+import { SupportModule } from '../support/support.module';
+import { LocationsModule } from '../locations/locations.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 
@@ -32,6 +36,10 @@ import { AppService } from './app.service';
     NotificationsModule,
     AdminModule,
     UploadsModule,
+    PlatformModule,
+    WalletModule,
+    SupportModule,
+    LocationsModule,
   ],
   controllers: [AppController],
   providers: [AppService, { provide: APP_GUARD, useClass: ThrottlerGuard }],

@@ -21,12 +21,15 @@ import { APP_IDS, NOTIFICATION_CHANNELS, PLATFORM_ROLES } from '@org/constants';
 import {
   adminInvitations,
   and,
+  appConfig,
   auditLogs,
   brands,
+  contentPages,
   count,
   customerProfiles,
   desc,
   eq,
+  faqs,
   getDb,
   ilike,
   inArray,
@@ -34,8 +37,12 @@ import {
   merchantMembers,
   merchantPlans,
   mobilityPartnerProfiles,
+  offers,
   orders,
   or,
+  platformBanners,
+  pricingRules,
+  serviceCategories,
   partnerAvailability,
   partnerPayouts,
   partnerServiceCapabilities,
@@ -47,6 +54,8 @@ import {
   rideSafetyEvents,
   session,
   stores,
+  supportMessages,
+  supportTickets,
   user,
   userAppAccess,
 } from '@org/database';
@@ -55,11 +64,30 @@ import type { AuthenticatedIdentity } from '@org/types';
 import {
   acceptInvitationSchema,
   adminInviteSchema,
+  createPlatformBannerSchema,
+  createPlatformServiceSchema,
   paginationQuerySchema,
   processPayoutSchema,
+  updatePlatformBannerSchema,
+  updatePlatformServiceSchema,
+  upsertAppConfigSchema,
+  pricingServiceTypeSchema,
+  upsertPricingRuleSchema,
+  createPlatformCouponSchema,
+  updatePlatformCouponSchema,
+  createFaqSchema,
+  updateFaqSchema,
+  createContentPageSchema,
+  updateContentPageSchema,
+  createSupportMessageSchema,
+  updateSupportTicketSchema,
+  supportConfigSchema,
+  createCashbackCreditSchema,
 } from '@org/validation';
 import { fromNodeHeaders } from 'better-auth/node';
 import type { Request as ExpressRequest } from 'express';
+import { toMoneyString } from '@org/utils';
+import { WalletService } from '../wallet/wallet.service';
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { AuthGuard, CurrentIdentity, RequirePlatformPermission } from '../common/auth.guard';
@@ -124,6 +152,8 @@ const PAYOUT_ALLOWED_FROM: Record<'processing' | 'paid' | 'failed', string[]> = 
 @Controller('admin')
 @UseGuards(AuthGuard)
 export class AdminController {
+  constructor(private readonly walletService: WalletService) {}
+
   private isSuperAdmin(identity: AuthenticatedIdentity): boolean {
     return (
       identity.platformStaff?.role === PLATFORM_ROLES.SUPER_ADMIN ||
@@ -379,7 +409,9 @@ export class AdminController {
         (PLATFORM_ROLE_SET.has(body.role) || PLATFORM_ROLE_SET.has(existing.role ?? '')) &&
         !this.isSuperAdmin(identity)
       ) {
-        throw new ForbiddenException('Only a super_admin can assign or change platform staff roles');
+        throw new ForbiddenException(
+          'Only a super_admin can assign or change platform staff roles',
+        );
       }
     }
 
@@ -712,13 +744,13 @@ export class AdminController {
 
     const emailMatches = Boolean(
       identity.email &&
-        !identity.isPlaceholderEmail &&
-        identity.email.trim().toLowerCase() === inv.email.trim().toLowerCase(),
+      !identity.isPlaceholderEmail &&
+      identity.email.trim().toLowerCase() === inv.email.trim().toLowerCase(),
     );
     const phoneMatches = Boolean(
       inv.phoneNumber &&
-        identity.phoneNumber &&
-        identity.phoneNumber.trim() === inv.phoneNumber.trim(),
+      identity.phoneNumber &&
+      identity.phoneNumber.trim() === inv.phoneNumber.trim(),
     );
     if (!emailMatches && !phoneMatches) {
       throw new ForbiddenException(
@@ -921,6 +953,574 @@ export class AdminController {
   async listPlans() {
     const db = getDb();
     return db.select().from(merchantPlans);
+  }
+
+  @Get('services')
+  @RequirePlatformPermission('settings:read')
+  async listPlatformServices() {
+    return getDb().select().from(serviceCategories).orderBy(serviceCategories.sortOrder);
+  }
+
+  @Post('services')
+  @RequirePlatformPermission('settings:manage')
+  async createPlatformService(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(createPlatformServiceSchema))
+    body: z.infer<typeof createPlatformServiceSchema>,
+  ) {
+    const [service] = await getDb().insert(serviceCategories).values(body).returning();
+    await getDb()
+      .insert(auditLogs)
+      .values({
+        actorUserId: identity.userId,
+        action: 'service_category.created',
+        resourceType: 'service_category',
+        resourceId: service.id,
+        metadata: { slug: service.slug, serviceType: service.serviceType },
+      });
+    return service;
+  }
+
+  @Patch('services/:id')
+  @RequirePlatformPermission('settings:manage')
+  async updatePlatformService(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(updatePlatformServiceSchema))
+    body: z.infer<typeof updatePlatformServiceSchema>,
+  ) {
+    if (Object.keys(body).length === 0) {
+      throw new BadRequestException('At least one service field is required');
+    }
+    const [service] = await getDb()
+      .update(serviceCategories)
+      .set({ ...body, updatedAt: new Date() })
+      .where(eq(serviceCategories.id, id))
+      .returning();
+    if (!service) throw new NotFoundException('Service category not found');
+    await getDb()
+      .insert(auditLogs)
+      .values({
+        actorUserId: identity.userId,
+        action: 'service_category.updated',
+        resourceType: 'service_category',
+        resourceId: id,
+        metadata: { changes: body },
+      });
+    return service;
+  }
+
+  @Delete('services/:id')
+  @RequirePlatformPermission('settings:manage')
+  async disablePlatformService(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const [service] = await getDb()
+      .update(serviceCategories)
+      .set({ status: 'disabled', updatedAt: new Date() })
+      .where(eq(serviceCategories.id, id))
+      .returning();
+    if (!service) throw new NotFoundException('Service category not found');
+    await getDb()
+      .insert(auditLogs)
+      .values({
+        actorUserId: identity.userId,
+        action: 'service_category.disabled',
+        resourceType: 'service_category',
+        resourceId: id,
+        metadata: { slug: service.slug },
+      });
+    return { disabled: true };
+  }
+
+  @Get('banners')
+  @RequirePlatformPermission('settings:read')
+  async listPlatformBanners() {
+    return getDb().select().from(platformBanners).orderBy(platformBanners.sortOrder);
+  }
+
+  @Post('banners')
+  @RequirePlatformPermission('settings:manage')
+  async createPlatformBanner(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(createPlatformBannerSchema))
+    body: z.infer<typeof createPlatformBannerSchema>,
+  ) {
+    const [banner] = await getDb()
+      .insert(platformBanners)
+      .values({
+        ...body,
+        startsAt: body.startsAt ? new Date(body.startsAt) : null,
+        endsAt: body.endsAt ? new Date(body.endsAt) : null,
+      })
+      .returning();
+    await getDb()
+      .insert(auditLogs)
+      .values({
+        actorUserId: identity.userId,
+        action: 'platform_banner.created',
+        resourceType: 'platform_banner',
+        resourceId: banner.id,
+        metadata: { placement: banner.placement },
+      });
+    return banner;
+  }
+
+  @Patch('banners/:id')
+  @RequirePlatformPermission('settings:manage')
+  async updatePlatformBanner(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(updatePlatformBannerSchema))
+    body: z.infer<typeof updatePlatformBannerSchema>,
+  ) {
+    if (Object.keys(body).length === 0) {
+      throw new BadRequestException('At least one banner field is required');
+    }
+    const { startsAt, endsAt, ...rest } = body;
+    const [banner] = await getDb()
+      .update(platformBanners)
+      .set({
+        ...rest,
+        ...(startsAt !== undefined ? { startsAt: startsAt ? new Date(startsAt) : null } : {}),
+        ...(endsAt !== undefined ? { endsAt: endsAt ? new Date(endsAt) : null } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(platformBanners.id, id))
+      .returning();
+    if (!banner) throw new NotFoundException('Platform banner not found');
+    await getDb()
+      .insert(auditLogs)
+      .values({
+        actorUserId: identity.userId,
+        action: 'platform_banner.updated',
+        resourceType: 'platform_banner',
+        resourceId: id,
+        metadata: { changes: body },
+      });
+    return banner;
+  }
+
+  @Delete('banners/:id')
+  @RequirePlatformPermission('settings:manage')
+  async deactivatePlatformBanner(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const [banner] = await getDb()
+      .update(platformBanners)
+      .set({ isActive: false, updatedAt: new Date() })
+      .where(eq(platformBanners.id, id))
+      .returning();
+    if (!banner) throw new NotFoundException('Platform banner not found');
+    await getDb()
+      .insert(auditLogs)
+      .values({
+        actorUserId: identity.userId,
+        action: 'platform_banner.deactivated',
+        resourceType: 'platform_banner',
+        resourceId: id,
+        metadata: { title: banner.title },
+      });
+    return { deactivated: true };
+  }
+
+  @Get('app-config')
+  @RequirePlatformPermission('settings:read')
+  async listAppConfig() {
+    return getDb().select().from(appConfig);
+  }
+
+  @Put('app-config/:key')
+  @RequirePlatformPermission('settings:manage')
+  async upsertAppConfig(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('key') key: string,
+    @Body(new ZodValidationPipe(upsertAppConfigSchema))
+    body: z.infer<typeof upsertAppConfigSchema>,
+  ) {
+    if (key !== 'onboardingSlides' && key !== 'support_config') {
+      throw new BadRequestException('Unsupported public app-config key');
+    }
+    const configValue = key === 'support_config' ? supportConfigSchema.parse(body.value) : body.value;
+    const [config] = await getDb()
+      .insert(appConfig)
+      .values({ key, value: configValue })
+      .onConflictDoUpdate({
+        target: appConfig.key,
+        set: { value: configValue, updatedAt: new Date() },
+      })
+      .returning();
+    await getDb().insert(auditLogs).values({
+      actorUserId: identity.userId,
+      action: 'app_config.upserted',
+      resourceType: 'app_config',
+      resourceId: key,
+      metadata: {},
+    });
+    return config;
+  }
+
+  @Get('pricing-rules')
+  @RequirePlatformPermission('settings:read')
+  async listPricingRules() {
+    return getDb().select().from(pricingRules).orderBy(pricingRules.serviceType);
+  }
+
+  @Post('wallets/:userId/cashback')
+  @RequirePlatformPermission('finance:manage')
+  async creditCustomerCashback(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('userId') userId: string,
+    @Body(new ZodValidationPipe(createCashbackCreditSchema))
+    body: z.infer<typeof createCashbackCreditSchema>,
+  ) {
+    const [target] = await getDb()
+      .select({ id: customerProfiles.id })
+      .from(customerProfiles)
+      .where(eq(customerProfiles.userId, userId))
+      .limit(1);
+    if (!target) throw new NotFoundException('Customer account not found');
+    const entry = await this.walletService.creditUser({
+      userId,
+      amountPaise: body.amountPaise,
+      type: 'credit_cashback',
+      idempotencyKey: body.idempotencyKey,
+      description: body.description,
+      referenceType: body.referenceType,
+      referenceId: body.referenceId,
+    });
+    await getDb().insert(auditLogs).values({
+      actorUserId: identity.userId,
+      action: 'wallet.cashback_credited',
+      resourceType: 'wallet_ledger',
+      resourceId: entry.id,
+      metadata: { userId, amountPaise: body.amountPaise, idempotencyKey: body.idempotencyKey },
+    });
+    return entry;
+  }
+
+  @Get('coupons')
+  @RequirePlatformPermission('settings:read')
+  async listPlatformCoupons() {
+    return getDb().select().from(offers).where(eq(offers.scope, 'platform')).orderBy(desc(offers.createdAt));
+  }
+
+  @Post('coupons')
+  @RequirePlatformPermission('settings:manage')
+  async createPlatformCoupon(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(createPlatformCouponSchema))
+    body: z.infer<typeof createPlatformCouponSchema>,
+  ) {
+    const [existing] = await getDb()
+      .select({ id: offers.id })
+      .from(offers)
+      .where(and(eq(offers.scope, 'platform'), eq(offers.code, body.code)))
+      .limit(1);
+    if (existing) throw new BadRequestException('Platform coupon code is already in use');
+    const [offer] = await getDb()
+      .insert(offers)
+      .values({
+        storeId: null,
+        scope: 'platform',
+        title: body.title,
+        code: body.code.toUpperCase(),
+        discountType: body.discountType,
+        discountValue: toMoneyString(body.discountValue),
+        minOrderAmount: body.minOrderAmount === undefined ? null : toMoneyString(body.minOrderAmount),
+        maxRedemptions: body.maxRedemptions ?? null,
+        maxRedemptionsPerCustomer: body.maxRedemptionsPerCustomer ?? null,
+        startsAt: new Date(body.startsAt),
+        endsAt: new Date(body.endsAt),
+        isActive: body.isActive,
+      })
+      .returning();
+    await getDb().insert(auditLogs).values({
+      actorUserId: identity.userId,
+      action: 'platform_coupon.created',
+      resourceType: 'offer',
+      resourceId: offer.id,
+      metadata: { code: offer.code },
+    });
+    return offer;
+  }
+
+  @Patch('coupons/:id')
+  @RequirePlatformPermission('settings:manage')
+  async updatePlatformCoupon(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(updatePlatformCouponSchema))
+    body: z.infer<typeof updatePlatformCouponSchema>,
+  ) {
+    if (Object.keys(body).length === 0) throw new BadRequestException('Coupon changes are required');
+    const [current] = await getDb().select().from(offers).where(and(eq(offers.id, id), eq(offers.scope, 'platform'))).limit(1);
+    if (!current) throw new NotFoundException('Platform coupon not found');
+    const normalizedCode = body.code?.toUpperCase();
+    if (normalizedCode && normalizedCode !== current.code) {
+      const [conflict] = await getDb().select({ id: offers.id }).from(offers)
+        .where(and(eq(offers.scope, 'platform'), eq(offers.code, normalizedCode))).limit(1);
+      if (conflict) throw new BadRequestException('Platform coupon code is already in use');
+    }
+    const { code: _code, discountValue, minOrderAmount, startsAt, endsAt, ...rest } = body;
+    const [offer] = await getDb()
+      .update(offers)
+      .set({
+        ...rest,
+        ...(normalizedCode ? { code: normalizedCode } : {}),
+        ...(discountValue !== undefined ? { discountValue: toMoneyString(discountValue) } : {}),
+        ...(minOrderAmount !== undefined
+          ? { minOrderAmount: minOrderAmount === null ? null : toMoneyString(minOrderAmount) }
+          : {}),
+        ...(startsAt !== undefined ? { startsAt: new Date(startsAt) } : {}),
+        ...(endsAt !== undefined ? { endsAt: new Date(endsAt) } : {}),
+      })
+      .where(and(eq(offers.id, id), eq(offers.scope, 'platform')))
+      .returning();
+    await getDb().insert(auditLogs).values({
+      actorUserId: identity.userId,
+      action: 'platform_coupon.updated',
+      resourceType: 'offer',
+      resourceId: id,
+      metadata: { changes: body },
+    });
+    return offer;
+  }
+
+  @Delete('coupons/:id')
+  @RequirePlatformPermission('settings:manage')
+  async deactivatePlatformCoupon(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const [offer] = await getDb()
+      .update(offers)
+      .set({ isActive: false })
+      .where(and(eq(offers.id, id), eq(offers.scope, 'platform')))
+      .returning();
+    if (!offer) throw new NotFoundException('Platform coupon not found');
+    await getDb().insert(auditLogs).values({
+      actorUserId: identity.userId,
+      action: 'platform_coupon.deactivated',
+      resourceType: 'offer',
+      resourceId: id,
+      metadata: { code: offer.code },
+    });
+    return { deactivated: true };
+  }
+
+  @Get('faqs')
+  @RequirePlatformPermission('content:moderate')
+  async listFaqs() {
+    return getDb().select().from(faqs).orderBy(faqs.sortOrder);
+  }
+
+  @Post('faqs')
+  @RequirePlatformPermission('content:moderate')
+  async createFaq(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(createFaqSchema)) body: z.infer<typeof createFaqSchema>,
+  ) {
+    const [faq] = await getDb().insert(faqs).values(body).returning();
+    await getDb().insert(auditLogs).values({
+      actorUserId: identity.userId,
+      action: 'faq.created',
+      resourceType: 'faq',
+      resourceId: faq.id,
+      metadata: {},
+    });
+    return faq;
+  }
+
+  @Patch('faqs/:id')
+  @RequirePlatformPermission('content:moderate')
+  async updateFaq(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(updateFaqSchema)) body: z.infer<typeof updateFaqSchema>,
+  ) {
+    if (Object.keys(body).length === 0) throw new BadRequestException('FAQ changes are required');
+    const [faq] = await getDb().update(faqs).set(body).where(eq(faqs.id, id)).returning();
+    if (!faq) throw new NotFoundException('FAQ not found');
+    await getDb().insert(auditLogs).values({
+      actorUserId: identity.userId,
+      action: 'faq.updated',
+      resourceType: 'faq',
+      resourceId: id,
+      metadata: { changes: body },
+    });
+    return faq;
+  }
+
+  @Delete('faqs/:id')
+  @RequirePlatformPermission('content:moderate')
+  async deleteFaq(@CurrentIdentity() identity: AuthenticatedIdentity, @Param('id', ParseUUIDPipe) id: string) {
+    const [faq] = await getDb().delete(faqs).where(eq(faqs.id, id)).returning();
+    if (!faq) throw new NotFoundException('FAQ not found');
+    await getDb().insert(auditLogs).values({
+      actorUserId: identity.userId,
+      action: 'faq.deleted',
+      resourceType: 'faq',
+      resourceId: id,
+      metadata: {},
+    });
+    return { deleted: true };
+  }
+
+  @Get('content-pages')
+  @RequirePlatformPermission('content:moderate')
+  async listContentPages() {
+    return getDb().select().from(contentPages).orderBy(contentPages.slug);
+  }
+
+  @Post('content-pages')
+  @RequirePlatformPermission('content:moderate')
+  async createContentPage(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(createContentPageSchema))
+    body: z.infer<typeof createContentPageSchema>,
+  ) {
+    const [page] = await getDb().insert(contentPages).values(body).returning();
+    await getDb().insert(auditLogs).values({
+      actorUserId: identity.userId,
+      action: 'content_page.created',
+      resourceType: 'content_page',
+      resourceId: page.id,
+      metadata: { slug: page.slug },
+    });
+    return page;
+  }
+
+  @Patch('content-pages/:id')
+  @RequirePlatformPermission('content:moderate')
+  async updateContentPage(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(updateContentPageSchema))
+    body: z.infer<typeof updateContentPageSchema>,
+  ) {
+    if (Object.keys(body).length === 0) throw new BadRequestException('Page changes are required');
+    const [page] = await getDb()
+      .update(contentPages)
+      .set({ ...body, updatedAt: new Date() })
+      .where(eq(contentPages.id, id))
+      .returning();
+    if (!page) throw new NotFoundException('Content page not found');
+    await getDb().insert(auditLogs).values({
+      actorUserId: identity.userId,
+      action: 'content_page.updated',
+      resourceType: 'content_page',
+      resourceId: id,
+      metadata: { slug: page.slug },
+    });
+    return page;
+  }
+
+  @Delete('content-pages/:id')
+  @RequirePlatformPermission('content:moderate')
+  async deleteContentPage(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const [page] = await getDb().delete(contentPages).where(eq(contentPages.id, id)).returning();
+    if (!page) throw new NotFoundException('Content page not found');
+    await getDb().insert(auditLogs).values({
+      actorUserId: identity.userId,
+      action: 'content_page.deleted',
+      resourceType: 'content_page',
+      resourceId: id,
+      metadata: { slug: page.slug },
+    });
+    return { deleted: true };
+  }
+
+  @Get('support/tickets')
+  @RequirePlatformPermission('orders:read')
+  async listSupportTickets() {
+    return getDb().select().from(supportTickets).orderBy(desc(supportTickets.updatedAt)).limit(100);
+  }
+
+  @Patch('support/tickets/:id')
+  @RequirePlatformPermission('orders:manage')
+  async updateSupportTicket(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(updateSupportTicketSchema))
+    body: z.infer<typeof updateSupportTicketSchema>,
+  ) {
+    const [ticket] = await getDb()
+      .update(supportTickets)
+      .set({ status: body.status, updatedAt: new Date() })
+      .where(eq(supportTickets.id, id))
+      .returning();
+    if (!ticket) throw new NotFoundException('Support ticket not found');
+    await getDb().insert(auditLogs).values({
+      actorUserId: identity.userId,
+      action: 'support_ticket.status_changed',
+      resourceType: 'support_ticket',
+      resourceId: id,
+      metadata: { status: body.status },
+    });
+    return ticket;
+  }
+
+  @Post('support/tickets/:id/messages')
+  @RequirePlatformPermission('orders:manage')
+  async replyToSupportTicket(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(createSupportMessageSchema))
+    body: z.infer<typeof createSupportMessageSchema>,
+  ) {
+    const [ticket] = await getDb().select().from(supportTickets).where(eq(supportTickets.id, id)).limit(1);
+    if (!ticket) throw new NotFoundException('Support ticket not found');
+    const [message] = await getDb().transaction(async (tx) => {
+      const inserted = await tx.insert(supportMessages).values({
+        ticketId: id,
+        senderId: identity.userId,
+        senderRole: 'support',
+        body: body.body,
+      }).returning();
+      await tx.update(supportTickets)
+        .set({ status: 'in_progress', updatedAt: new Date() })
+        .where(eq(supportTickets.id, id));
+      return inserted;
+    });
+    return message;
+  }
+
+  @Put('pricing-rules/:serviceType')
+  @RequirePlatformPermission('settings:manage')
+  async upsertPricingRule(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('serviceType') serviceType: string,
+    @Body(new ZodValidationPipe(upsertPricingRuleSchema))
+    body: z.infer<typeof upsertPricingRuleSchema>,
+  ) {
+    const parsedServiceType = pricingServiceTypeSchema.safeParse(serviceType);
+    if (!parsedServiceType.success) {
+      throw new BadRequestException('Unsupported pricing service type');
+    }
+    const [rule] = await getDb()
+      .insert(pricingRules)
+      .values({ serviceType: parsedServiceType.data, ...body })
+      .onConflictDoUpdate({
+        target: pricingRules.serviceType,
+        set: { ...body, updatedAt: new Date() },
+      })
+      .returning();
+    await getDb()
+      .insert(auditLogs)
+      .values({
+        actorUserId: identity.userId,
+        action: 'pricing_rule.upserted',
+        resourceType: 'pricing_rule',
+        resourceId: rule.id,
+        metadata: { serviceType: rule.serviceType },
+      });
+    return rule;
   }
 
   @Get('settings')

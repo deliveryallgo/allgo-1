@@ -281,6 +281,7 @@ export class PartnersController {
         .where(eq(deliveryJobs.partnerId, partnerId))
         .limit(10);
 
+      const notifyTasks: Promise<void>[] = [];
       for (const job of activeJobs) {
         if (
           job.status === DELIVERY_JOB_STATUSES.ACCEPTED ||
@@ -295,30 +296,35 @@ export class PartnersController {
             updatedAt: new Date().toISOString(),
           };
           if (job.orderId) {
-            await this.realtime.notifyOrderParties({
-              orderId: job.orderId,
-              eventType: 'driver.location_updated',
-              customerTitle: 'Driver Location Updated',
-              customerBody: 'Live location updated',
-              merchantTitle: 'Driver Location Updated',
-              merchantBody: 'Live location updated',
-              payload,
-              persist: false,
-            });
+            notifyTasks.push(
+              this.realtime.notifyOrderParties({
+                orderId: job.orderId,
+                eventType: 'driver.location_updated',
+                customerTitle: 'Driver Location Updated',
+                customerBody: 'Live location updated',
+                merchantTitle: 'Driver Location Updated',
+                merchantBody: 'Live location updated',
+                payload,
+                persist: false,
+              }),
+            );
           } else if (job.bundleId) {
-            await this.realtime.notifyBundleParties({
-              bundleId: job.bundleId,
-              eventType: 'driver.location_updated',
-              customerTitle: 'Driver Location Updated',
-              customerBody: 'Live location updated',
-              merchantTitle: 'Driver Location Updated',
-              merchantBody: 'Live location updated',
-              payload,
-              persist: false,
-            });
+            notifyTasks.push(
+              this.realtime.notifyBundleParties({
+                bundleId: job.bundleId,
+                eventType: 'driver.location_updated',
+                customerTitle: 'Driver Location Updated',
+                customerBody: 'Live location updated',
+                merchantTitle: 'Driver Location Updated',
+                merchantBody: 'Live location updated',
+                payload,
+                persist: false,
+              }),
+            );
           }
         }
       }
+      await Promise.all(notifyTasks);
 
       const activeTrips = await db
         .select({
@@ -996,12 +1002,13 @@ export class PartnersController {
       .where(eq(deliveryStops.deliveryJobId, job.id))
       .orderBy(asc(deliveryStops.sequence));
 
-    return rows.map(({ stop, storeName }) => ({
-      ...stop,
-      stopSequence: stop.sequence,
-      storeName: storeName ?? stop.addressLabel,
-      orderType: stop.stopType,
-    }));
+    return rows.map(({ stop, storeName }) =>
+      Object.assign({}, stop, {
+        stopSequence: stop.sequence,
+        storeName: storeName ?? stop.addressLabel,
+        orderType: stop.stopType,
+      }),
+    );
   }
 
   @Post('deliveries/:jobId/stops/:stopId/complete')

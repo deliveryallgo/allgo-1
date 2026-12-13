@@ -1,6 +1,7 @@
 export * from './address-picker';
 export * from './app-empty-state';
 export * from './cart-drawer';
+export * from './cart-floating-bar';
 export * from './cart-line-item';
 export * from './catalog-item-card';
 export * from './data-table';
@@ -85,3 +86,5 @@ export * from './rides/ride-handoff-banner';
 export * from './brand/service-category-grid';
 export * from './delivery/bundle-promo-banner';
 export * from './rides/ride-pitstop-card';
+export * from './auth/auth-screen-layout';
+export * from './auth/phone-login-screen';

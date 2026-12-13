@@ -56,6 +56,10 @@ import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { RealtimeService } from '../notifications/realtime.service';
 
+function normalizePhone(val: string | null | undefined): string {
+  return (val ?? '').replace(/\D/g, '').slice(-10);
+}
+
 @ApiTags('Merchants')
 @ApiBearerAuth()
 @ApiCookieAuth('allgo.session_token')
@@ -320,7 +324,6 @@ export class MerchantsController {
       throw new BadRequestException('Invitation has expired');
     }
 
-    const normalizePhone = (val: string | null | undefined) => (val ?? '').replace(/\D/g, '').slice(-10);
     if (!identity.phoneNumber || normalizePhone(inv.phoneNumber) !== normalizePhone(identity.phoneNumber)) {
       throw new ForbiddenException('This invitation was issued for a different phone number');
     }
@@ -412,25 +415,27 @@ export class MerchantsController {
     });
 
     return db.transaction(async (tx) => {
-      for (const h of body.hours) {
-        await tx
-          .insert(businessHours)
-          .values({
-            storeId,
-            dayOfWeek: h.dayOfWeek,
-            openTime: h.openTime,
-            closeTime: h.closeTime,
-            isClosed: h.isClosed,
-          })
-          .onConflictDoUpdate({
-            target: [businessHours.storeId, businessHours.dayOfWeek],
-            set: {
+      await Promise.all(
+        body.hours.map((h) =>
+          tx
+            .insert(businessHours)
+            .values({
+              storeId,
+              dayOfWeek: h.dayOfWeek,
               openTime: h.openTime,
               closeTime: h.closeTime,
               isClosed: h.isClosed,
-            },
-          });
-      }
+            })
+            .onConflictDoUpdate({
+              target: [businessHours.storeId, businessHours.dayOfWeek],
+              set: {
+                openTime: h.openTime,
+                closeTime: h.closeTime,
+                isClosed: h.isClosed,
+              },
+            }),
+        ),
+      );
       return tx.select().from(businessHours).where(eq(businessHours.storeId, storeId));
     });
   }

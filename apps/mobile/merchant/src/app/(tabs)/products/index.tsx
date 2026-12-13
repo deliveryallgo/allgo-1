@@ -106,7 +106,7 @@ export default function MerchantProductsScreen() {
             id={item.id}
             name={item.name}
             price={
-              item.basePrice != null
+              item.basePrice !== undefined && item.basePrice !== null
                 ? item.basePrice
                 : ((item.pricePaise ?? 0) / 100).toFixed(2)
             }

@@ -1,10 +1,21 @@
-import { Pressable, Text, View } from 'react-native';
+import { Image, Pressable, Text, View } from 'react-native';
 import type { CatalogItemCardProps } from '@org/app-core';
 import { formatCurrency } from '@org/utils';
 import { Button } from 'heroui-native/button';
 
+export interface ExtendedCatalogItemCardProps extends CatalogItemCardProps {
+  compareAtPrice?: number | null;
+  unitLabel?: string | null;
+  dietaryLabel?: string | null;
+  isVegetarian?: boolean | null;
+  hasVariants?: boolean;
+  pricePrefix?: string;
+  onPress?: () => void;
+}
+
 /**
- * Catalog item card with AllGo rounded-3xl styling, bold price emphasis,
+ * Catalog item card with AllGo rounded-3xl styling, optional thumbnail,
+ * dietary indicator, compare-at strikethrough pricing, stock state,
  * and pill-shaped Add / quantity stepper controls.
  */
 export function CatalogItemCard({
@@ -12,35 +23,109 @@ export function CatalogItemCard({
   quantityInCart = 0,
   onAdd,
   onUpdateQuantity,
-}: CatalogItemCardProps) {
-  return (
-    <View className="rounded-3xl border border-border bg-surface p-4 shadow-sm">
-      <View className="flex-row items-center justify-between gap-3">
-        <View className="flex-1 gap-1">
-          <Text className="text-base font-bold text-foreground" numberOfLines={1}>
+  compareAtPrice,
+  unitLabel,
+  dietaryLabel,
+  isVegetarian,
+  hasVariants = false,
+  pricePrefix,
+  onPress,
+}: ExtendedCatalogItemCardProps) {
+  const showCompareAt =
+    typeof compareAtPrice === 'number' &&
+    Number.isFinite(compareAtPrice) &&
+    compareAtPrice > item.basePrice;
+
+  const content = (
+    <View className="flex-1 flex-row items-center gap-3">
+      {item.imageUrl ? (
+        <Image
+          source={{ uri: item.imageUrl }}
+          className="h-16 w-16 rounded-2xl bg-background"
+          resizeMode="cover"
+        />
+      ) : null}
+
+      <View className="flex-1 gap-1">
+        <View className="flex-row items-center gap-2">
+          {isVegetarian !== undefined && isVegetarian !== null ? (
+            <View
+              className={`h-4 w-4 items-center justify-center rounded border ${
+                isVegetarian ? 'border-success' : 'border-danger'
+              }`}
+              accessibilityLabel={isVegetarian ? 'Vegetarian' : 'Non-vegetarian'}
+            >
+              <View
+                className={`h-2 w-2 rounded-full ${isVegetarian ? 'bg-success' : 'bg-danger'}`}
+              />
+            </View>
+          ) : null}
+          <Text className="flex-1 text-base font-bold text-foreground" numberOfLines={2}>
             {item.name}
           </Text>
-          {item.description ? (
-            <Text className="text-xs leading-4 text-muted" numberOfLines={2}>
-              {item.description}
-            </Text>
-          ) : null}
-          <View className="mt-1.5 flex-row items-center gap-2">
-            <Text className="text-base font-extrabold text-accent">
-              {formatCurrency(item.basePrice)}
-            </Text>
-            {!item.isAvailable ? (
-              <View className="rounded-full bg-danger/10 px-2.5 py-0.5">
-                <Text className="text-[11px] font-semibold text-danger">Out of stock</Text>
+        </View>
+
+        {unitLabel || dietaryLabel ? (
+          <View className="flex-row flex-wrap items-center gap-1.5">
+            {unitLabel ? (
+              <Text className="text-xs font-medium text-muted" numberOfLines={1}>
+                {unitLabel}
+              </Text>
+            ) : null}
+            {dietaryLabel ? (
+              <View className="rounded-full bg-background px-2 py-0.5">
+                <Text className="text-[10px] font-semibold text-muted">{dietaryLabel}</Text>
               </View>
             ) : null}
           </View>
+        ) : null}
+
+        {item.description ? (
+          <Text className="text-xs leading-4 text-muted" numberOfLines={2}>
+            {item.description}
+          </Text>
+        ) : null}
+
+        <View className="mt-1 flex-row flex-wrap items-center gap-2">
+          <Text className="text-base font-extrabold text-accent">
+            {pricePrefix ? `${pricePrefix} ` : ''}
+            {formatCurrency(item.basePrice)}
+          </Text>
+          {showCompareAt ? (
+            <Text className="text-xs font-medium text-muted line-through">
+              {formatCurrency(compareAtPrice)}
+            </Text>
+          ) : null}
+          {!item.isAvailable ? (
+            <View className="rounded-full bg-danger/10 px-2.5 py-0.5">
+              <Text className="text-[11px] font-semibold text-danger">Out of stock</Text>
+            </View>
+          ) : null}
         </View>
+      </View>
+    </View>
+  );
+
+  return (
+    <View className="rounded-3xl border border-border bg-surface p-3.5 shadow-sm">
+      <View className="flex-row items-center justify-between gap-3">
+        {onPress ? (
+          <Pressable
+            onPress={onPress}
+            accessibilityRole="button"
+            accessibilityLabel={`View ${item.name}`}
+            className="flex-1 active:opacity-85"
+          >
+            {content}
+          </Pressable>
+        ) : (
+          content
+        )}
 
         <View className="items-end justify-center">
           {!item.isAvailable ? (
             <View className="rounded-full border border-danger/20 bg-danger/10 px-3 py-1.5">
-              <Text className="text-xs font-semibold text-danger">Unavailable</Text>
+              <Text className="text-xs font-semibold text-danger">Out of stock</Text>
             </View>
           ) : quantityInCart > 0 && onUpdateQuantity ? (
             <View className="flex-row items-center gap-1 rounded-full border border-accent/25 bg-accent/10 p-1">
@@ -66,7 +151,7 @@ export function CatalogItemCard({
             </View>
           ) : (
             <Button size="sm" className="rounded-full px-4" onPress={() => onAdd(item.id)}>
-              Add +
+              <Button.Label>{hasVariants ? 'Options' : 'Add'}</Button.Label>
             </Button>
           )}
         </View>

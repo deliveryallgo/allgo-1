@@ -6,24 +6,24 @@
 /*
  * AllGo Shared Mobile Design System (HeroUI Native + Uniwind)
  * Single source of truth for Customer, Driver, and Merchant apps.
- * Brand palette: Electric Violet (#5B33F6), Deep Indigo (#1E0E62), Soft Lavender (#F6F4FF), Orange Accent (#FF7A2F).
+ * Brand palette: Royal Blue (#0B5CFF), Deep Navy (#0B1B4D), Clean White (#FFFFFF), Green Success, Amber Rating.
  */
 @layer theme {
   :root {
     @variant light {
       /* Base Colors */
-      --accent: oklch(0.51 0.26 280);
-      --accent-foreground: oklch(1 0 0);
-      --background: oklch(0.975 0.015 286);
-      --foreground: oklch(0.24 0.12 280);
+      --accent: #0b5cff;
+      --accent-foreground: #ffffff;
+      --background: #f8fafc;
+      --foreground: #0b1b4d;
 
       /* Surface */
-      --surface: oklch(1 0 0);
-      --surface-foreground: oklch(0.24 0.12 280);
-      --surface-secondary: oklch(0.955 0.022 286);
-      --surface-secondary-foreground: oklch(0.24 0.12 280);
-      --surface-tertiary: oklch(0.925 0.03 286);
-      --surface-tertiary-foreground: oklch(0.24 0.12 280);
+      --surface: #ffffff;
+      --surface-foreground: #0b1b4d;
+      --surface-secondary: #f1f5f9;
+      --surface-secondary-foreground: #0b1b4d;
+      --surface-tertiary: #e2e8f0;
+      --surface-tertiary-foreground: #0b1b4d;
 
       /* Overlay */
       --overlay: oklch(1 0 0);
@@ -55,37 +55,52 @@
       --separator: oklch(0.93 0.02 286);
       --focus: var(--accent);
       --link: var(--accent);
+
+      /* Auth Screen Tokens (Light) */
+      --auth-hero-top: #f8faff;
+      --auth-hero-bottom: #e4edff;
+      --auth-navy: #0b1b4d;
+      --auth-blue: #1f6bff;
+      --auth-muted: #5a6785;
+      --auth-placeholder: #7c88a8;
+      --auth-border: #cfd8ea;
+      --auth-hairline: #e8edf7;
+      --auth-error: #d92d20;
+      --auth-btn-from: #2f86ff;
+      --auth-btn-to: #0b57e0;
+      --auth-btn-off-from: #a9c6ff;
+      --auth-btn-off-to: #97b7f6;
     }
 
     @variant dark {
       /* Base Colors */
-      --accent: oklch(0.64 0.23 282);
+      --accent: oklch(0.64 0.23 255);
       --accent-foreground: oklch(1 0 0);
-      --background: oklch(0.16 0.045 284);
+      --background: oklch(0.16 0.025 255);
       --foreground: oklch(0.97 0.012 286);
 
       /* Surface */
-      --surface: oklch(0.21 0.05 284);
+      --surface: oklch(0.21 0.03 255);
       --surface-foreground: oklch(0.97 0.012 286);
-      --surface-secondary: oklch(0.25 0.05 284);
+      --surface-secondary: oklch(0.25 0.03 255);
       --surface-secondary-foreground: oklch(0.97 0.012 286);
-      --surface-tertiary: oklch(0.3 0.05 284);
+      --surface-tertiary: oklch(0.3 0.03 255);
       --surface-tertiary-foreground: oklch(0.97 0.012 286);
 
       /* Overlay */
-      --overlay: oklch(0.23 0.05 284);
+      --overlay: oklch(0.23 0.03 255);
       --overlay-foreground: oklch(0.97 0.012 286);
       --backdrop: oklch(0 0 0 / 50%);
 
-      --muted: oklch(0.73 0.035 284);
-      --default: oklch(0.27 0.05 284);
+      --muted: oklch(0.73 0.02 255);
+      --default: oklch(0.27 0.03 255);
       --default-foreground: oklch(0.97 0.012 286);
 
       /* Form Fields */
-      --field-background: oklch(0.23 0.05 284);
+      --field-background: oklch(0.23 0.03 255);
       --field-foreground: oklch(0.97 0.012 286);
-      --field-placeholder: oklch(0.68 0.03 284);
-      --field-border: oklch(0.32 0.05 284);
+      --field-placeholder: oklch(0.68 0.02 255);
+      --field-border: oklch(0.32 0.03 255);
 
       /* Status Colors */
       --success: oklch(0.72 0.17 160);
@@ -96,12 +111,27 @@
       --danger-foreground: oklch(1 0 0);
 
       /* Component & Misc Colors */
-      --segment: oklch(0.3 0.055 284);
+      --segment: oklch(0.3 0.03 255);
       --segment-foreground: oklch(0.97 0.012 286);
-      --border: oklch(0.31 0.05 284);
-      --separator: oklch(0.27 0.045 284);
+      --border: oklch(0.31 0.03 255);
+      --separator: oklch(0.27 0.025 255);
       --focus: var(--accent);
       --link: var(--accent);
+
+      /* Auth Screen Tokens (Dark) */
+      --auth-hero-top: #0f172a;
+      --auth-hero-bottom: #1e293b;
+      --auth-navy: #f1f5f9;
+      --auth-blue: #60a5fa;
+      --auth-muted: #94a3b8;
+      --auth-placeholder: #64748b;
+      --auth-border: #334155;
+      --auth-hairline: #1e293b;
+      --auth-error: #f87171;
+      --auth-btn-from: #3b82f6;
+      --auth-btn-to: #1d4ed8;
+      --auth-btn-off-from: #1e3a5f;
+      --auth-btn-off-to: #172e4d;
     }
   }
 }

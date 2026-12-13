@@ -6,11 +6,18 @@ import {
   type GeocodedLocation,
   type LocationPickerProps,
 } from '@org/app-core';
+import type { GeoPoint } from '@org/types';
 import { Button } from 'heroui-native/button';
 import { MapPreview } from './location/map-preview';
 
+export interface MobileLocationPickerProps extends LocationPickerProps {
+  onSearchSuggestions?: (query: string, limit?: number) => Promise<GeocodedLocation[]>;
+  onReverseGeocode?: (point: GeoPoint) => Promise<GeocodedLocation | null>;
+}
+
 /**
- * Interactive location picker with multi-result Nominatim autocomplete,
+ * Interactive location picker with multi-result address autocomplete
+ * (via optional callbacks or configured `@org/app-core` geocoder),
  * GPS detection, map pin fine-tuning, and live MapPreview.
  */
 export function LocationPicker({
@@ -19,7 +26,9 @@ export function LocationPicker({
   onChange,
   onUseCurrentLocation,
   isLocating = false,
-}: LocationPickerProps) {
+  onSearchSuggestions,
+  onReverseGeocode,
+}: MobileLocationPickerProps) {
   const [query, setQuery] = useState(address ?? '');
   const [searching, setSearching] = useState(false);
   const [suggestions, setSuggestions] = useState<GeocodedLocation[]>([]);
@@ -41,7 +50,8 @@ export function LocationPicker({
     setSearching(true);
     setSearchError(null);
     try {
-      const results = await searchAddressSuggestions(trimmed, 5);
+      const searchFn = onSearchSuggestions ?? searchAddressSuggestions;
+      const results = await searchFn(trimmed, 5);
       if (results.length === 0) {
         setSearchError('No matching place found. Try a more specific address.');
         setSuggestions([]);
@@ -51,8 +61,8 @@ export function LocationPicker({
       const first = results[0];
       setQuery(first.displayName);
       onChange({ latitude: first.latitude, longitude: first.longitude }, first.displayName);
-    } catch {
-      setSearchError('Unable to reach geocoding service');
+    } catch (err) {
+      setSearchError(err instanceof Error ? err.message : 'Unable to reach geocoding service');
     } finally {
       setSearching(false);
     }
@@ -72,10 +82,15 @@ export function LocationPicker({
       longitude: Number((value.longitude + dLng).toFixed(6)),
     };
     onChange(nextPoint, query.trim() || 'Pinned Location');
-    const rev = await reverseGeocode(nextPoint);
-    if (rev) {
-      setQuery(rev.displayName);
-      onChange(nextPoint, rev.displayName);
+    try {
+      const reverseFn = onReverseGeocode ?? reverseGeocode;
+      const rev = await reverseFn(nextPoint);
+      if (rev) {
+        setQuery(rev.displayName);
+        onChange(nextPoint, rev.displayName);
+      }
+    } catch {
+      // Keep coordinate update if reverse geocoding is unavailable
     }
   };
 

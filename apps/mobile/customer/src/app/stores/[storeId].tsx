@@ -1,10 +1,27 @@
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Alert,
+  Image,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  Share,
+  Text,
+  View,
+} from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import type { CatalogItemSummary } from '@org/types';
+import { Ionicons } from '@expo/vector-icons';
+import { Button } from 'heroui-native';
+import { useThemeColor } from 'heroui-native/hooks';
 import {
   AppEmptyState,
+  BottomSheet,
+  CartFloatingBar,
   CatalogItemCard,
+  CategoryChips,
+  SearchBar,
+  SkeletonCard,
+  formatPaiseAsInr,
   paiseToRupees,
   parseDecimalStringToPaise,
   useToast,
@@ -13,60 +30,267 @@ import { mobileCustomerApi } from '../../lib/auth';
 import { normalizeCartOrderType } from '../../store/canonical-cart';
 import { useSession } from '../../store/session';
 
+interface MenuVariant {
+  id: string;
+  name: string;
+  price: string;
+  isAvailable: boolean;
+  attributes: Record<string, string>;
+}
+
+interface MenuItem {
+  id: string;
+  categoryId: string | null;
+  categoryName: string | null;
+  name: string;
+  description: string | null;
+  itemType: string;
+  basePrice: string;
+  compareAtPrice: string | null;
+  currency: string;
+  isAvailable: boolean;
+  sectionName: string;
+  stockAvailable: number;
+  isVegetarian?: boolean | null;
+  unitLabel?: string | null;
+  variants: MenuVariant[];
+  images: Array<{ id: string; url: string; altText?: string | null }>;
+}
+
+interface CustomerMenu {
+  store: {
+    id: string;
+    name: string;
+    isOpen: boolean;
+    coverImageUrl?: string | null;
+    businessType?: string | null;
+    ratingAverage?: number | null;
+    ratingCount?: number | null;
+    distanceKm?: number | null;
+    estimatedDeliveryMinutes?: number | null;
+  };
+  categories: Array<{ id: string; name: string; sortOrder: number }>;
+  items: MenuItem[];
+  offers: Array<{
+    id: string;
+    title: string;
+    code?: string | null;
+    discountType?: string;
+    discountValue?: string;
+    minOrderAmount?: string | null;
+  }>;
+}
+
+interface CustomerSubscriptionRow {
+  id: string;
+  targetType: string;
+  targetId: string;
+  isActive: boolean;
+}
+
 export default function StoreDetailScreen() {
   const { storeId } = useLocalSearchParams<{ storeId: string }>();
   const { showToast } = useToast();
+  const [accent, foreground, warning] = useThemeColor(['accent', 'foreground', 'warning']);
   const {
+    identity,
     cartsByStore,
     activeCartStoreId,
+    appliedOfferByStore,
     setActiveCartStore,
+    setAppliedOfferCode,
+    clearAppliedOfferCode,
     loadStoreCart,
     addItemToCart,
     updateLineQuantity,
     clearStoreCart,
   } = useSession();
-  const [items, setItems] = useState<CatalogItemSummary[]>([]);
+
+  const [data, setData] = useState<CustomerMenu | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
+  const [selectedSection, setSelectedSection] = useState<string>('All');
+  const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
+  const [subscriptionId, setSubscriptionId] = useState<string | null>(null);
+  const [favoriteBusy, setFavoriteBusy] = useState(false);
+
+  const loadMenu = useCallback(async () => {
+    if (!storeId) return;
+    setError(null);
+    try {
+      const [menu, subscriptions] = await Promise.all([
+        mobileCustomerApi.request<CustomerMenu>(`/catalog/stores/${storeId}/customer-menu`),
+        identity?.customerProfile
+          ? mobileCustomerApi
+              .request<CustomerSubscriptionRow[]>('/subscriptions/customer/mine')
+              .catch(() => [])
+          : Promise.resolve<CustomerSubscriptionRow[]>([]),
+        loadStoreCart(storeId).catch(() => null),
+      ]);
+      setData(menu);
+      const existingSub = subscriptions.find(
+        (sub) => sub.targetType === 'store' && sub.targetId === storeId && sub.isActive,
+      );
+      setSubscriptionId(existingSub?.id ?? null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load store menu');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [storeId, identity?.customerProfile, loadStoreCart]);
 
   useEffect(() => {
-    if (!storeId) return;
-    setLoading(true);
-    void Promise.all([
-      mobileCustomerApi.request<CatalogItemSummary[]>(`/catalog/stores/${storeId}/items`),
-      loadStoreCart(storeId).catch(() => null),
-    ])
-      .then(([catalog]) => setItems(catalog))
-      .catch((err) => {
-        showToast({
-          title: 'Failed to load store',
-          description: err instanceof Error ? err.message : 'Unable to load catalog',
-          tone: 'danger',
-        });
-      })
-      .finally(() => setLoading(false));
-  }, [storeId, loadStoreCart, showToast]);
-
-  if (loading) {
-    return (
-      <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
-      </View>
-    );
-  }
+    void loadMenu();
+  }, [loadMenu]);
 
   const storeCart = storeId ? cartsByStore[storeId] : undefined;
   const storeItems = storeCart?.items ?? [];
+  const appliedOfferCode = storeId ? (appliedOfferByStore[storeId] ?? null) : null;
 
-  async function performAdd(item: CatalogItemSummary) {
+  const isGroceryMode = useMemo(() => {
+    const bt = data?.store.businessType;
+    if (
+      bt === 'independent_store' ||
+      bt === 'individual_seller' ||
+      bt === 'brand' ||
+      bt === 'multi_branch'
+    ) {
+      return true;
+    }
+    if (bt === 'restaurant' || bt === 'home_kitchen') {
+      return false;
+    }
+    const items = data?.items ?? [];
+    return items.length > 0 && items.every((i) => i.itemType === 'grocery' || i.itemType === 'product');
+  }, [data?.items, data?.store.businessType]);
+
+  const sectionTabs = useMemo(() => {
+    const seen = new Set<string>();
+    const names: string[] = [];
+    for (const item of data?.items ?? []) {
+      const name = item.sectionName?.trim() || item.categoryName?.trim() || 'Menu';
+      if (!seen.has(name)) {
+        seen.add(name);
+        names.push(name);
+      }
+    }
+    return ['All', ...names];
+  }, [data?.items]);
+
+  const groceryCategoryChips = useMemo(
+    () => [
+      { id: 'all', label: 'All' },
+      ...(data?.categories ?? []).map((cat) => ({ id: cat.id, label: cat.name })),
+    ],
+    [data?.categories],
+  );
+
+  const visibleItems = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return (data?.items ?? []).filter((item) => {
+      const searchMatches =
+        !term ||
+        `${item.name} ${item.description ?? ''} ${item.categoryName ?? ''} ${item.sectionName ?? ''}`
+          .toLowerCase()
+          .includes(term);
+      if (!searchMatches) return false;
+      if (isGroceryMode) {
+        return selectedCategoryId === 'all' || item.categoryId === selectedCategoryId;
+      }
+      if (selectedSection === 'All') return true;
+      const itemSection = item.sectionName?.trim() || item.categoryName?.trim() || 'Menu';
+      return itemSection === selectedSection;
+    });
+  }, [data?.items, isGroceryMode, search, selectedCategoryId, selectedSection]);
+
+  const groupedMenuSections = useMemo(() => {
+    const map = new Map<string, MenuItem[]>();
+    for (const item of visibleItems) {
+      const section = item.sectionName?.trim() || item.categoryName?.trim() || 'Menu';
+      const existing = map.get(section);
+      if (existing) {
+        existing.push(item);
+      } else {
+        map.set(section, [item]);
+      }
+    }
+    return Array.from(map.entries()).map(([sectionName, items]) => ({ sectionName, items }));
+  }, [visibleItems]);
+
+  const handleToggleFavorite = async () => {
+    if (!storeId || favoriteBusy) return;
+    if (!identity?.customerProfile) {
+      showToast({
+        title: 'Sign in required',
+        description: 'Sign in to save your favorite stores.',
+        tone: 'info',
+      });
+      return;
+    }
+    setFavoriteBusy(true);
+    try {
+      if (subscriptionId) {
+        await mobileCustomerApi.request(`/subscriptions/customer/follow/${subscriptionId}`, {
+          method: 'DELETE',
+        });
+        setSubscriptionId(null);
+        showToast({ title: 'Removed from favorites', tone: 'info' });
+      } else {
+        const created = await mobileCustomerApi.request<{ id: string }>(
+          '/subscriptions/customer/follow',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              targetType: 'store',
+              targetId: storeId,
+              notifyOffers: true,
+              notifyNewProducts: true,
+              notifyAnnouncements: false,
+            }),
+          },
+        );
+        setSubscriptionId(created.id);
+        showToast({ title: 'Added to favorites', tone: 'success' });
+      }
+    } catch (err) {
+      showToast({
+        title: 'Unable to update favorite',
+        description: err instanceof Error ? err.message : 'Please try again',
+        tone: 'danger',
+      });
+    } finally {
+      setFavoriteBusy(false);
+    }
+  };
+
+  const handleShareStore = async () => {
+    if (!data?.store) return;
+    try {
+      await Share.share({
+        message: `Check out ${data.store.name} on AllGo!`,
+      });
+    } catch {
+      // User cancelled share sheet
+    }
+  };
+
+  const addItem = async (item: MenuItem, variant?: MenuVariant) => {
     if (!storeId) return;
     try {
       await addItemToCart({
         storeId,
+        storeName: data?.store.name,
         catalogItemId: item.id,
-        name: item.name,
-        itemType: normalizeCartOrderType(item.itemType) ?? 'food',
+        variantId: variant?.id ?? null,
+        name: variant ? `${item.name} · ${variant.name}` : item.name,
+        itemType: normalizeCartOrderType(item.itemType) ?? 'product',
         delta: 1,
       });
+      setSelectedItem(null);
     } catch (err) {
       showToast({
         title: 'Unable to update cart',
@@ -74,100 +298,560 @@ export default function StoreDetailScreen() {
         tone: 'danger',
       });
     }
+  };
+
+  const requestAdd = (item: MenuItem, variant?: MenuVariant) => {
+    if (!storeId) return;
+    const otherStoreId =
+      activeCartStoreId &&
+      activeCartStoreId !== storeId &&
+      (cartsByStore[activeCartStoreId]?.items.length ?? 0) > 0
+        ? activeCartStoreId
+        : null;
+    if (!otherStoreId || storeCart) {
+      void addItem(item, variant);
+      return;
+    }
+    const otherName = cartsByStore[otherStoreId]?.storeName ?? '';
+    Alert.alert(
+      'Cart from another store',
+      `Your cart has items from ${otherName}. Keep both for a bundle or clear the previous cart?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Keep both',
+          onPress: () => {
+            setActiveCartStore(storeId);
+            void addItem(item, variant);
+          },
+        },
+        {
+          text: 'Clear previous cart',
+          style: 'destructive',
+          onPress: () => {
+            void clearStoreCart(otherStoreId)
+              .then(() => addItem(item, variant))
+              .catch((err) =>
+                showToast({
+                  title: 'Unable to clear previous cart',
+                  description: err instanceof Error ? err.message : 'Please try again',
+                  tone: 'danger',
+                }),
+              );
+          },
+        },
+      ],
+    );
+  };
+
+  const renderRestaurantItem = (item: MenuItem) => {
+    const matchingLines = storeItems.filter((line) => line.catalogItemId === item.id);
+    const totalQuantity = matchingLines.reduce((sum, line) => sum + line.quantity, 0);
+    const firstImage = item.images[0]?.url;
+    const displayPricePaise = parseDecimalStringToPaise(
+      item.variants.length ? (item.variants[0]?.price ?? item.basePrice) : item.basePrice,
+    );
+    const compareAtPaise = item.compareAtPrice
+      ? parseDecimalStringToPaise(item.compareAtPrice)
+      : 0;
+    const showCompareAt = !item.variants.length && compareAtPaise > displayPricePaise;
+
+    return (
+      <View
+        key={item.id}
+        className="flex-row items-center gap-3 rounded-3xl border border-border bg-surface p-3.5 shadow-sm"
+      >
+        <Pressable
+          onPress={() => router.push(`/products/${item.id}`)}
+          accessibilityRole="button"
+          accessibilityLabel={`View ${item.name} details`}
+          className="flex-1 gap-1 active:opacity-85"
+        >
+          <View className="flex-row items-center gap-2">
+            {item.isVegetarian !== undefined && item.isVegetarian !== null ? (
+              <View
+                className={`h-4 w-4 items-center justify-center rounded border ${
+                  item.isVegetarian ? 'border-success' : 'border-danger'
+                }`}
+              >
+                <View
+                  className={`h-2 w-2 rounded-full ${
+                    item.isVegetarian ? 'bg-success' : 'bg-danger'
+                  }`}
+                />
+              </View>
+            ) : null}
+            <Text className="flex-1 text-base font-bold text-foreground" numberOfLines={2}>
+              {item.name}
+            </Text>
+          </View>
+
+          {item.description ? (
+            <Text className="text-xs leading-4 text-muted" numberOfLines={2}>
+              {item.description}
+            </Text>
+          ) : null}
+
+          <View className="mt-1 flex-row flex-wrap items-center gap-2">
+            <Text className="text-base font-extrabold text-foreground">
+              {item.variants.length ? `From ${formatPaiseAsInr(displayPricePaise)}` : formatPaiseAsInr(displayPricePaise)}
+            </Text>
+            {showCompareAt ? (
+              <Text className="text-xs text-muted line-through">
+                {formatPaiseAsInr(compareAtPaise)}
+              </Text>
+            ) : null}
+            {!item.isAvailable ? (
+              <View className="rounded-full bg-danger/10 px-2 py-0.5">
+                <Text className="text-[10px] font-semibold text-danger">Out of stock</Text>
+              </View>
+            ) : null}
+          </View>
+
+          {item.variants.length > 0 ? (
+            <Text className="text-[11px] font-medium text-muted">
+              {item.variants.length} options available
+            </Text>
+          ) : null}
+        </Pressable>
+
+        <View className="w-24 items-center justify-center gap-2">
+          {firstImage ? (
+            <Pressable onPress={() => router.push(`/products/${item.id}`)}>
+              <Image
+                source={{ uri: firstImage }}
+                className="h-20 w-24 rounded-2xl bg-background"
+                resizeMode="cover"
+              />
+            </Pressable>
+          ) : null}
+
+          {!item.isAvailable ? (
+            <View className="rounded-full border border-danger/20 bg-danger/10 px-2.5 py-1">
+              <Text className="text-[11px] font-semibold text-danger">Out of stock</Text>
+            </View>
+          ) : totalQuantity > 0 && !item.variants.length ? (
+            <View className="flex-row items-center gap-1 rounded-full border border-accent/25 bg-accent/10 p-1">
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Decrease ${item.name} quantity`}
+                onPress={() => {
+                  const line = matchingLines.at(-1);
+                  if (line) {
+                    void updateLineQuantity({
+                      storeId: line.storeId,
+                      lineItemId: line.lineItemId,
+                      quantity: Math.max(0, line.quantity - 1),
+                    }).catch((err) =>
+                      showToast({
+                        title: 'Unable to update quantity',
+                        description: err instanceof Error ? err.message : 'Please try again',
+                        tone: 'danger',
+                      }),
+                    );
+                  }
+                }}
+                className="h-7 w-7 items-center justify-center rounded-full bg-surface"
+              >
+                <Text className="text-sm font-bold text-accent">−</Text>
+              </Pressable>
+              <Text className="min-w-6 text-center text-xs font-extrabold text-foreground">
+                {totalQuantity}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Increase ${item.name} quantity`}
+                onPress={() => requestAdd(item)}
+                className="h-7 w-7 items-center justify-center rounded-full bg-accent"
+              >
+                <Text className="text-sm font-bold text-white">+</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <Button
+              size="sm"
+              className="min-w-20 rounded-full"
+              onPress={() => (item.variants.length ? setSelectedItem(item) : requestAdd(item))}
+            >
+              <Button.Label>
+                {item.variants.length
+                  ? totalQuantity > 0
+                    ? `Options (${totalQuantity})`
+                    : 'Options'
+                  : 'Add'}
+              </Button.Label>
+            </Button>
+          )}
+        </View>
+      </View>
+    );
+  };
+
+  const renderGroceryItem = (item: MenuItem) => {
+    const matchingLines = storeItems.filter((line) => line.catalogItemId === item.id);
+    const totalQuantity = matchingLines.reduce((sum, line) => sum + line.quantity, 0);
+    const displayPricePaise = parseDecimalStringToPaise(
+      item.variants.length ? (item.variants[0]?.price ?? item.basePrice) : item.basePrice,
+    );
+    const compareAtPaise = item.compareAtPrice
+      ? parseDecimalStringToPaise(item.compareAtPrice)
+      : undefined;
+
+    return (
+      <CatalogItemCard
+        key={item.id}
+        item={{
+          id: item.id,
+          storeId: storeId ?? '',
+          name: item.name,
+          description: item.description,
+          itemType: item.itemType,
+          basePrice: paiseToRupees(displayPricePaise),
+          isAvailable: item.isAvailable,
+          imageUrl: item.images[0]?.url ?? null,
+        }}
+        compareAtPrice={compareAtPaise ? paiseToRupees(compareAtPaise) : null}
+        unitLabel={item.unitLabel ?? item.categoryName}
+        isVegetarian={item.isVegetarian}
+        hasVariants={item.variants.length > 0}
+        pricePrefix={item.variants.length > 0 ? 'From' : undefined}
+        quantityInCart={item.variants.length > 0 ? 0 : totalQuantity}
+        onPress={() => router.push(`/products/${item.id}`)}
+        onAdd={() => (item.variants.length ? setSelectedItem(item) : requestAdd(item))}
+        onUpdateQuantity={(_itemId, nextQty) => {
+          const line = matchingLines.at(-1);
+          if (!line) return;
+          void updateLineQuantity({
+            storeId: line.storeId,
+            lineItemId: line.lineItemId,
+            quantity: nextQty,
+          }).catch((err) =>
+            showToast({
+              title: 'Unable to update quantity',
+              description: err instanceof Error ? err.message : 'Please try again',
+              tone: 'danger',
+            }),
+          );
+        }}
+      />
+    );
+  };
+
+  if (loading) {
+    return (
+      <ScrollView className="flex-1 bg-background p-4">
+        <View className="gap-3">
+          <SkeletonCard />
+          <SkeletonCard />
+          <SkeletonCard />
+        </View>
+      </ScrollView>
+    );
+  }
+
+  if (error) {
+    return (
+      <View className="flex-1 justify-center bg-background p-4">
+        <AppEmptyState
+          title="Unable to load menu"
+          description={error}
+          action={
+            <Button
+              onPress={() => {
+                setLoading(true);
+                void loadMenu();
+              }}
+            >
+              <Button.Label>Retry</Button.Label>
+            </Button>
+          }
+        />
+      </View>
+    );
   }
 
   return (
-    <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4 pb-8">
-      <Text className="text-lg font-semibold text-foreground">Menu & Items</Text>
-      {items.length === 0 ? (
-        <AppEmptyState
-          title="No items available"
-          description="This store has no active items right now."
-        />
-      ) : (
-        items.map((item) => {
-          const existingLine = storeItems.find(
-            (c) => c.catalogItemId === item.id && c.variantId === null,
-          );
-          const qty = existingLine?.quantity ?? 0;
-          const unitPricePaise = parseDecimalStringToPaise(item.basePrice);
-          return (
-            <CatalogItemCard
-              key={item.id}
-              item={{ ...item, basePrice: paiseToRupees(unitPricePaise) }}
-              quantityInCart={qty}
-              onAdd={() => {
-                if (!storeId) return;
-                const otherStoreId =
-                  activeCartStoreId &&
-                  activeCartStoreId !== storeId &&
-                  (cartsByStore[activeCartStoreId]?.items.length ?? 0) > 0
-                    ? activeCartStoreId
-                    : null;
-
-                if (otherStoreId && !storeCart) {
-                  const otherName = cartsByStore[otherStoreId]?.storeName ?? 'another store';
-                  Alert.alert(
-                    'Cart from another store',
-                    `You already have items from ${otherName}. Keep both for Multi-Store Bundle, or clear the previous cart?`,
-                    [
-                      { text: 'Cancel', style: 'cancel' },
-                      {
-                        text: 'Keep Both & Add',
-                        onPress: () => {
-                          setActiveCartStore(storeId);
-                          void performAdd(item);
-                        },
-                      },
-                      {
-                        text: 'Clear Previous Cart',
-                        style: 'destructive',
-                        onPress: () => {
-                          void clearStoreCart(otherStoreId)
-                            .then(() => performAdd(item))
-                            .catch((err) =>
-                              showToast({
-                                title: 'Unable to clear previous cart',
-                                description:
-                                  err instanceof Error ? err.message : 'Please try again',
-                                tone: 'danger',
-                              }),
-                            );
-                        },
-                      },
-                    ],
-                  );
-                  return;
-                }
-
-                void performAdd(item);
-              }}
-              onUpdateQuantity={(_itemId, nextQty) => {
-                if (!storeId || !existingLine) return;
-                void updateLineQuantity({
-                  storeId,
-                  lineItemId: existingLine.lineItemId,
-                  quantity: nextQty,
-                }).catch((err) => {
-                  showToast({
-                    title: 'Update failed',
-                    description: err instanceof Error ? err.message : 'Unable to update quantity',
-                    tone: 'danger',
-                  });
-                });
-              }}
+    <View className="flex-1 bg-background">
+      <ScrollView
+        className="flex-1"
+        contentContainerClassName="gap-4 pb-24"
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              setRefreshing(true);
+              void loadMenu();
+            }}
+          />
+        }
+      >
+        <View className="relative h-44 w-full bg-accent/15">
+          {data?.store.coverImageUrl ? (
+            <Image
+              source={{ uri: data.store.coverImageUrl }}
+              className="h-full w-full"
+              resizeMode="cover"
             />
-          );
-        })
-      )}
+          ) : (
+            <View className="h-full w-full items-center justify-center bg-accent/10">
+              <Ionicons
+                name={isGroceryMode ? 'basket-outline' : 'restaurant-outline'}
+                size={42}
+                color={accent}
+              />
+            </View>
+          )}
+
+          <View className="absolute top-3 right-4 left-4 flex-row items-center justify-between">
+            <Pressable
+              onPress={() => router.back()}
+              accessibilityRole="button"
+              accessibilityLabel="Back"
+              className="h-10 w-10 items-center justify-center rounded-full bg-surface/90 shadow-sm"
+            >
+              <Ionicons name="chevron-back" size={20} color={foreground} />
+            </Pressable>
+
+            <View className="flex-row items-center gap-2">
+              <Pressable
+                onPress={() => void handleToggleFavorite()}
+                disabled={favoriteBusy}
+                accessibilityRole="button"
+                accessibilityLabel={subscriptionId ? 'Remove favorite' : 'Add to favorites'}
+                className="h-10 w-10 items-center justify-center rounded-full bg-surface/90 shadow-sm"
+              >
+                <Ionicons
+                  name={subscriptionId ? 'heart' : 'heart-outline'}
+                  size={20}
+                  color={subscriptionId ? '#EF4444' : foreground}
+                />
+              </Pressable>
+              <Pressable
+                onPress={() => void handleShareStore()}
+                accessibilityRole="button"
+                accessibilityLabel="Share store"
+                className="h-10 w-10 items-center justify-center rounded-full bg-surface/90 shadow-sm"
+              >
+                <Ionicons name="share-outline" size={20} color={foreground} />
+              </Pressable>
+            </View>
+          </View>
+        </View>
+
+        <View className="gap-4 px-4">
+          <View className="gap-1.5 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+            <View className="flex-row items-center justify-between gap-2">
+              <Text className="flex-1 text-xl font-extrabold text-foreground" numberOfLines={2}>
+                {data?.store.name}
+              </Text>
+              <View
+                className={`rounded-full px-2.5 py-1 ${
+                  data?.store.isOpen ? 'bg-success/15' : 'bg-danger/10'
+                }`}
+              >
+                <Text
+                  className={`text-xs font-semibold ${
+                    data?.store.isOpen ? 'text-success' : 'text-danger'
+                  }`}
+                >
+                  {data?.store.isOpen ? 'Open' : 'Closed'}
+                </Text>
+              </View>
+            </View>
+
+            <View className="flex-row flex-wrap items-center gap-2">
+              {typeof data?.store.ratingAverage === 'number' &&
+              (data.store.ratingCount ?? 0) > 0 ? (
+                <View className="flex-row items-center gap-1">
+                  <Ionicons name="star" size={13} color={warning} />
+                  <Text className="text-xs font-semibold text-foreground">
+                    {data.store.ratingAverage.toFixed(1)} ({data.store.ratingCount})
+                  </Text>
+                </View>
+              ) : null}
+              {typeof data?.store.estimatedDeliveryMinutes === 'number' ? (
+                <Text className="text-xs font-medium text-muted">
+                  • {data.store.estimatedDeliveryMinutes} min
+                </Text>
+              ) : null}
+              {typeof data?.store.distanceKm === 'number' ? (
+                <Text className="text-xs font-medium text-muted">
+                  • {data.store.distanceKm.toFixed(1)} km
+                </Text>
+              ) : null}
+              <Text className="text-xs font-medium text-muted">
+                • {isGroceryMode ? 'Grocery & Essentials' : 'Restaurant Menu'}
+              </Text>
+            </View>
+          </View>
+
+          {data?.offers.length ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <View className="flex-row gap-2">
+                {data.offers.map((offer) => {
+                  const code = offer.code?.trim();
+                  const isApplied = Boolean(code && appliedOfferCode === code);
+                  return (
+                    <Pressable
+                      key={offer.id}
+                      onPress={() => {
+                        if (!storeId || !code) {
+                          showToast({ title: offer.title, tone: 'info' });
+                          return;
+                        }
+                        if (isApplied) {
+                          clearAppliedOfferCode(storeId);
+                          showToast({
+                            title: 'Coupon removed',
+                            description: `${code} removed from this store.`,
+                            tone: 'info',
+                          });
+                        } else {
+                          setAppliedOfferCode(storeId, code);
+                          showToast({
+                            title: `Coupon ${code} selected`,
+                            description: 'It will be applied automatically in your Cart & Checkout.',
+                            tone: 'success',
+                          });
+                        }
+                      }}
+                      accessibilityRole="button"
+                      className={`flex-row items-center gap-2 rounded-2xl border px-3.5 py-2.5 ${
+                        isApplied
+                          ? 'border-accent bg-accent/15'
+                          : 'border-accent/25 bg-accent/5'
+                      }`}
+                    >
+                      <Ionicons name="pricetag" size={14} color={accent} />
+                      <View>
+                        <Text className="text-xs font-bold text-accent">
+                          {offer.title}
+                          {isApplied ? ' ✓' : ''}
+                        </Text>
+                        {code ? (
+                          <Text className="text-[10px] font-semibold text-muted uppercase">
+                            {isApplied ? `Applied: ${code}` : `Tap to apply: ${code}`}
+                          </Text>
+                        ) : null}
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </ScrollView>
+          ) : null}
+
+          <SearchBar
+            value={search}
+            onChangeText={setSearch}
+            placeholder={isGroceryMode ? 'Search for products...' : 'Search menu items...'}
+          />
+
+          {isGroceryMode ? (
+            <CategoryChips
+              categories={groceryCategoryChips}
+              selectedId={selectedCategoryId}
+              onSelect={(id) => setSelectedCategoryId(id ?? 'all')}
+            />
+          ) : (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <View className="flex-row gap-4 border-b border-border px-1">
+                {sectionTabs.map((tab) => {
+                  const active = selectedSection === tab;
+                  return (
+                    <Pressable
+                      key={tab}
+                      onPress={() => setSelectedSection(tab)}
+                      accessibilityRole="button"
+                      className={`border-b-2 pb-2.5 ${
+                        active ? 'border-accent' : 'border-transparent'
+                      }`}
+                    >
+                      <Text
+                        className={`text-sm font-bold ${
+                          active ? 'text-accent' : 'text-muted'
+                        }`}
+                      >
+                        {tab}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </ScrollView>
+          )}
+
+          {visibleItems.length === 0 ? (
+            <AppEmptyState
+              title="No items found"
+              description="Try another category or search term."
+            />
+          ) : isGroceryMode ? (
+            <View className="gap-3">{visibleItems.map(renderGroceryItem)}</View>
+          ) : (
+            <View className="gap-5">
+              {groupedMenuSections.map((group) => (
+                <View key={group.sectionName} className="gap-3">
+                  <View className="flex-row items-center justify-between">
+                    <Text className="text-base font-extrabold text-foreground">
+                      {group.sectionName}
+                    </Text>
+                    <Text className="text-xs font-medium text-muted">
+                      {group.items.length} items
+                    </Text>
+                  </View>
+                  <View className="gap-3">{group.items.map(renderRestaurantItem)}</View>
+                </View>
+              ))}
+            </View>
+          )}
+        </View>
+      </ScrollView>
+
       {storeItems.length > 0 ? (
-        <Text
-          onPress={() => router.push('/(tabs)/cart')}
-          className="text-center text-sm font-semibold text-accent"
-        >
-          View Cart ({storeCart?.itemCount ?? 0} items) →
-        </Text>
+        <View className="absolute right-4 bottom-3 left-4">
+          <CartFloatingBar
+            itemCount={storeCart?.itemCount ?? 0}
+            totalLabel={formatPaiseAsInr(storeCart?.subtotalPaise ?? 0)}
+            onPress={() => router.push('/cart')}
+          />
+        </View>
       ) : null}
-    </ScrollView>
+
+      <BottomSheet
+        visible={Boolean(selectedItem)}
+        title={selectedItem?.name}
+        onClose={() => setSelectedItem(null)}
+      >
+        <View className="gap-3 pb-6">
+          {selectedItem?.variants
+            .filter((variant) => variant.isAvailable)
+            .map((variant) => (
+              <Pressable
+                key={variant.id}
+                onPress={() => requestAdd(selectedItem, variant)}
+                className="flex-row items-center justify-between rounded-2xl border border-border bg-surface p-4 active:opacity-85"
+              >
+                <View className="flex-1 pr-3">
+                  <Text className="text-sm font-bold text-foreground">{variant.name}</Text>
+                  {Object.keys(variant.attributes).length > 0 ? (
+                    <Text className="mt-0.5 text-xs text-muted">
+                      {Object.entries(variant.attributes)
+                        .map(([key, value]) => `${key}: ${value}`)
+                        .join(' · ')}
+                    </Text>
+                  ) : null}
+                </View>
+                <Text className="text-sm font-extrabold text-accent">
+                  {formatPaiseAsInr(parseDecimalStringToPaise(variant.price))}
+                </Text>
+              </Pressable>
+            ))}
+          {!selectedItem?.variants.some((variant) => variant.isAvailable) ? (
+            <Text className="text-sm text-muted">No options are currently available.</Text>
+          ) : null}
+        </View>
+      </BottomSheet>
+    </View>
   );
 }

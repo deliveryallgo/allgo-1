@@ -14,26 +14,36 @@ export default function CustomerTabLayout() {
         }}
       />
       <Tabs.Screen
-        name="explore"
+        name="orders"
         options={{
-          title: 'Explore',
-          tabBarIcon: ({ focused }) => <TabBarIcon label="explore" focused={focused} />,
+          title: 'Orders',
+          tabBarIcon: ({ focused }) => <TabBarIcon label="orders" focused={focused} />,
         }}
       />
       <Tabs.Screen
-        name="cart"
+        name="track"
         options={{
-          title: 'Cart',
-          tabBarIcon: ({ focused }) => <TabBarIcon label="cart" focused={focused} />,
+          title: 'Track',
+          tabBarIcon: ({ focused }) => <TabBarIcon label="track" focused={focused} />,
         }}
       />
       <Tabs.Screen
-        name="account"
+        name="wallet"
         options={{
-          title: 'Account',
-          tabBarIcon: ({ focused }) => <TabBarIcon label="account" focused={focused} />,
+          title: 'Wallet',
+          tabBarIcon: ({ focused }) => <TabBarIcon label="wallet" focused={focused} />,
         }}
       />
+      <Tabs.Screen
+        name="profile"
+        options={{
+          title: 'Profile',
+          tabBarIcon: ({ focused }) => <TabBarIcon label="profile" focused={focused} />,
+        }}
+      />
+      <Tabs.Screen name="cart" options={{ href: null }} />
+      <Tabs.Screen name="account" options={{ href: null }} />
+      <Tabs.Screen name="explore" options={{ href: null }} />
     </Tabs>
   );
 }

@@ -89,6 +89,7 @@ export const stores = pgTable(
     name: text('name').notNull(),
     slug: text('slug').notNull().unique(),
     description: text('description'),
+    coverImageUrl: text('cover_image_url'),
     phone: text('phone'),
     isOpen: boolean('is_open').notNull().default(true),
     isDiscoverable: boolean('is_discoverable').notNull().default(false),

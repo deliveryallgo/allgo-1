@@ -276,16 +276,19 @@ export interface BundleStopInput {
   location: GeoPoint;
 }
 
+function getBundleStopPriority(orderType: string): number {
+  if (orderType === 'food' || orderType === 'home_food') return 2;
+  return 1;
+}
+
 /**
  * Order non-hot-food pickups (groceries/retail) before food/home_food so hot food
  * is picked up last on a single bundled delivery route.
  */
 export function sequenceBundlePickupStops(stops: readonly BundleStopInput[]): BundleStopInput[] {
-  const priority = (orderType: string): number => {
-    if (orderType === 'food' || orderType === 'home_food') return 2;
-    return 1;
-  };
-  return [...stops].sort((a, b) => priority(a.orderType) - priority(b.orderType));
+  return stops.toSorted(
+    (a, b) => getBundleStopPriority(a.orderType) - getBundleStopPriority(b.orderType),
+  );
 }
 
 /**
@@ -295,11 +298,15 @@ export function sequenceBundlePickupStops(stops: readonly BundleStopInput[]): Bu
 export function calculateBundledDeliveryFee(
   orderedPickupLocations: readonly GeoPoint[],
   dropoffLocation: GeoPoint,
+  pricing: Pick<BundlePricingConfig, 'baseDeliveryFee' | 'perKmFee' | 'extraStopFee'>,
 ): { routeDistanceKm: number; deliveryFee: number } {
   const points = [...orderedPickupLocations, dropoffLocation];
   const routeDistanceKm = calculateTrackedDistanceKm(points);
   const extraStops = Math.max(0, orderedPickupLocations.length - 1);
-  const deliveryFee = roundMoney(Math.max(25, routeDistanceKm * 8) + extraStops * 15);
+  const deliveryFee = roundMoney(
+    Math.max(pricing.baseDeliveryFee, routeDistanceKm * pricing.perKmFee) +
+      extraStops * pricing.extraStopFee,
+  );
   return { routeDistanceKm, deliveryFee };
 }
 
@@ -317,6 +324,7 @@ export interface BundlePricingStoreBreakdown {
   orderType: string;
   subtotal: number;
   deliveryFee: number;
+  platformFee: number;
   taxAmount: number;
   discountAmount: number;
   totalAmount: number;
@@ -330,9 +338,18 @@ export interface BundlePricingResult {
   discountAmount: number;
   taxAmount: number;
   deliveryFee: number;
+  platformFee: number;
   totalAmount: number;
   orderedStops: BundleStopInput[];
   stores: BundlePricingStoreBreakdown[];
+}
+
+export interface BundlePricingConfig {
+  baseDeliveryFee: number;
+  perKmFee: number;
+  extraStopFee: number;
+  platformFee: number;
+  taxRateBps: number;
 }
 
 /**
@@ -342,6 +359,7 @@ export interface BundlePricingResult {
 export function calculateBundleOrderPricing(
   storeInputs: readonly BundlePricingStoreInput[],
   dropoffLocation: GeoPoint,
+  config: BundlePricingConfig,
 ): BundlePricingResult {
   const orderedStops = sequenceBundlePickupStops(
     storeInputs.map((s) => ({
@@ -355,26 +373,30 @@ export function calculateBundleOrderPricing(
   const { routeDistanceKm, deliveryFee } = calculateBundledDeliveryFee(
     orderedStops.map((s) => s.location),
     dropoffLocation,
+    config,
   );
   const extraStopCount = Math.max(0, orderedStops.length - 1);
-  const extraStopSurcharge = roundMoney(extraStopCount * 15);
+  const extraStopSurcharge = roundMoney(extraStopCount * config.extraStopFee);
   const subtotal = roundMoney(storeInputs.reduce((sum, s) => sum + s.subtotal, 0));
   const discountAmount = 0;
-  const taxAmount = roundMoney(subtotal * 0.05);
-  const totalAmount = roundMoney(subtotal + deliveryFee + taxAmount);
+  const platformFee = roundMoney(config.platformFee);
+  const taxAmount = roundMoney(subtotal * (config.taxRateBps / 10_000));
+  const totalAmount = roundMoney(subtotal + deliveryFee + platformFee + taxAmount);
 
   const stores = storeInputs.map((s, index) => {
-    const storeTax = roundMoney(s.subtotal * 0.05);
+    const storeTax = roundMoney(s.subtotal * (config.taxRateBps / 10_000));
     const allocatedDelivery = index === 0 ? deliveryFee : 0;
+    const allocatedPlatformFee = index === 0 ? platformFee : 0;
     return {
       storeId: s.storeId,
       storeName: s.storeName,
       orderType: s.orderType,
       subtotal: s.subtotal,
       deliveryFee: allocatedDelivery,
+      platformFee: allocatedPlatformFee,
       taxAmount: storeTax,
       discountAmount: 0,
-      totalAmount: roundMoney(s.subtotal + storeTax + allocatedDelivery),
+      totalAmount: roundMoney(s.subtotal + storeTax + allocatedDelivery + allocatedPlatformFee),
     };
   });
 
@@ -386,6 +408,7 @@ export function calculateBundleOrderPricing(
     discountAmount,
     taxAmount,
     deliveryFee,
+    platformFee,
     totalAmount,
     orderedStops,
     stores,

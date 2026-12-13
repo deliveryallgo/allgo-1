@@ -11,12 +11,12 @@ import {
   SosButton,
   TripStatusCard,
   detectCurrentLocation,
-  geocodeAddress,
   isValidGeoPoint,
   useLivePolling,
   useToast,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../lib/auth';
+import { searchCustomerAddresses } from '../../lib/geocoder';
 import { useSession } from '../../store/session';
 
 interface RideCategory {
@@ -58,14 +58,19 @@ export default function CustomerRidesScreen() {
       setGpsPickup({ lat: rawLat as number, lng: rawLng as number });
       return;
     }
-    void detectCurrentLocation().then((detected) => {
-      if (detected) {
+    let active = true;
+    void (async () => {
+      const detected = await detectCurrentLocation();
+      if (active && detected) {
         setGpsPickup({ lat: detected.latitude, lng: detected.longitude });
         setPickupAddress((prev) =>
           prev === 'Current Location' ? detected.displayName : prev,
         );
       }
-    });
+    })();
+    return () => {
+      active = false;
+    };
   }, [rawLat, rawLng]);
 
   const loadData = useCallback(async () => {
@@ -110,7 +115,7 @@ export default function CustomerRidesScreen() {
       const trimmedPickup = pickupAddress.trim();
       let resolvedPickup: { lat: number; lng: number } | null = null;
       if (!deliveryJobId && trimmedPickup && trimmedPickup.toLowerCase() !== 'current location') {
-        const g = await geocodeAddress(trimmedPickup);
+        const [g] = await searchCustomerAddresses(trimmedPickup);
         if (g) resolvedPickup = { lat: g.latitude, lng: g.longitude };
       } else if (gpsPickup) {
         resolvedPickup = gpsPickup;
@@ -130,7 +135,7 @@ export default function CustomerRidesScreen() {
         return;
       }
 
-      const dropoffGeo = await geocodeAddress(dropoffAddress.trim());
+      const [dropoffGeo] = await searchCustomerAddresses(dropoffAddress.trim());
       const dropoffCoords = dropoffGeo ? { lat: dropoffGeo.latitude, lng: dropoffGeo.longitude } : null;
       if (!dropoffCoords) {
         showToast({

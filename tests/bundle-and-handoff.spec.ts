@@ -38,6 +38,7 @@ describe('All-in-One Bundled Delivery & 3-Min Ride Handoff', () => {
         { latitude: 12.975, longitude: 77.599 },
       ],
       { latitude: 12.98, longitude: 77.605 },
+      { baseDeliveryFee: 25, perKmFee: 8, extraStopFee: 15 },
     );
 
     expect(result.routeDistanceKm).toBeGreaterThan(0);
@@ -84,6 +85,13 @@ describe('All-in-One Bundled Delivery & 3-Min Ride Handoff', () => {
         },
       ],
       { latitude: 12.98, longitude: 77.605 },
+      {
+        baseDeliveryFee: 25,
+        perKmFee: 8,
+        extraStopFee: 15,
+        platformFee: 5,
+        taxRateBps: 500,
+      },
     );
 
     expect(pricing.orderedStops[0].storeId).toBe('store-grocery');
@@ -92,7 +100,8 @@ describe('All-in-One Bundled Delivery & 3-Min Ride Handoff', () => {
     expect(pricing.extraStopSurcharge).toBe(15);
     expect(pricing.subtotal).toBe(350);
     expect(pricing.taxAmount).toBe(17.5);
-    expect(pricing.totalAmount).toBe(350 + pricing.deliveryFee + 17.5);
+    expect(pricing.platformFee).toBe(5);
+    expect(pricing.totalAmount).toBe(350 + pricing.deliveryFee + pricing.platformFee + 17.5);
     expect(pricing.stores[0].deliveryFee).toBe(pricing.deliveryFee);
     expect(pricing.stores[1].deliveryFee).toBe(0);
     expect(pricing.stores[0].taxAmount + pricing.stores[1].taxAmount).toBe(17.5);

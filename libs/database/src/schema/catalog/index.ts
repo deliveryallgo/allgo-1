@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import {
   boolean,
   decimal,
@@ -7,6 +8,7 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 import { stores } from '../merchants/index.js';
@@ -181,8 +183,8 @@ export const offers = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     storeId: uuid('store_id')
-      .notNull()
       .references(() => stores.id, { onDelete: 'cascade' }),
+    scope: text('scope').notNull().default('store'), // store | platform
     title: text('title').notNull(),
     code: text('code'),
     discountType: text('discount_type').notNull(), // percentage | flat
@@ -195,7 +197,15 @@ export const offers = pgTable(
     isActive: boolean('is_active').notNull().default(true),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
-  (t) => [index('offers_store_idx').on(t.storeId)],
+  (t) => [
+    index('offers_store_idx').on(t.storeId),
+    uniqueIndex('offers_platform_code_uidx')
+      .on(t.code)
+      .where(sql`${t.scope} = 'platform' AND ${t.code} IS NOT NULL`),
+    uniqueIndex('offers_store_code_uidx')
+      .on(t.storeId, t.code)
+      .where(sql`${t.scope} = 'store' AND ${t.code} IS NOT NULL`),
+  ],
 );
 
 export const promotions = pgTable(

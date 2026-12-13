@@ -9,7 +9,8 @@ export default function Index() {
 
   useEffect(() => {
     let active = true;
-    void bootstrap().then((res) => {
+    async function init() {
+      const res = await bootstrap();
       if (!active) return;
       if (res.crashRecoveryRoute) {
         setTarget(res.crashRecoveryRoute);
@@ -20,7 +21,8 @@ export default function Index() {
       } else {
         setTarget('/(auth)/register');
       }
-    });
+    }
+    void init();
     return () => {
       active = false;
     };

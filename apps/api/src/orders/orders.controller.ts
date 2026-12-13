@@ -8,7 +8,9 @@ import {
   ForbiddenException,
   Get,
   Headers,
+  InternalServerErrorException,
   NotFoundException,
+  Optional,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -32,9 +34,11 @@ import {
 } from '@org/constants';
 import {
   and,
+  asc,
   cartItems,
   catalogItems,
   customerAddresses,
+  customerProfiles,
   customerReviews,
   deliveryJobs,
   deliveryStops,
@@ -51,8 +55,10 @@ import {
   lte,
   mobilityPartnerProfiles,
   ne,
+  or,
   offerRedemptions,
   offers,
+  pricingRules,
   orderBundles,
   orderItems,
   orderPayments,
@@ -73,6 +79,7 @@ import {
   assertOrderTransition,
   calculateBundleOrderPricing,
   canTransitionDeliveryJob,
+  type BundlePricingConfig,
 } from '@org/domain';
 import { getServerEnv } from '@org/env';
 import {
@@ -92,12 +99,14 @@ import {
   createReviewSchema,
   paymentWebhookSchema,
   quoteBundleOrderSchema,
+  paginationQuerySchema,
   updateCartItemSchema,
 } from '@org/validation';
 import { z } from 'zod';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { RealtimeService } from '../notifications/realtime.service';
+import { WalletService } from '../wallet/wallet.service';
 
 export async function assertOfferRedemptionLimits(
   dbOrTx: Pick<ReturnType<typeof getDb>, 'select'>,
@@ -451,12 +460,53 @@ async function lockEntityInTx(
 const PENDING_PAYMENT_TTL_MS = 15 * 60 * 1000;
 const INITIATING_STALE_MS = 2 * 60 * 1000;
 
-function calculateSingleOrderPricing(subtotal: number, distanceKm: number, discountAmount: number) {
-  const deliveryFee = roundMoney(Math.max(25, distanceKm * 8));
+async function calculateSingleOrderPricing(
+  subtotal: number,
+  distanceKm: number,
+  discountAmount: number,
+  serviceType: string,
+) {
+  const db = getDb();
+  const [serviceRule] = await db
+    .select()
+    .from(pricingRules)
+    .where(and(eq(pricingRules.serviceType, serviceType), eq(pricingRules.isActive, true)))
+    .limit(1);
+  const [defaultRule] = serviceRule
+    ? [undefined]
+    : await db
+        .select()
+        .from(pricingRules)
+        .where(and(eq(pricingRules.serviceType, 'default'), eq(pricingRules.isActive, true)))
+        .limit(1);
+  const rule = serviceRule ?? defaultRule;
+  if (!rule) {
+    throw new InternalServerErrorException('No active pricing rule is configured');
+  }
+  const deliveryFee = roundMoney(
+    Math.max(rule.baseDeliveryFeePaise / 100, (distanceKm * rule.perKmFeePaise) / 100),
+  );
+  const platformFee = roundMoney(rule.platformFeePaise / 100);
   const discountedSubtotal = roundMoney(Math.max(0, subtotal - discountAmount));
-  const taxAmount = roundMoney(discountedSubtotal * 0.05);
-  const totalAmount = roundMoney(discountedSubtotal + deliveryFee + taxAmount);
-  return { subtotal, deliveryFee, discountAmount, discountedSubtotal, taxAmount, totalAmount };
+  const taxAmount = roundMoney(discountedSubtotal * (rule.taxRateBps / 10_000));
+  const totalAmount = roundMoney(discountedSubtotal + deliveryFee + platformFee + taxAmount);
+  const lines = [
+    { label: 'Items subtotal', amount: subtotal },
+    { label: 'Delivery fee', amount: deliveryFee },
+    { label: 'Platform fee', amount: platformFee },
+    ...(discountAmount > 0 ? [{ label: 'Discount', amount: -discountAmount }] : []),
+    { label: 'Taxes', amount: taxAmount },
+  ];
+  return {
+    subtotal,
+    deliveryFee,
+    platformFee,
+    discountAmount,
+    discountedSubtotal,
+    taxAmount,
+    totalAmount,
+    lines,
+  };
 }
 
 class DefinitePaymentFailureException extends BadRequestException {}
@@ -642,29 +692,54 @@ const createParcelSchema = parcelEstimateSchema.extend({
   idempotencyKey: z.string().trim().min(8).max(128).optional(),
 });
 
-const PARCEL_SIZE_MULTIPLIER: Record<string, number> = {
-  [PARCEL_SIZES.DOCUMENT]: 1.0,
-  [PARCEL_SIZES.SMALL]: 1.15,
-  [PARCEL_SIZES.MEDIUM]: 1.4,
-  [PARCEL_SIZES.LARGE]: 1.8,
-};
-
-function computeParcelFee(
+async function computeParcelFee(
   distanceKm: number,
   packageSize: string,
-): {
+): Promise<{
   distanceKm: number;
   estimatedMinutes: number;
   fee: number;
   driverPayout: number;
-} {
+  deliveryFee: number;
+  platformFee: number;
+  taxAmount: number;
+}> {
   const safeDist = Math.max(0.5, Number(distanceKm.toFixed(2)));
-  const multiplier = PARCEL_SIZE_MULTIPLIER[packageSize] ?? 1.15;
-  const rawFee = (30 + safeDist * 12) * multiplier;
-  const fee = roundMoney(rawFee);
-  const driverPayout = roundMoney(Math.max(25, fee * 0.8));
+  const serviceType = packageSize === PARCEL_SIZES.DOCUMENT ? 'documents' : 'parcel';
+  const db = getDb();
+  const [serviceRule] = await db
+    .select()
+    .from(pricingRules)
+    .where(and(eq(pricingRules.serviceType, serviceType), eq(pricingRules.isActive, true)))
+    .limit(1);
+  const [defaultRule] = serviceRule
+    ? [undefined]
+    : await db
+        .select()
+        .from(pricingRules)
+        .where(and(eq(pricingRules.serviceType, 'default'), eq(pricingRules.isActive, true)))
+        .limit(1);
+  const rule = serviceRule ?? defaultRule;
+  if (!rule) throw new InternalServerErrorException('No active parcel pricing rule is configured');
+  const multipliers = rule.sizeMultipliers ?? {};
+  const multiplier = typeof multipliers[packageSize] === 'number' ? multipliers[packageSize] : 1;
+  const deliveryFee = roundMoney(
+    Math.max(rule.baseDeliveryFeePaise / 100, (safeDist * rule.perKmFeePaise) / 100) * multiplier,
+  );
+  const platformFee = roundMoney(rule.platformFeePaise / 100);
+  const taxAmount = roundMoney((deliveryFee + platformFee) * (rule.taxRateBps / 10_000));
+  const fee = roundMoney(deliveryFee + platformFee + taxAmount);
+  const driverPayout = roundMoney((deliveryFee * rule.partnerPayoutBps) / 10_000);
   const estimatedMinutes = Math.max(12, Math.round(safeDist * 4 + 8));
-  return { distanceKm: safeDist, estimatedMinutes, fee, driverPayout };
+  return {
+    distanceKm: safeDist,
+    estimatedMinutes,
+    fee,
+    driverPayout,
+    deliveryFee,
+    platformFee,
+    taxAmount,
+  };
 }
 
 @ApiTags('Orders')
@@ -673,7 +748,35 @@ function computeParcelFee(
 @Controller()
 @UseGuards(AuthGuard)
 export class OrdersController {
-  constructor(private readonly realtime: RealtimeService) {}
+  constructor(
+    private readonly realtime: RealtimeService,
+    @Optional() private readonly walletService?: WalletService,
+  ) {}
+
+  private getWalletService(): WalletService {
+    return this.walletService ?? new WalletService();
+  }
+
+  private async debitWalletSafely(input: {
+    userId: string;
+    amountPaise: number;
+    idempotencyKey: string;
+    description: string;
+    referenceType?: string;
+    referenceId?: string;
+  }) {
+    if (input.amountPaise <= 0) {
+      return null;
+    }
+    try {
+      return await this.getWalletService().debitUser(input);
+    } catch (err) {
+      if (err instanceof NotFoundException) {
+        throw new BadRequestException('Insufficient wallet balance');
+      }
+      throw err;
+    }
+  }
 
   @Get('cart/mine')
   async listMyCarts(@CurrentIdentity() identity: AuthenticatedIdentity) {
@@ -802,6 +905,7 @@ export class OrdersController {
         variantId: cartItems.variantId,
         quantity: cartItems.quantity,
         version: cartItems.version,
+        itemType: catalogItems.itemType,
         itemName: catalogItems.name,
         basePrice: catalogItems.basePrice,
         itemStoreId: catalogItems.storeId,
@@ -848,8 +952,11 @@ export class OrdersController {
         .from(offers)
         .where(
           and(
-            eq(offers.storeId, store.id),
-            eq(offers.code, body.offerCode),
+            or(
+              and(eq(offers.scope, 'store'), eq(offers.storeId, store.id)),
+              and(eq(offers.scope, 'platform'), isNull(offers.storeId)),
+            ),
+            eq(offers.code, body.offerCode.toUpperCase()),
             eq(offers.isActive, true),
             lte(offers.startsAt, now),
             gte(offers.endsAt, now),
@@ -874,16 +981,23 @@ export class OrdersController {
       appliedOfferCode = offer.code;
     }
 
-    const pricing = calculateSingleOrderPricing(subtotal, distanceKm, discountAmount);
+    const pricing = await calculateSingleOrderPricing(
+      subtotal,
+      distanceKm,
+      discountAmount,
+      itemsInCart[0]?.itemType ?? 'default',
+    );
 
     return {
       storeId: store.id,
       distanceKm: Math.round(distanceKm * 100) / 100,
       subtotal: pricing.subtotal,
       deliveryFee: pricing.deliveryFee,
+      platformFee: pricing.platformFee,
       discountAmount: pricing.discountAmount,
       taxAmount: pricing.taxAmount,
       totalAmount: pricing.totalAmount,
+      lines: pricing.lines,
       appliedOfferCode,
       currency: DEFAULT_CURRENCY,
     };
@@ -1150,8 +1264,11 @@ export class OrdersController {
         .from(offers)
         .where(
           and(
-            eq(offers.storeId, store.id),
-            eq(offers.code, body.offerCode),
+            or(
+              and(eq(offers.scope, 'store'), eq(offers.storeId, store.id)),
+              and(eq(offers.scope, 'platform'), isNull(offers.storeId)),
+            ),
+            eq(offers.code, body.offerCode.toUpperCase()),
             eq(offers.isActive, true),
             lte(offers.startsAt, now),
             gte(offers.endsAt, now),
@@ -1180,11 +1297,13 @@ export class OrdersController {
           : roundMoney(Math.min(subtotal, discountVal));
     }
 
-    const { deliveryFee, discountedSubtotal, taxAmount, totalAmount } = calculateSingleOrderPricing(
+    const pricing = await calculateSingleOrderPricing(
       subtotal,
       distanceKm,
       discountAmount,
+      body.orderType,
     );
+    const { deliveryFee, platformFee, discountedSubtotal, taxAmount, totalAmount } = pricing;
 
     if (
       body.expectedTotalAmount !== undefined &&
@@ -1199,9 +1318,11 @@ export class OrdersController {
           distanceKm: Math.round(distanceKm * 100) / 100,
           subtotal,
           deliveryFee,
+          platformFee,
           discountAmount,
           taxAmount,
           totalAmount,
+          lines: pricing.lines,
           appliedOfferCode: appliedOffer?.code ?? null,
           currency: DEFAULT_CURRENCY,
         },
@@ -1210,10 +1331,18 @@ export class OrdersController {
     const commission = calculateCommissionBreakdown(discountedSubtotal, 15);
 
     const isCod = body.paymentMethod === 'cod';
-    const initialOrderStatus = isCod ? ORDER_STATUSES.CONFIRMED : ORDER_STATUSES.PAYMENT_PENDING;
+    const isWallet = body.paymentMethod === 'wallet';
+    const isImmediateConfirm = isCod || isWallet;
+    const initialOrderStatus = isImmediateConfirm
+      ? ORDER_STATUSES.CONFIRMED
+      : ORDER_STATUSES.PAYMENT_PENDING;
+    const initialPaymentStatus = isWallet ? 'captured' : 'pending';
+    const debitIdempotencyKey = `debit:order:${scopedKey}`;
+    const amountPaise = Math.round(totalAmount * 100);
 
     let committedOrder: typeof orders.$inferSelect;
     let committedPaymentId: string;
+    let walletDebited = false;
     try {
       const txResult = await db.transaction(async (tx) => {
         const reservedStock = await reserveStockSequentially(tx, lineItems);
@@ -1221,6 +1350,18 @@ export class OrdersController {
         if (appliedOffer) {
           await lockOfferInTx(tx, appliedOffer.id);
           await assertOfferRedemptionLimits(tx, appliedOffer, customerId);
+        }
+
+        if (isWallet) {
+          await this.debitWalletSafely({
+            userId: identity.userId,
+            amountPaise,
+            idempotencyKey: debitIdempotencyKey,
+            description: `Order payment at ${store.name}`,
+            referenceType: 'order',
+            referenceId: store.id,
+          });
+          walletDebited = true;
         }
 
         const [orderRow] = await tx
@@ -1244,12 +1385,13 @@ export class OrdersController {
             deliveryLongitude: address.longitude,
             orderType: body.orderType,
             status: initialOrderStatus,
-            paymentStatus: 'pending',
+            paymentStatus: initialPaymentStatus,
             paymentMethod: body.paymentMethod,
             subtotal: toMoneyString(subtotal),
             deliveryFee: toMoneyString(deliveryFee),
             taxAmount: toMoneyString(taxAmount),
             discountAmount: toMoneyString(discountAmount),
+            platformFee: toMoneyString(platformFee),
             platformCommission: toMoneyString(commission.platformCommission),
             totalAmount: toMoneyString(totalAmount),
             notes: body.notes ?? null,
@@ -1271,7 +1413,7 @@ export class OrdersController {
           })),
         );
 
-        await finalizeReservedStockInTx(tx, reservedStock, createdOrder.id, false);
+        await finalizeReservedStockInTx(tx, reservedStock, createdOrder.id, isWallet);
 
         if (appliedOffer) {
           await tx.insert(offerRedemptions).values({
@@ -1293,10 +1435,10 @@ export class OrdersController {
           .insert(orderPayments)
           .values({
             orderId: createdOrder.id,
-            provider: isCod ? 'cod' : env.PAYMENT_PROVIDER,
+            provider: isCod ? 'cod' : isWallet ? 'wallet' : env.PAYMENT_PROVIDER,
             paymentMethod: body.paymentMethod,
             amount: toMoneyString(totalAmount),
-            status: 'pending',
+            status: initialPaymentStatus,
             idempotencyKey: scopedKey,
           })
           .returning();
@@ -1312,13 +1454,23 @@ export class OrdersController {
           });
           // Clear submitted cart lines atomically only for confirmed COD orders
           await clearSubmittedOrderCartLinesInTx(tx, customerId, [createdOrder]);
+        } else if (isWallet) {
+          await tx.insert(paymentTransactions).values({
+            orderPaymentId: orderPayment.id,
+            provider: 'wallet',
+            providerTransactionId: debitIdempotencyKey,
+            transactionType: 'charge',
+            amount: toMoneyString(totalAmount),
+            status: 'captured',
+          });
+          await clearSubmittedOrderCartLinesInTx(tx, customerId, [createdOrder]);
         }
 
         await tx.insert(inAppNotifications).values({
           userId: identity.userId,
           appId: 'customer',
           title: `Order ${createdOrder.orderNumber} placed`,
-          body: isCod
+          body: isImmediateConfirm
             ? `Your order at ${store.name} has been confirmed.`
             : `Your order at ${store.name} is awaiting payment.`,
           eventType: 'order.created',
@@ -1339,10 +1491,23 @@ export class OrdersController {
           return replayedOrder;
         }
       }
+      if (walletDebited && amountPaise > 0) {
+        await this.getWalletService()
+          .creditUser({
+            userId: identity.userId,
+            amountPaise,
+            type: 'credit_refund',
+            idempotencyKey: `rollback:${debitIdempotencyKey}`,
+            description: 'Rollback wallet debit for failed order',
+            referenceType: 'order',
+            referenceId: store.id,
+          })
+          .catch(() => undefined);
+      }
       throw err;
     }
 
-    if (!isCod) {
+    if (!isCod && !isWallet) {
       try {
         const paymentResult = await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
           amount: totalAmount,
@@ -1375,7 +1540,7 @@ export class OrdersController {
             if (updated) {
               finalOrder = updated;
               // oxlint-disable-next-line eslint/no-await-in-loop
-          await tx.insert(orderStatusHistory).values({
+              await tx.insert(orderStatusHistory).values({
                 orderId: committedOrder.id,
                 fromStatus: ORDER_STATUSES.PAYMENT_PENDING,
                 toStatus: ORDER_STATUSES.CONFIRMED,
@@ -1488,6 +1653,22 @@ export class OrdersController {
       throw new BadRequestException('Offer codes are not supported for bundled orders');
     }
 
+    const [pricingRule] = await db
+      .select()
+      .from(pricingRules)
+      .where(and(eq(pricingRules.serviceType, 'default'), eq(pricingRules.isActive, true)))
+      .limit(1);
+    if (!pricingRule) {
+      throw new InternalServerErrorException('No active bundle pricing rule is configured');
+    }
+    const pricingConfig: BundlePricingConfig = {
+      baseDeliveryFee: pricingRule.baseDeliveryFeePaise / 100,
+      perKmFee: pricingRule.perKmFeePaise / 100,
+      extraStopFee: pricingRule.extraStopFeePaise / 100,
+      platformFee: pricingRule.platformFeePaise / 100,
+      taxRateBps: pricingRule.taxRateBps,
+    };
+
     const uniqueStoreIds = new Set(body.stores.map((s) => s.storeId));
     if (uniqueStoreIds.size !== body.stores.length) {
       throw new BadRequestException('Duplicate store IDs are not allowed in a bundle');
@@ -1592,6 +1773,7 @@ export class OrdersController {
         location: { latitude: se.latitude, longitude: se.longitude },
       })),
       { latitude: address.latitude, longitude: address.longitude },
+      pricingConfig,
     );
 
     return { address, storeEntries, pricing };
@@ -1620,6 +1802,7 @@ export class OrdersController {
       discountAmount: pricing.discountAmount,
       taxAmount: pricing.taxAmount,
       deliveryFee: pricing.deliveryFee,
+      platformFee: pricing.platformFee,
       extraStopCount: pricing.extraStopCount,
       extraStopSurcharge: pricing.extraStopSurcharge,
       totalAmount: pricing.totalAmount,
@@ -1640,6 +1823,7 @@ export class OrdersController {
           orderType: s.orderType,
           subtotal: s.subtotal,
           deliveryFee: s.deliveryFee,
+          platformFee: s.platformFee,
           taxAmount: s.taxAmount,
           discountAmount: s.discountAmount,
           totalAmount: s.totalAmount,
@@ -1688,6 +1872,7 @@ export class OrdersController {
       orderedStops,
       routeDistanceKm,
       deliveryFee,
+      platformFee: bundlePlatformFee,
       subtotal: bundleSubtotal,
       taxAmount: bundleTax,
       totalAmount: bundleTotal,
@@ -1708,6 +1893,7 @@ export class OrdersController {
           discountAmount: pricing.discountAmount,
           taxAmount: bundleTax,
           deliveryFee,
+          platformFee: bundlePlatformFee,
           extraStopCount: pricing.extraStopCount,
           extraStopSurcharge: pricing.extraStopSurcharge,
           totalAmount: bundleTotal,
@@ -1728,6 +1914,7 @@ export class OrdersController {
               orderType: s.orderType,
               subtotal: s.subtotal,
               deliveryFee: s.deliveryFee,
+              platformFee: s.platformFee,
               taxAmount: s.taxAmount,
               discountAmount: s.discountAmount,
               totalAmount: s.totalAmount,
@@ -1739,7 +1926,14 @@ export class OrdersController {
     }
 
     const isCod = body.paymentMethod === 'cod';
-    const initialStatus = isCod ? ORDER_STATUSES.CONFIRMED : ORDER_STATUSES.PAYMENT_PENDING;
+    const isWallet = body.paymentMethod === 'wallet';
+    const isImmediateConfirm = isCod || isWallet;
+    const initialStatus = isImmediateConfirm
+      ? ORDER_STATUSES.CONFIRMED
+      : ORDER_STATUSES.PAYMENT_PENDING;
+    const initialPaymentStatus = isWallet ? 'captured' : 'pending';
+    const debitIdempotencyKey = `debit:bundle:${scopedKey}`;
+    const amountPaise = Math.round(bundleTotal * 100);
 
     let result: {
       bundle: typeof orderBundles.$inferSelect;
@@ -1747,6 +1941,7 @@ export class OrdersController {
       deliveryJob: typeof deliveryJobs.$inferSelect;
     };
     let committedPaymentId: string;
+    let walletDebited = false;
     try {
       const txResult = await db.transaction(async (tx) => {
         const reservedByStore = new Map<string, ReservedStockItem[]>();
@@ -1754,6 +1949,18 @@ export class OrdersController {
           // oxlint-disable-next-line eslint/no-await-in-loop
           const storeReserved = await reserveStockSequentially(tx, se.lineItems);
           reservedByStore.set(se.store.id, storeReserved);
+        }
+
+        if (isWallet) {
+          await this.debitWalletSafely({
+            userId: identity.userId,
+            amountPaise,
+            idempotencyKey: debitIdempotencyKey,
+            description: `Bundled order payment across ${storeEntries.length} stores`,
+            referenceType: 'order_bundle',
+            referenceId: customerId,
+          });
+          walletDebited = true;
         }
 
         const [bundle] = await tx
@@ -1774,11 +1981,12 @@ export class OrdersController {
             deliveryLongitude: address.longitude,
             subtotal: toMoneyString(bundleSubtotal),
             deliveryFee: toMoneyString(deliveryFee),
+            platformFee: toMoneyString(bundlePlatformFee),
             taxAmount: toMoneyString(bundleTax),
             discountAmount: '0.00',
             totalAmount: toMoneyString(bundleTotal),
             paymentMethod: body.paymentMethod,
-            paymentStatus: 'pending',
+            paymentStatus: initialPaymentStatus,
             status: initialStatus,
           })
           .returning();
@@ -1790,6 +1998,7 @@ export class OrdersController {
           const storeTax = storePricing.taxAmount;
           const storeCommission = calculateCommissionBreakdown(se.subtotal, 15);
           const allocatedDelivery = storePricing.deliveryFee;
+          const allocatedPlatformFee = storePricing.platformFee;
           const storeTotal = storePricing.totalAmount;
 
           // oxlint-disable-next-line eslint/no-await-in-loop
@@ -1809,12 +2018,13 @@ export class OrdersController {
               deliveryLongitude: address.longitude,
               orderType: se.orderType,
               status: initialStatus,
-              paymentStatus: 'pending',
+              paymentStatus: initialPaymentStatus,
               paymentMethod: body.paymentMethod,
               subtotal: toMoneyString(se.subtotal),
               deliveryFee: toMoneyString(allocatedDelivery),
               taxAmount: toMoneyString(storeTax),
               discountAmount: '0.00',
+              platformFee: toMoneyString(allocatedPlatformFee),
               platformCommission: toMoneyString(storeCommission.platformCommission),
               totalAmount: toMoneyString(storeTotal),
               notes: body.notes ?? null,
@@ -1843,7 +2053,7 @@ export class OrdersController {
             tx,
             reservedByStore.get(se.store.id) ?? [],
             createdOrder.id,
-            false,
+            isWallet,
           );
 
           // oxlint-disable-next-line eslint/no-await-in-loop
@@ -1855,7 +2065,7 @@ export class OrdersController {
           });
         }
 
-        if (isCod) {
+        if (isImmediateConfirm) {
           await clearSubmittedOrderCartLinesInTx(
             tx,
             customerId,
@@ -1917,10 +2127,10 @@ export class OrdersController {
           .insert(orderPayments)
           .values({
             orderId: firstOrder.id,
-            provider: isCod ? 'cod' : env.PAYMENT_PROVIDER,
+            provider: isCod ? 'cod' : isWallet ? 'wallet' : env.PAYMENT_PROVIDER,
             paymentMethod: body.paymentMethod,
             amount: toMoneyString(bundleTotal),
-            status: 'pending',
+            status: initialPaymentStatus,
             idempotencyKey: scopedKey,
           })
           .returning();
@@ -1934,13 +2144,22 @@ export class OrdersController {
             amount: toMoneyString(bundleTotal),
             status: 'pending',
           });
+        } else if (isWallet) {
+          await tx.insert(paymentTransactions).values({
+            orderPaymentId: orderPayment.id,
+            provider: 'wallet',
+            providerTransactionId: debitIdempotencyKey,
+            transactionType: 'charge',
+            amount: toMoneyString(bundleTotal),
+            status: 'captured',
+          });
         }
 
         await tx.insert(inAppNotifications).values({
           userId: identity.userId,
           appId: 'customer',
           title: `Bundle ${bundle.bundleNumber} placed`,
-          body: isCod
+          body: isImmediateConfirm
             ? `Your single-delivery order across ${storeEntries.length} stores is confirmed.`
             : `Your single-delivery order across ${storeEntries.length} stores is awaiting payment.`,
           eventType: 'order.bundle.created',
@@ -1975,10 +2194,23 @@ export class OrdersController {
           return loadBundleReplayResult(db, replayedBundle);
         }
       }
+      if (walletDebited && amountPaise > 0) {
+        await this.getWalletService()
+          .creditUser({
+            userId: identity.userId,
+            amountPaise,
+            type: 'credit_refund',
+            idempotencyKey: `rollback:${debitIdempotencyKey}`,
+            description: 'Rollback wallet debit for failed bundle order',
+            referenceType: 'order_bundle',
+            referenceId: customerId,
+          })
+          .catch(() => undefined);
+      }
       throw err;
     }
 
-    if (!isCod) {
+    if (!isCod && !isWallet) {
       try {
         const paymentResult = await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
           amount: bundleTotal,
@@ -2025,7 +2257,7 @@ export class OrdersController {
               for (const child of oRows) {
                 // oxlint-disable-next-line eslint/no-await-in-loop
                 // oxlint-disable-next-line eslint/no-await-in-loop
-          await tx.insert(orderStatusHistory).values({
+                await tx.insert(orderStatusHistory).values({
                   orderId: child.id,
                   fromStatus: ORDER_STATUSES.PAYMENT_PENDING,
                   toStatus: ORDER_STATUSES.CONFIRMED,
@@ -2271,17 +2503,27 @@ export class OrdersController {
         .limit(1);
 
       if (partnerRow) {
+        const isTerminal =
+          order.status === ORDER_STATUSES.DELIVERED ||
+          order.status === ORDER_STATUSES.CANCELLED ||
+          order.status === ORDER_STATUSES.FAILED_DELIVERY ||
+          order.status === ORDER_STATUSES.REFUNDED ||
+          job.status === DELIVERY_JOB_STATUSES.DELIVERED ||
+          job.status === DELIVERY_JOB_STATUSES.CANCELLED ||
+          job.status === DELIVERY_JOB_STATUSES.FAILED ||
+          job.status === 'failed_delivery';
         driver = {
           id: partnerRow.id,
           name: partnerRow.name,
           phone: partnerRow.phone ?? null,
           vehicleType: vehicleRow?.vehicleType ?? null,
           vehicleNumber: vehicleRow?.registrationNumber ?? null,
-          latitude: partnerRow.latitude ?? null,
-          longitude: partnerRow.longitude ?? null,
-          lastHeartbeatAt: partnerRow.lastHeartbeatAt
-            ? partnerRow.lastHeartbeatAt.toISOString()
-            : null,
+          latitude: isTerminal ? null : (partnerRow.latitude ?? null),
+          longitude: isTerminal ? null : (partnerRow.longitude ?? null),
+          lastHeartbeatAt:
+            isTerminal || !partnerRow.lastHeartbeatAt
+              ? null
+              : partnerRow.lastHeartbeatAt.toISOString(),
         };
       }
     }
@@ -2703,7 +2945,9 @@ export class OrdersController {
       }
 
       let primaryCancelled: typeof orders.$inferSelect | null = null;
-      const wasCaptured = (bundle?.paymentStatus ?? order.paymentStatus) === 'captured';
+      const effectivePaymentStatus = bundle?.paymentStatus ?? order.paymentStatus;
+      const wasCaptured =
+        effectivePaymentStatus === 'captured' || effectivePaymentStatus === 'paid';
 
       for (const target of targetOrders) {
         // oxlint-disable-next-line eslint/no-await-in-loop
@@ -2770,13 +3014,21 @@ export class OrdersController {
           .from(refunds)
           .where(inArray(refunds.orderId, targetIds));
         const alreadyRefunded = existingRefunds
-          .filter((r) => r.status === 'processed' || r.status === 'pending')
+          .filter(
+            (r) =>
+              r.status === 'processed' || r.status === 'wallet_credited' || r.status === 'pending',
+          )
           .reduce((sum, r) => sum + Number.parseFloat(r.amount), 0);
         const payableTotal = Number.parseFloat(bundle ? bundle.totalAmount : order.totalAmount);
         const remaining = roundMoney(Math.max(0, payableTotal - alreadyRefunded));
 
         if (remaining > 0) {
           const payment = resolved.orderPayment;
+          const effectivePaymentMethod = payment?.paymentMethod ?? order.paymentMethod;
+          const isWalletPaid = effectivePaymentMethod === 'wallet';
+          const refundStatus = isWalletPaid ? 'wallet_credited' : 'pending';
+          const nextPaymentStatus = isWalletPaid ? 'wallet_credited' : 'refund_pending';
+
           const [refund] = await tx
             .insert(refunds)
             .values({
@@ -2784,37 +3036,52 @@ export class OrdersController {
               orderPaymentId: payment?.id ?? null,
               amount: toMoneyString(remaining),
               reason: body?.reason ?? 'Customer cancelled order',
-              status: 'processed',
+              status: refundStatus,
               processedByUserId: identity.userId,
             })
             .returning();
 
+          if (isWalletPaid) {
+            await this.getWalletService().creditUser({
+              userId: identity.userId,
+              amountPaise: Math.round(remaining * 100),
+              type: 'credit_refund',
+              idempotencyKey: `refund:${refund.id}`,
+              description: `Refund for cancelled order ${order.orderNumber}`,
+              referenceType: 'refund',
+              referenceId: refund.id,
+            });
+          }
+
           if (bundle) {
             await tx
               .update(orderBundles)
-              .set({ paymentStatus: 'refunded' })
+              .set({ paymentStatus: nextPaymentStatus })
               .where(eq(orderBundles.id, bundle.id));
           }
           for (const target of targetOrders) {
             // oxlint-disable-next-line eslint/no-await-in-loop
             await tx
               .update(orders)
-              .set({ paymentStatus: 'refunded' })
+              .set({ paymentStatus: nextPaymentStatus })
               .where(eq(orders.id, target.id));
+          }
+          if (primaryCancelled) {
+            primaryCancelled = { ...primaryCancelled, paymentStatus: nextPaymentStatus };
           }
 
           if (payment) {
             await tx
               .update(orderPayments)
-              .set({ status: 'refunded' })
+              .set({ status: nextPaymentStatus })
               .where(eq(orderPayments.id, payment.id));
             await tx.insert(paymentTransactions).values({
               orderPaymentId: payment.id,
-              provider: payment.provider,
+              provider: isWalletPaid ? 'wallet' : payment.provider,
               providerTransactionId: `ref_${refund.id}`,
               transactionType: 'refund',
               amount: toMoneyString(remaining),
-              status: 'refunded',
+              status: isWalletPaid ? 'wallet_credited' : 'pending',
             });
           }
         }
@@ -2901,8 +3168,9 @@ export class OrdersController {
           reason: body.reason ?? null,
         });
 
+        let updatedResult = updated;
         if (body.status === ORDER_STATUSES.CANCELLED) {
-          const wasCaptured = order.paymentStatus === 'captured';
+          const wasCaptured = order.paymentStatus === 'captured' || order.paymentStatus === 'paid';
           await restockOrReleaseOrderInventoryInTx(tx, order.id, wasCaptured);
           await tx.delete(offerRedemptions).where(eq(offerRedemptions.orderId, order.id));
           if (!order.bundleId) {
@@ -2922,7 +3190,10 @@ export class OrdersController {
               .from(refunds)
               .where(eq(refunds.orderId, order.id));
             const alreadyRefunded = existingRefunds
-              .filter((r) => r.status === 'processed' || r.status === 'pending')
+              .filter(
+                (r) =>
+                  r.status === 'processed' || r.status === 'wallet_credited' || r.status === 'pending',
+              )
               .reduce((sum, r) => sum + Number.parseFloat(r.amount), 0);
             const remaining = roundMoney(
               Math.max(0, Number.parseFloat(order.totalAmount) - alreadyRefunded),
@@ -2933,6 +3204,10 @@ export class OrdersController {
                 .from(orderPayments)
                 .where(eq(orderPayments.orderId, order.id))
                 .limit(1);
+              const isWalletPaid = (payment?.paymentMethod ?? order.paymentMethod) === 'wallet';
+              const refundStatus = isWalletPaid ? 'wallet_credited' : 'pending';
+              const nextPaymentStatus = isWalletPaid ? 'wallet_credited' : 'refund_pending';
+
               const [refund] = await tx
                 .insert(refunds)
                 .values({
@@ -2940,22 +3215,46 @@ export class OrdersController {
                   orderPaymentId: payment?.id ?? null,
                   amount: toMoneyString(remaining),
                   reason: body.reason ?? 'Cancelled by merchant',
-                  status: 'processed',
+                  status: refundStatus,
                   processedByUserId: identity.userId,
                 })
                 .returning();
+
+              if (isWalletPaid) {
+                const [customer] = await tx
+                  .select({ userId: customerProfiles.userId })
+                  .from(customerProfiles)
+                  .where(eq(customerProfiles.id, order.customerId))
+                  .limit(1);
+                if (!customer) throw new NotFoundException('Refund customer was not found');
+                await this.getWalletService().creditUser({
+                  userId: customer.userId,
+                  amountPaise: Math.round(remaining * 100),
+                  type: 'credit_refund',
+                  idempotencyKey: `refund:${refund.id}`,
+                  description: `Refund for cancelled order ${order.orderNumber}`,
+                  referenceType: 'refund',
+                  referenceId: refund.id,
+                });
+              }
+
               await tx
                 .update(orders)
-                .set({ paymentStatus: 'refunded' })
+                .set({ paymentStatus: nextPaymentStatus })
                 .where(eq(orders.id, order.id));
+              updatedResult = { ...updatedResult, paymentStatus: nextPaymentStatus };
               if (payment) {
+                await tx
+                  .update(orderPayments)
+                  .set({ status: nextPaymentStatus })
+                  .where(eq(orderPayments.id, payment.id));
                 await tx.insert(paymentTransactions).values({
                   orderPaymentId: payment.id,
-                  provider: payment.provider,
+                  provider: isWalletPaid ? 'wallet' : payment.provider,
                   providerTransactionId: `ref_${refund.id}`,
                   transactionType: 'refund',
                   amount: toMoneyString(remaining),
-                  status: 'refunded',
+                  status: isWalletPaid ? 'wallet_credited' : 'pending',
                 });
               }
             }
@@ -2991,7 +3290,7 @@ export class OrdersController {
             .onConflictDoNothing();
         }
 
-        return updated;
+        return updatedResult;
       })
       .then(async (updated) => {
         const statusLabels: Record<string, string> = {
@@ -3111,7 +3410,7 @@ export class OrdersController {
       brandId: refundStore?.brandId ?? null,
     });
 
-    if (order.paymentStatus !== 'captured') {
+    if (order.paymentStatus !== 'captured' && order.paymentStatus !== 'paid') {
       throw new BadRequestException('Only orders with captured payments can be refunded');
     }
 
@@ -3136,7 +3435,10 @@ export class OrdersController {
 
       const alreadyRefunded = roundMoney(
         existingRefunds
-          .filter((r) => r.status === 'processed')
+          .filter(
+            (r) =>
+              r.status === 'processed' || r.status === 'wallet_credited' || r.status === 'pending',
+          )
           .reduce((sum, r) => sum + Number.parseFloat(r.amount), 0),
       );
       const remaining = roundMoney(Math.max(0, total - alreadyRefunded));
@@ -3147,6 +3449,13 @@ export class OrdersController {
         );
       }
 
+      const [customer] = await tx
+        .select({ userId: customerProfiles.userId })
+        .from(customerProfiles)
+        .where(eq(customerProfiles.id, order.customerId))
+        .limit(1);
+      if (!customer) throw new NotFoundException('Refund customer was not found');
+
       const payment = resolved.orderPayment;
 
       const [refund] = await tx
@@ -3156,7 +3465,7 @@ export class OrdersController {
           orderPaymentId: payment?.id ?? null,
           amount: toMoneyString(body.amount),
           reason: body.reason,
-          status: 'processed',
+          status: 'wallet_credited',
           processedByUserId: identity.userId,
         })
         .returning();
@@ -3165,20 +3474,20 @@ export class OrdersController {
         if (resolved.bundle) {
           await tx
             .update(orderBundles)
-            .set({ paymentStatus: 'refunded' })
+            .set({ paymentStatus: 'wallet_credited' })
             .where(eq(orderBundles.id, resolved.bundle.id));
         }
         for (const target of targetOrders) {
           // oxlint-disable-next-line eslint/no-await-in-loop
           await tx
             .update(orders)
-            .set({ paymentStatus: 'refunded' })
+            .set({ paymentStatus: 'wallet_credited' })
             .where(eq(orders.id, target.id));
         }
         if (payment) {
           await tx
             .update(orderPayments)
-            .set({ status: 'refunded' })
+            .set({ status: 'wallet_credited' })
             .where(eq(orderPayments.id, payment.id));
         }
       }
@@ -3186,15 +3495,26 @@ export class OrdersController {
       if (payment) {
         await tx.insert(paymentTransactions).values({
           orderPaymentId: payment.id,
-          provider: payment.provider,
+          provider: 'wallet',
           providerTransactionId: `ref_${refund.id}`,
           transactionType: 'refund',
           amount: toMoneyString(body.amount),
-          status: 'refunded',
+          status: 'wallet_credited',
         });
       }
 
-      return refund;
+      const amountPaise = Math.round(body.amount * 100);
+      await this.getWalletService().creditUser({
+        userId: customer.userId,
+        amountPaise,
+        type: 'credit_refund',
+        idempotencyKey: `refund:${refund.id}`,
+        description: 'Order refund credited to wallet',
+        referenceType: 'refund',
+        referenceId: refund.id,
+      });
+
+      return { ...refund, payoutMethod: 'wallet', creditedAmountPaise: amountPaise };
     });
   }
 
@@ -3275,7 +3595,7 @@ export class OrdersController {
         `Parcel distance (${distKm.toFixed(1)} km) exceeds maximum supported range (${MAX_PARCEL_DISTANCE_KM} km)`,
       );
     }
-    const quote = computeParcelFee(distKm, body.packageSize);
+    const quote = await computeParcelFee(distKm, body.packageSize);
     return {
       ...quote,
       packageSize: body.packageSize,
@@ -3323,7 +3643,8 @@ export class OrdersController {
         return {
           deliveryJob: existingJob,
           estimatedFee:
-            existingJob.feeAmount ?? toMoneyString(computeParcelFee(distKm, body.packageSize).fee),
+            existingJob.feeAmount ??
+            toMoneyString((await computeParcelFee(distKm, body.packageSize)).fee),
           estimatedMinutes: Math.max(15, Math.round(distKm * 3.5 + 10)),
           packageSize: body.packageSize,
           currency: existingJob.currency,
@@ -3331,79 +3652,131 @@ export class OrdersController {
       }
     }
 
-    const quote = computeParcelFee(distKm, body.packageSize);
-    const paymentResult =
-      body.paymentMethod === 'cod'
-        ? {
-            provider: 'cod',
-            providerTransactionId: `cod_pcl_${customerId.slice(0, 6)}_${Date.now()}`,
-            status: 'pending' as const,
-            amount: quote.fee,
-            currency: 'INR',
-          }
-        : await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
-            amount: quote.fee,
-            referenceId: `PCL_${customerId.slice(0, 6)}`,
-            idempotencyKey: scopedKey ?? `pcl_${customerId}_${Date.now()}`,
-            customerUserId: identity.userId,
-          });
-    if (paymentResult.status === 'failed') {
-      throw new BadRequestException('Parcel payment failed');
+    const quote = await computeParcelFee(distKm, body.packageSize);
+    const isCod = body.paymentMethod === 'cod';
+    const isWallet = body.paymentMethod === 'wallet';
+    const debitIdempotencyKey = `debit:parcel:${scopedKey ?? `${customerId}:${Date.now()}`}`;
+    const amountPaise = Math.round(quote.fee * 100);
+
+    let initialPaymentStatus: 'pending' | 'authorized' | 'captured' = 'pending';
+    if (!isCod && !isWallet) {
+      const paymentResult = await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
+        amount: quote.fee,
+        referenceId: `PCL_${customerId.slice(0, 6)}`,
+        idempotencyKey: scopedKey ?? `pcl_${customerId}_${Date.now()}`,
+        customerUserId: identity.userId,
+      });
+      if (paymentResult.status === 'failed') {
+        throw new BadRequestException('Parcel payment failed');
+      }
+      initialPaymentStatus = paymentResult.status;
+    } else if (isWallet) {
+      initialPaymentStatus = 'captured';
     }
 
-    const created = await db.transaction(async (tx) => {
-      const [job] = await tx
-        .insert(deliveryJobs)
-        .values({
-          customerId,
-          status: DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT,
-          pickupLatitude: body.pickupLatitude,
-          pickupLongitude: body.pickupLongitude,
-          dropoffLatitude: body.dropoffLatitude,
-          dropoffLongitude: body.dropoffLongitude,
-          estimatedDistanceKm: quote.distanceKm,
-          feeAmount: toMoneyString(quote.fee),
-          paymentMethod: body.paymentMethod,
-          paymentStatus: paymentResult.status,
-          recipientName: body.recipientName,
-          recipientPhone: body.recipientPhone,
-          idempotencyKey: scopedKey ?? null,
-          payoutAmount: toMoneyString(quote.driverPayout),
-          currency: 'INR',
-        })
-        .returning();
+    let created: typeof deliveryJobs.$inferSelect;
+    let walletDebited = false;
+    try {
+      created = await db.transaction(async (tx) => {
+        if (isWallet) {
+          await this.debitWalletSafely({
+            userId: identity.userId,
+            amountPaise,
+            idempotencyKey: debitIdempotencyKey,
+            description: `Parcel delivery (${body.packageSize})`,
+            referenceType: 'delivery_job',
+            referenceId: customerId,
+          });
+          walletDebited = true;
+        }
 
-      await tx.insert(deliveryStops).values([
-        {
+        const [job] = await tx
+          .insert(deliveryJobs)
+          .values({
+            customerId,
+            status: DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT,
+            pickupLatitude: body.pickupLatitude,
+            pickupLongitude: body.pickupLongitude,
+            dropoffLatitude: body.dropoffLatitude,
+            dropoffLongitude: body.dropoffLongitude,
+            estimatedDistanceKm: quote.distanceKm,
+            feeAmount: toMoneyString(quote.fee),
+            paymentMethod: body.paymentMethod,
+            paymentStatus: initialPaymentStatus,
+            recipientName: body.recipientName,
+            recipientPhone: body.recipientPhone,
+            idempotencyKey: scopedKey ?? null,
+            payoutAmount: toMoneyString(quote.driverPayout),
+            currency: 'INR',
+          })
+          .returning();
+
+        await tx.insert(deliveryStops).values([
+          {
+            deliveryJobId: job.id,
+            stopType: DELIVERY_STOP_TYPES.PICKUP,
+            sequence: 1,
+            addressLabel: `Parcel Pickup (${body.packageSize}): ${body.pickupAddress}`,
+            latitude: body.pickupLatitude,
+            longitude: body.pickupLongitude,
+            status: DELIVERY_STOP_STATUSES.PENDING,
+          },
+          {
+            deliveryJobId: job.id,
+            stopType: DELIVERY_STOP_TYPES.DROPOFF,
+            sequence: 2,
+            addressLabel: `Parcel Dropoff: ${body.dropoffAddress}`,
+            latitude: body.dropoffLatitude,
+            longitude: body.dropoffLongitude,
+            status: DELIVERY_STOP_STATUSES.PENDING,
+          },
+        ]);
+
+        await tx.insert(deliveryTrackingEvents).values({
           deliveryJobId: job.id,
-          stopType: DELIVERY_STOP_TYPES.PICKUP,
-          sequence: 1,
-          addressLabel: `Parcel Pickup (${body.packageSize}): ${body.pickupAddress}`,
+          status: DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT,
           latitude: body.pickupLatitude,
           longitude: body.pickupLongitude,
-          status: DELIVERY_STOP_STATUSES.PENDING,
-        },
-        {
-          deliveryJobId: job.id,
-          stopType: DELIVERY_STOP_TYPES.DROPOFF,
-          sequence: 2,
-          addressLabel: `Parcel Dropoff: ${body.dropoffAddress}`,
-          latitude: body.dropoffLatitude,
-          longitude: body.dropoffLongitude,
-          status: DELIVERY_STOP_STATUSES.PENDING,
-        },
-      ]);
+          note: `parcel_size:${body.packageSize}|${body.packageDescription ?? ''}`,
+        });
 
-      await tx.insert(deliveryTrackingEvents).values({
-        deliveryJobId: job.id,
-        status: DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT,
-        latitude: body.pickupLatitude,
-        longitude: body.pickupLongitude,
-        note: `parcel_size:${body.packageSize}|${body.packageDescription ?? ''}`,
+        return job;
       });
-
-      return job;
-    });
+    } catch (err) {
+      if (scopedKey && isUniqueViolation(err)) {
+        const [replayedJob] = await db
+          .select()
+          .from(deliveryJobs)
+          .where(eq(deliveryJobs.idempotencyKey, scopedKey))
+          .limit(1);
+        if (replayedJob) {
+          if (replayedJob.customerId !== customerId) {
+            throw new ForbiddenException('Parcel does not belong to you');
+          }
+          return {
+            deliveryJob: replayedJob,
+            estimatedFee: replayedJob.feeAmount ?? toMoneyString(quote.fee),
+            estimatedMinutes: quote.estimatedMinutes,
+            packageSize: body.packageSize,
+            currency: replayedJob.currency,
+          };
+        }
+      }
+      if (walletDebited && amountPaise > 0) {
+        await this.getWalletService()
+          .creditUser({
+            userId: identity.userId,
+            amountPaise,
+            type: 'credit_refund',
+            idempotencyKey: `rollback:${debitIdempotencyKey}`,
+            description: 'Rollback wallet debit for failed parcel request',
+            referenceType: 'delivery_job',
+            referenceId: customerId,
+          })
+          .catch(() => undefined);
+      }
+      throw err;
+    }
 
     try {
       await this.realtime.notifyUser({
@@ -3443,7 +3816,10 @@ export class OrdersController {
   }
 
   @Get('parcels/mine')
-  async listMyParcels(@CurrentIdentity() identity: AuthenticatedIdentity) {
+  async listMyParcels(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Query(new ZodValidationPipe(paginationQuerySchema)) query: z.infer<typeof paginationQuerySchema>,
+  ) {
     if (!identity.customerProfile) {
       return [];
     }
@@ -3459,7 +3835,8 @@ export class OrdersController {
         ),
       )
       .orderBy(desc(deliveryJobs.createdAt))
-      .limit(25);
+      .limit(query.limit)
+      .offset((query.page - 1) * query.limit);
 
     const results = [];
     for (const job of jobs) {
@@ -3491,10 +3868,15 @@ export class OrdersController {
           .where(eq(mobilityPartnerProfiles.id, job.partnerId))
           .limit(1);
         if (partner) {
+          const isTerminal =
+            job.status === DELIVERY_JOB_STATUSES.DELIVERED ||
+            job.status === DELIVERY_JOB_STATUSES.CANCELLED ||
+            job.status === DELIVERY_JOB_STATUSES.FAILED ||
+            job.status === 'failed_delivery';
           driver = {
             name: partner.name,
-            latitude: partner.latitude ?? null,
-            longitude: partner.longitude ?? null,
+            latitude: isTerminal ? null : (partner.latitude ?? null),
+            longitude: isTerminal ? null : (partner.longitude ?? null),
           };
         }
       }
@@ -3545,10 +3927,71 @@ export class OrdersController {
       throw new ForbiddenException('Parcel does not belong to you');
     }
 
-    const stops = await db
-      .select()
-      .from(deliveryStops)
-      .where(eq(deliveryStops.deliveryJobId, job.id));
+    const [stops, trackingEvents] = await Promise.all([
+      db.select().from(deliveryStops).where(eq(deliveryStops.deliveryJobId, job.id)),
+      db
+        .select()
+        .from(deliveryTrackingEvents)
+        .where(eq(deliveryTrackingEvents.deliveryJobId, job.id))
+        .orderBy(asc(deliveryTrackingEvents.createdAt)),
+    ]);
+
+    const isTerminal =
+      job.status === DELIVERY_JOB_STATUSES.DELIVERED ||
+      job.status === DELIVERY_JOB_STATUSES.CANCELLED ||
+      job.status === DELIVERY_JOB_STATUSES.FAILED ||
+      job.status === 'failed_delivery';
+
+    let driver: {
+      id: string;
+      name: string;
+      phone: string | null;
+      vehicleType: string | null;
+      vehicleNumber: string | null;
+      latitude: number | null;
+      longitude: number | null;
+    } | null = null;
+
+    if (job.partnerId) {
+      const [[partnerRow], [vehicleRow]] = await Promise.all([
+        db
+          .select({
+            id: mobilityPartnerProfiles.id,
+            name: mobilityPartnerProfiles.fullName,
+            phone: user.phoneNumber,
+            latitude: partnerAvailability.currentLatitude,
+            longitude: partnerAvailability.currentLongitude,
+          })
+          .from(mobilityPartnerProfiles)
+          .innerJoin(user, eq(mobilityPartnerProfiles.userId, user.id))
+          .leftJoin(
+            partnerAvailability,
+            eq(partnerAvailability.partnerId, mobilityPartnerProfiles.id),
+          )
+          .where(eq(mobilityPartnerProfiles.id, job.partnerId))
+          .limit(1),
+        db
+          .select({
+            vehicleType: partnerVehicles.vehicleType,
+            registrationNumber: partnerVehicles.registrationNumber,
+          })
+          .from(partnerVehicles)
+          .where(eq(partnerVehicles.partnerId, job.partnerId))
+          .limit(1),
+      ]);
+
+      if (partnerRow) {
+        driver = {
+          id: partnerRow.id,
+          name: partnerRow.name,
+          phone: partnerRow.phone ?? null,
+          vehicleType: vehicleRow?.vehicleType ?? null,
+          vehicleNumber: vehicleRow?.registrationNumber ?? null,
+          latitude: isTerminal ? null : (partnerRow.latitude ?? null),
+          longitude: isTerminal ? null : (partnerRow.longitude ?? null),
+        };
+      }
+    }
 
     return {
       ...job,
@@ -3556,6 +3999,8 @@ export class OrdersController {
         stops.find((s) => s.stopType === DELIVERY_STOP_TYPES.PICKUP)?.addressLabel ?? '',
       dropoffAddress:
         stops.find((s) => s.stopType === DELIVERY_STOP_TYPES.DROPOFF)?.addressLabel ?? '',
+      driver,
+      trackingEvents,
     };
   }
 
@@ -3588,12 +4033,38 @@ export class OrdersController {
       throw new BadRequestException(`Parcel cannot be cancelled from status "${job.status}"`);
     }
 
+    const wasCaptured = job.paymentStatus === 'captured' || job.paymentStatus === 'paid';
+    const isWalletPaid = wasCaptured && job.paymentMethod === 'wallet';
+
     const [cancelled] = await db.transaction(async (tx) => {
+      let nextPaymentStatus = job.paymentStatus;
+      let trackingNote = 'Cancelled by customer';
+
+      if (isWalletPaid) {
+        const amountPaise = Math.round(Number.parseFloat(job.feeAmount ?? '0') * 100);
+        if (amountPaise > 0) {
+          await this.getWalletService().creditUser({
+            userId: identity.userId,
+            amountPaise,
+            type: 'credit_refund',
+            idempotencyKey: `refund:parcel:${job.id}`,
+            description: 'Refund for cancelled parcel delivery',
+            referenceType: 'delivery_job',
+            referenceId: job.id,
+          });
+        }
+        nextPaymentStatus = 'wallet_credited';
+        trackingNote = 'Cancelled by customer (refund credited to wallet)';
+      } else if (wasCaptured) {
+        nextPaymentStatus = 'refund_pending';
+        trackingNote = 'Cancelled by customer (refund pending)';
+      }
+
       const [updated] = await tx
         .update(deliveryJobs)
         .set({
           status: DELIVERY_JOB_STATUSES.CANCELLED,
-          ...(job.paymentStatus === 'captured' ? { paymentStatus: 'refunded' } : {}),
+          ...(wasCaptured ? { paymentStatus: nextPaymentStatus } : {}),
         })
         .where(and(eq(deliveryJobs.id, job.id), eq(deliveryJobs.status, job.status)))
         .returning();
@@ -3607,10 +4078,7 @@ export class OrdersController {
         status: DELIVERY_JOB_STATUSES.CANCELLED,
         latitude: job.pickupLatitude,
         longitude: job.pickupLongitude,
-        note:
-          job.paymentStatus === 'captured'
-            ? 'Cancelled by customer (payment marked refunded)'
-            : 'Cancelled by customer',
+        note: trackingNote,
       });
 
       return [updated];
@@ -3758,7 +4226,7 @@ export class PaymentsWebhookController {
 
             // oxlint-disable-next-line eslint/no-await-in-loop
             // oxlint-disable-next-line eslint/no-await-in-loop
-          await tx.insert(orderStatusHistory).values({
+            await tx.insert(orderStatusHistory).values({
               orderId: target.id,
               fromStatus: target.status,
               toStatus: ORDER_STATUSES.CONFIRMED,
@@ -3831,7 +4299,7 @@ export class PaymentsWebhookController {
 
             // oxlint-disable-next-line eslint/no-await-in-loop
             // oxlint-disable-next-line eslint/no-await-in-loop
-          await tx.insert(orderStatusHistory).values({
+            await tx.insert(orderStatusHistory).values({
               orderId: target.id,
               fromStatus: target.status,
               toStatus: ORDER_STATUSES.CANCELLED,

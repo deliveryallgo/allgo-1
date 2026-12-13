@@ -104,6 +104,26 @@ const NAV_ITEMS = [
   { id: 'devices', label: 'Devices' },
 ];
 
+async function geocodeAddress(
+  query: string,
+): Promise<{ latitude: number; longitude: number } | null> {
+  const trimmed = query.trim();
+  if (trimmed.length < 2) return null;
+  const result = await customerApi.get<{
+    items: Array<{
+      id: string;
+      displayName: string;
+      latitude: number;
+      longitude: number;
+    }>;
+  }>(`/locations/search?query=${encodeURIComponent(trimmed)}`);
+  const first = result.items[0];
+  if (!first || !Number.isFinite(first.latitude) || !Number.isFinite(first.longitude)) {
+    return null;
+  }
+  return { latitude: first.latitude, longitude: first.longitude };
+}
+
 export default function CustomerPage() {
   const router = useRouter();
   const [identity, setIdentity] = useState<AuthenticatedIdentity | null>(null);
@@ -158,6 +178,8 @@ export default function CustomerPage() {
   const [pitStopStoreId, setPitStopStoreId] = useState<string>('');
   const [ridesRefreshTick, setRidesRefreshTick] = useState(0);
   const [reviewOrderId, setReviewOrderId] = useState<string | null>(null);
+  const [onboardingSubmitting, setOnboardingSubmitting] = useState(false);
+  const [estimatingRide, setEstimatingRide] = useState(false);
   const orderKeyRef = useRef<{ itemId: string; key: string } | null>(null);
   const rideKeyRef = useRef<{ categoryId: string; key: string } | null>(null);
 
@@ -231,8 +253,10 @@ export default function CustomerPage() {
       if (businessFilter) {
         params.set('businessType', businessFilter);
       }
-      const list = await customerApi.get<NearbyStore[]>(`/discovery/nearby?${params.toString()}`);
-      setNearbyStores(list);
+      const result = await customerApi.get<{ items: NearbyStore[] }>(
+        `/discovery/nearby?${params.toString()}`,
+      );
+      setNearbyStores(result.items);
       setSectionErrors((prev) => ({ ...prev, nearby: undefined }));
     } catch (err) {
       setSectionErrors((prev) => ({
@@ -261,26 +285,6 @@ export default function CustomerPage() {
     void loadNearby();
   }, [loadData, loadNearby]);
 
-  async function geocodeAddress(
-    query: string,
-  ): Promise<{ latitude: number; longitude: number } | null> {
-    try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`,
-      );
-      if (!res.ok) return null;
-      const rows = (await res.json()) as Array<{ lat?: string; lon?: string }>;
-      const first = rows[0];
-      if (!first?.lat || !first?.lon) return null;
-      const parsedLat = Number.parseFloat(first.lat);
-      const parsedLon = Number.parseFloat(first.lon);
-      if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLon)) return null;
-      return { latitude: parsedLat, longitude: parsedLon };
-    } catch {
-      return null;
-    }
-  }
-
   async function handleOnboard(e: FormEvent) {
     e.preventDefault();
     setStatusMessage(null);
@@ -289,6 +293,7 @@ export default function CustomerPage() {
       setErrorMessage('State and postal code are required');
       return;
     }
+    setOnboardingSubmitting(true);
     try {
       let coords =
         lat !== null && lon !== null && (lat !== 0 || lon !== 0)
@@ -319,6 +324,8 @@ export default function CustomerPage() {
       await loadData();
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Failed to complete onboarding');
+    } finally {
+      setOnboardingSubmitting(false);
     }
   }
 
@@ -356,6 +363,7 @@ export default function CustomerPage() {
     e.preventDefault();
     setStatusMessage(null);
     setErrorMessage(null);
+    setEstimatingRide(true);
     try {
       const trimmedPickup = pickupAddress.trim();
       const useSavedPickup =
@@ -384,6 +392,8 @@ export default function CustomerPage() {
       setFareEstimates(estimates);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Failed to estimate ride');
+    } finally {
+      setEstimatingRide(false);
     }
   }
 
@@ -544,7 +554,13 @@ export default function CustomerPage() {
                   onChange={setPostalCode}
                 />
               </div>
-              <AppButton type="submit" variant="primary" className="mt-1 w-full">
+              <AppButton
+                type="submit"
+                variant="primary"
+                className="mt-1 w-full"
+                isLoading={onboardingSubmitting}
+                loadingText="Saving..."
+              >
                 Save &amp; Start Exploring
               </AppButton>
             </Form>
@@ -730,224 +746,239 @@ export default function CustomerPage() {
                 ))}
               </div>
 
-              {webCart.length > 0 ? (() => {
-                const distinctStores = groupCartLinesByStore(
-                  webCart.map((line) => ({
-                    storeId: line.item.storeId,
-                    quantity: line.quantity,
-                    itemType: line.item.itemType,
-                  })),
-                );
-                const isMultiCheckout = distinctStores.length >= 2;
-                return (
-                <div className="mt-6 rounded-xl border border-border bg-background p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-base font-semibold text-foreground">
-                        Cart &amp; Checkout ({webCart.reduce((s, l) => s + l.quantity, 0)} items)
-                      </h3>
-                      {isMultiCheckout ? (
-                        <span className="rounded-full bg-accent/15 px-2.5 py-0.5 text-xs font-semibold text-accent">
-                          Grocery + Food Multi-Checkout ({distinctStores.length} stores · 1 Delivery Fee)
-                        </span>
-                      ) : null}
-                    </div>
-                    <Button size="sm" variant="outline" onPress={() => setWebCart([])}>
-                      Clear
-                    </Button>
-                  </div>
-                  <div className="mt-3 flex flex-col gap-2">
-                    {webCart.map((line) => (
-                      <div key={line.item.id} className="flex items-center justify-between text-sm">
-                        <span className="flex items-center gap-2">
-                          <span>
-                            {line.item.name} × {line.quantity}
-                          </span>
-                          <span className="rounded bg-surface-secondary px-1.5 py-0.5 text-[10px] font-semibold uppercase text-muted">
-                            {line.item.itemType.replace(/_/g, ' ')}
-                          </span>
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onPress={() =>
-                              setWebCart((prev) =>
-                                prev
-                                  .map((l) =>
-                                    l.item.id === line.item.id
-                                      ? { ...l, quantity: l.quantity - 1 }
-                                      : l,
-                                  )
-                                  .filter((l) => l.quantity > 0),
-                              )
-                            }
-                          >
-                            -
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onPress={() =>
-                              setWebCart((prev) =>
-                                prev.map((l) =>
-                                  l.item.id === line.item.id
-                                    ? { ...l, quantity: l.quantity + 1 }
-                                    : l,
-                                ),
-                              )
-                            }
-                          >
-                            +
+              {webCart.length > 0
+                ? (() => {
+                    const distinctStores = groupCartLinesByStore(
+                      webCart.map((line) => ({
+                        storeId: line.item.storeId,
+                        quantity: line.quantity,
+                        itemType: line.item.itemType,
+                      })),
+                    );
+                    const isMultiCheckout = distinctStores.length >= 2;
+                    return (
+                      <div className="mt-6 rounded-xl border border-border bg-background p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-base font-semibold text-foreground">
+                              Cart &amp; Checkout ({webCart.reduce((s, l) => s + l.quantity, 0)}{' '}
+                              items)
+                            </h3>
+                            {isMultiCheckout ? (
+                              <span className="rounded-full bg-accent/15 px-2.5 py-0.5 text-xs font-semibold text-accent">
+                                Grocery + Food Multi-Checkout ({distinctStores.length} stores · 1
+                                Delivery Fee)
+                              </span>
+                            ) : null}
+                          </div>
+                          <Button size="sm" variant="outline" onPress={() => setWebCart([])}>
+                            Clear
                           </Button>
                         </div>
+                        <div className="mt-3 flex flex-col gap-2">
+                          {webCart.map((line) => (
+                            <div
+                              key={line.item.id}
+                              className="flex items-center justify-between text-sm"
+                            >
+                              <span className="flex items-center gap-2">
+                                <span>
+                                  {line.item.name} × {line.quantity}
+                                </span>
+                                <span className="rounded bg-surface-secondary px-1.5 py-0.5 text-[10px] font-semibold text-muted uppercase">
+                                  {line.item.itemType.replace(/_/g, ' ')}
+                                </span>
+                              </span>
+                              <div className="flex items-center gap-2">
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onPress={() =>
+                                    setWebCart((prev) =>
+                                      prev
+                                        .map((l) =>
+                                          l.item.id === line.item.id
+                                            ? { ...l, quantity: l.quantity - 1 }
+                                            : l,
+                                        )
+                                        .filter((l) => l.quantity > 0),
+                                    )
+                                  }
+                                >
+                                  -
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onPress={() =>
+                                    setWebCart((prev) =>
+                                      prev.map((l) =>
+                                        l.item.id === line.item.id
+                                          ? { ...l, quantity: l.quantity + 1 }
+                                          : l,
+                                      ),
+                                    )
+                                  }
+                                >
+                                  +
+                                </Button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                          <select
+                            aria-label="Delivery Address"
+                            className="rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+                            value={selectedAddressId}
+                            onChange={(e) => setSelectedAddressId(e.target.value)}
+                          >
+                            {addresses.map((a) => (
+                              <option key={a.id} value={a.id}>
+                                {a.label}: {a.addressLine1}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            aria-label="Payment Method"
+                            className="rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+                            value={checkoutPaymentMethod}
+                            onChange={(e) =>
+                              setCheckoutPaymentMethod(
+                                e.target.value as 'online' | 'cod' | 'wallet',
+                              )
+                            }
+                          >
+                            <option value="online">Online</option>
+                            <option value="cod">Cash (COD)</option>
+                            <option value="wallet">Wallet</option>
+                          </select>
+                          {!isMultiCheckout ? (
+                            <AppInput
+                              name="offerCode"
+                              label="Offer Code"
+                              placeholder="Promo code (optional)"
+                              value={offerCode}
+                              onChange={setOfferCode}
+                            />
+                          ) : (
+                            <div className="flex items-center rounded-lg border border-accent/30 bg-accent/5 px-3 py-2 text-xs font-medium text-accent">
+                              Single shared delivery fee applied automatically
+                            </div>
+                          )}
+                        </div>
+                        <div className="mt-4 flex flex-wrap items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onPress={async () => {
+                              setStatusMessage(null);
+                              setErrorMessage(null);
+                              const firstLine = webCart[0];
+                              if (!firstLine) return;
+                              const addrId = selectedAddressId || addresses[0]?.id;
+                              if (!addrId) {
+                                setErrorMessage('Please add a delivery address first');
+                                return;
+                              }
+                              try {
+                                await Promise.all(
+                                  distinctStores.map((st) =>
+                                    customerApi.delete(`/cart/${st.storeId}`).catch(() => null),
+                                  ),
+                                );
+                                await Promise.all(
+                                  webCart.map((line) =>
+                                    customerApi.post('/cart/items', {
+                                      storeId: line.item.storeId,
+                                      catalogItemId: line.item.id,
+                                      quantity: line.quantity,
+                                    }),
+                                  ),
+                                );
+                                if (
+                                  !orderKeyRef.current ||
+                                  orderKeyRef.current.itemId !== firstLine.item.id
+                                ) {
+                                  orderKeyRef.current = {
+                                    itemId: firstLine.item.id,
+                                    key: `web_${crypto.randomUUID()}`,
+                                  };
+                                }
+                                if (isMultiCheckout) {
+                                  await customerApi.post('/orders/bundle', {
+                                    stores: distinctStores.slice(0, 3).map((s) => ({
+                                      storeId: s.storeId,
+                                      orderType: s.orderType,
+                                    })),
+                                    addressId: addrId,
+                                    paymentMethod: checkoutPaymentMethod,
+                                    idempotencyKey: orderKeyRef.current.key,
+                                  });
+                                  orderKeyRef.current = null;
+                                  setWebCart([]);
+                                  setOfferCode('');
+                                  setStatusMessage(
+                                    `Multi-Store Combo Bundle (${distinctStores.length} stores) placed with 1 delivery fee!`,
+                                  );
+                                  setActiveNav('orders');
+                                  await loadData();
+                                } else {
+                                  const created = await customerApi.post<CustomerOrder>('/orders', {
+                                    storeId: firstLine.item.storeId,
+                                    addressId: addrId,
+                                    orderType:
+                                      firstLine.item.itemType === 'home_food'
+                                        ? 'home_food'
+                                        : firstLine.item.itemType,
+                                    paymentMethod: checkoutPaymentMethod,
+                                    ...(offerCode.trim() ? { offerCode: offerCode.trim() } : {}),
+                                    idempotencyKey: orderKeyRef.current.key,
+                                  });
+                                  orderKeyRef.current = null;
+                                  setWebCart([]);
+                                  setOfferCode('');
+                                  setStatusMessage(`Order ${created.orderNumber} placed!`);
+                                  setActiveNav('orders');
+                                  await loadData();
+                                }
+                              } catch (err) {
+                                setErrorMessage(
+                                  err instanceof Error ? err.message : 'Failed to place order',
+                                );
+                              }
+                            }}
+                          >
+                            {isMultiCheckout
+                              ? `Place ${distinctStores.length}-Store Multi-Checkout Bundle`
+                              : 'Place Order'}
+                          </Button>
+                        </div>
+                        <div className="mt-3">
+                          <MultiCheckoutBanner
+                            compact
+                            storeCount={distinctStores.length}
+                            onAddStore={async () => {
+                              try {
+                                await Promise.all(
+                                  webCart.map((line) =>
+                                    customerApi.post('/cart/items', {
+                                      storeId: line.item.storeId,
+                                      catalogItemId: line.item.id,
+                                      quantity: line.quantity,
+                                    }),
+                                  ),
+                                );
+                              } finally {
+                                setActiveNav('bundle');
+                              }
+                            }}
+                          />
+                        </div>
                       </div>
-                    ))}
-                  </div>
-                  <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                    <select
-                      aria-label="Delivery Address"
-                      className="rounded-lg border border-border bg-surface px-3 py-2 text-sm"
-                      value={selectedAddressId}
-                      onChange={(e) => setSelectedAddressId(e.target.value)}
-                    >
-                      {addresses.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.label}: {a.addressLine1}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      aria-label="Payment Method"
-                      className="rounded-lg border border-border bg-surface px-3 py-2 text-sm"
-                      value={checkoutPaymentMethod}
-                      onChange={(e) =>
-                        setCheckoutPaymentMethod(e.target.value as 'online' | 'cod' | 'wallet')
-                      }
-                    >
-                      <option value="online">Online</option>
-                      <option value="cod">Cash (COD)</option>
-                      <option value="wallet">Wallet</option>
-                    </select>
-                    {!isMultiCheckout ? (
-                      <AppInput
-                        name="offerCode"
-                        label="Offer Code"
-                        placeholder="Promo code (optional)"
-                        value={offerCode}
-                        onChange={setOfferCode}
-                      />
-                    ) : (
-                      <div className="flex items-center rounded-lg border border-accent/30 bg-accent/5 px-3 py-2 text-xs font-medium text-accent">
-                        Single shared delivery fee applied automatically
-                      </div>
-                    )}
-                  </div>
-                  <div className="mt-4 flex flex-wrap items-center gap-2">
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onPress={async () => {
-                        setStatusMessage(null);
-                        setErrorMessage(null);
-                        const firstLine = webCart[0];
-                        if (!firstLine) return;
-                        const addrId = selectedAddressId || addresses[0]?.id;
-                        if (!addrId) {
-                          setErrorMessage('Please add a delivery address first');
-                          return;
-                        }
-                        try {
-                          for (const st of distinctStores) {
-                            await customerApi.delete(`/cart/${st.storeId}`).catch(() => null);
-                          }
-                          for (const line of webCart) {
-                            await customerApi.post('/cart/items', {
-                              storeId: line.item.storeId,
-                              catalogItemId: line.item.id,
-                              quantity: line.quantity,
-                            });
-                          }
-                          if (
-                            !orderKeyRef.current ||
-                            orderKeyRef.current.itemId !== firstLine.item.id
-                          ) {
-                            orderKeyRef.current = {
-                              itemId: firstLine.item.id,
-                              key: `web_${crypto.randomUUID()}`,
-                            };
-                          }
-                          if (isMultiCheckout) {
-                            await customerApi.post('/orders/bundle', {
-                              stores: distinctStores.slice(0, 3).map((s) => ({
-                                storeId: s.storeId,
-                                orderType: s.orderType,
-                              })),
-                              addressId: addrId,
-                              paymentMethod: checkoutPaymentMethod,
-                              idempotencyKey: orderKeyRef.current.key,
-                            });
-                            orderKeyRef.current = null;
-                            setWebCart([]);
-                            setOfferCode('');
-                            setStatusMessage(
-                              `Multi-Store Combo Bundle (${distinctStores.length} stores) placed with 1 delivery fee!`,
-                            );
-                            setActiveNav('orders');
-                            await loadData();
-                          } else {
-                            const created = await customerApi.post<CustomerOrder>('/orders', {
-                              storeId: firstLine.item.storeId,
-                              addressId: addrId,
-                              orderType:
-                                firstLine.item.itemType === 'home_food'
-                                  ? 'home_food'
-                                  : firstLine.item.itemType,
-                              paymentMethod: checkoutPaymentMethod,
-                              ...(offerCode.trim() ? { offerCode: offerCode.trim() } : {}),
-                              idempotencyKey: orderKeyRef.current.key,
-                            });
-                            orderKeyRef.current = null;
-                            setWebCart([]);
-                            setOfferCode('');
-                            setStatusMessage(`Order ${created.orderNumber} placed!`);
-                            setActiveNav('orders');
-                            await loadData();
-                          }
-                        } catch (err) {
-                          setErrorMessage(
-                            err instanceof Error ? err.message : 'Failed to place order',
-                          );
-                        }
-                      }}
-                    >
-                      {isMultiCheckout
-                        ? `Place ${distinctStores.length}-Store Multi-Checkout Bundle`
-                        : 'Place Order'}
-                    </Button>
-                  </div>
-                  <div className="mt-3">
-                    <MultiCheckoutBanner
-                      compact
-                      storeCount={distinctStores.length}
-                      onAddStore={async () => {
-                        try {
-                          for (const line of webCart) {
-                            await customerApi.post('/cart/items', {
-                              storeId: line.item.storeId,
-                              catalogItemId: line.item.id,
-                              quantity: line.quantity,
-                            });
-                          }
-                        } finally {
-                          setActiveNav('bundle');
-                        }
-                      }}
-                    />
-                  </div>
-                </div>
-                );
-              })() : null}
+                    );
+                  })()
+                : null}
             </div>
           ) : null}
         </div>
@@ -1130,9 +1161,7 @@ export default function CustomerPage() {
                   setStatusMessage('Thank you! Your order review has been submitted.');
                   setReviewOrderId(null);
                 } catch (err) {
-                  setErrorMessage(
-                    err instanceof Error ? err.message : 'Unable to submit review',
-                  );
+                  setErrorMessage(err instanceof Error ? err.message : 'Unable to submit review');
                 }
               }}
             />
@@ -1241,7 +1270,13 @@ export default function CustomerPage() {
                 value={dropoffAddress}
                 onChange={setDropoffAddress}
               />
-              <AppButton type="submit" variant="primary" className="w-full">
+              <AppButton
+                type="submit"
+                variant="primary"
+                className="w-full"
+                isLoading={estimatingRide}
+                loadingText="Estimating..."
+              >
                 Get Fare Estimates
               </AppButton>
             </Form>
@@ -1336,12 +1371,11 @@ export default function CustomerPage() {
               longitude?: number;
               isDefault?: boolean;
             };
-            return {
-              ...a,
+            return Object.assign({}, a, {
               latitude: extra.latitude ?? 0,
               longitude: extra.longitude ?? 0,
               isDefault: extra.isDefault ?? false,
-            };
+            });
           })}
           onChanged={loadData}
         />

@@ -47,10 +47,11 @@ export default function DriverHomeScreen() {
 
   useEffect(() => {
     if (!identity) {
-      void refreshIdentity().then((me) => {
+      void (async () => {
+        const me = await refreshIdentity();
         const online = Boolean((me?.mobilityPartner as { isOnline?: boolean } | null)?.isOnline);
         setIsOnline(online);
-      });
+      })();
     }
   }, [identity, refreshIdentity]);
 

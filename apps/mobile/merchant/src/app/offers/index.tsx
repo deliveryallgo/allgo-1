@@ -168,13 +168,17 @@ export default function MerchantOffersScreen() {
                   title={offer.title}
                   code={offer.code}
                   discountLabel={
-                    offer.discountType === 'percentage' && offer.discountValue != null
+                    offer.discountType === 'percentage' &&
+                    offer.discountValue !== undefined &&
+                    offer.discountValue !== null
                       ? `${Number(offer.discountValue)}% OFF`
-                      : offer.discountType === 'flat' && offer.discountValue != null
+                      : offer.discountType === 'flat' &&
+                          offer.discountValue !== undefined &&
+                          offer.discountValue !== null
                         ? `₹${offer.discountValue} OFF`
-                        : offer.discountPercent != null
+                        : offer.discountPercent !== undefined && offer.discountPercent !== null
                           ? `${offer.discountPercent}% OFF`
-                          : offer.discountAmount != null
+                          : offer.discountAmount !== undefined && offer.discountAmount !== null
                             ? `₹${offer.discountAmount} OFF`
                             : 'PROMO'
                   }

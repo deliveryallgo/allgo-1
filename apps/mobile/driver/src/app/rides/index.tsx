@@ -414,7 +414,9 @@ export default function DriverRidesScreen() {
               </Text>
               <Text className="text-xs text-muted">
                 Dropoff: {req.dropoffAddress ?? 'Destination'}
-                {req.estimatedFare != null ? ` • Est. ₹${req.estimatedFare}` : ''}
+                {req.estimatedFare !== undefined && req.estimatedFare !== null
+                  ? ` • Est. ₹${req.estimatedFare}`
+                  : ''}
               </Text>
               <Button
                 className="mt-1 rounded-full"

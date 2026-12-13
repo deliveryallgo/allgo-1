@@ -1,0 +1,1 @@
+ALTER TABLE "pricing_rules" ADD COLUMN "partner_payout_bps" integer DEFAULT 8000 NOT NULL;

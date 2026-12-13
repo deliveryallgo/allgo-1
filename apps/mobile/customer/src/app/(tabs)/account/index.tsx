@@ -99,7 +99,7 @@ export default function CustomerAccountScreen() {
           {
             title: 'My Orders',
             subtitle: 'Track active and past deliveries',
-            onPress: () => router.push('/(tabs)/explore'),
+            onPress: () => router.push('/(tabs)/orders'),
           },
           {
             title: 'Saved Addresses',
@@ -115,6 +115,21 @@ export default function CustomerAccountScreen() {
             title: 'Notifications',
             subtitle: 'Live order and ride updates',
             onPress: () => router.push('/notifications'),
+          },
+          {
+            title: 'Help & Support',
+            subtitle: 'Browse FAQs or contact support',
+            onPress: () => router.push('/support' as never),
+          },
+          {
+            title: 'Privacy Policy',
+            subtitle: 'Review how account data is used',
+            onPress: () => router.push('/content/privacy' as never),
+          },
+          {
+            title: 'Terms of Service',
+            subtitle: 'Review the current service terms',
+            onPress: () => router.push('/content/terms' as never),
           },
           {
             title: 'Shopping Cart',
@@ -176,21 +191,21 @@ export default function CustomerAccountScreen() {
                 text: 'Delete Account',
                 style: 'destructive',
                 onPress: () => {
-                  void mobileCustomerApi
-                    .request('/customers/account', { method: 'DELETE' })
-                    .then(async () => {
+                  void (async () => {
+                    try {
+                      await mobileCustomerApi.request('/customers/account', { method: 'DELETE' });
                       await signOut();
                       showToast({ title: 'Account deleted', tone: 'info' });
                       router.replace('/(auth)/login');
-                    })
-                    .catch((err) => {
+                    } catch (err) {
                       showToast({
                         title: 'Delete failed',
                         description:
                           err instanceof Error ? err.message : 'Unable to delete account',
                         tone: 'danger',
                       });
-                    });
+                    }
+                  })();
                 },
               },
             ],

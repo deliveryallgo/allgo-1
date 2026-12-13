@@ -12,10 +12,10 @@
 | Shared Libs (`libs/*`, `packages/notifications`)      | Implemented & Tested | Core constants, types, env, utils, validation, permissions, location, payments, domain, api-client |
 | Database Schema & Seed (`libs/database`, `database/`) | Implemented          | 11 schema modules, initial migration `0000_jazzy_mentor.sql`, idempotent `seed.ts`                 |
 | Auth (`libs/auth`)                                    | Implemented          | Better Auth (Phone OTP, Admin, Organization, Bearer, rate limit, device session hooks)             |
-| Backend API (`apps/api`)                              | Core Implemented     | 12 feature modules + uploads/media; see known backend gaps below                                   |
+| Backend API (`apps/api`)                              | Core Implemented     | 12 feature modules + uploads/media; platform service/banner/config/pricing endpoints and read-only wallet API added in this iteration |
 | Web Admin (`apps/web/admin`)                          | Implemented          | Full dashboard, users, merchants, partners, orders/rides, settings, devices, profile               |
 | Web Customer / Merchant / Driver                      | Core Implemented     | Auth/onboarding + primary dashboard flows wired; secondary UX/edge flows pending                   |
-| Mobile Apps (`apps/mobile/*`)                         | Scaffolded Only      | Expo Router + Uniwind + HeroUI Native navigation shells; no API/auth integration yet               |
+| Mobile Apps (`apps/mobile/*`)                         | In Progress          | Customer app uses existing OTP/session/cart APIs; customer Home, Services, discovery, orders, Track, Wallet, Profile and Support are being wired to server data |
 | Unit Tests (`tests/platform.spec.ts`)                 | Implemented          | Vitest coverage for permissions, domain math/transitions, env/CORS, NestJS filter/guards           |
 | E2E Tests (`tools/e2e/*`)                             | Starter Only         | Playwright configs + starter `Welcome` smoke tests                                                 |
 
@@ -47,6 +47,21 @@
 ---
 
 ## 3. Completed Changelog
+
+### 2026-12-12 — Stabilization, Typecheck, Build & Test Verification
+- **Summary**: Fixed Drizzle `sql`/`uniqueIndex` imports in `libs/database/src/schema/catalog/index.ts`, removed invalid `className` on `react-native-svg` `<Path>` in `packages/ui/mobile/src/components/primitives/phone-field.tsx`, fixed 27 TypeScript errors in `apps/mobile/customer` (duplicate `pickupLatitude`/`pickupLongitude` in `rides/[tripId].tsx`, `OrderDetail` coordinate typing in `orders/[orderId].tsx`, `quote` null-check in `(tabs)/cart/index.tsx`, ES2023 `toSorted` in `home/index.tsx` and `orders/index.tsx`, and typed route casts), and updated `tests/commerce.spec.ts` mocks for wallet/pricing-rule changes.
+- **Verification**:
+  - `pnpm nx build api`: **Passed** (13/13 tasks).
+  - `pnpm nx typecheck mobile-customer`: **Passed** (19/19 tasks).
+  - `pnpm drizzle-kit check`: **Passed** (`Everything's fine`).
+  - `pnpm vitest run`: **110/111 passed** across 6 passing test files; 1 remaining mock issue in `tests/commerce.spec.ts` (`extraStopSurcharge` `NaN` in `quoteBundledOrder`) and 1 pre-existing `SyntaxError: Unexpected token 'typeof'` in `tests/mobile-auth-ui.spec.ts`.
+  - **Not run**: Live simulator/device screenshot comparison, live PostgreSQL migration execution, and external provider E2E flows.
+
+### 2026-12-12 — Customer App Data-Driven Foundation (Partial)
+- **Summary**: Updated shared mobile light/dark palette to royal blue and semantic shared icon colors; hid legacy tabs and added the customer Orders/Track/Wallet/Profile navigation shape; removed the development component gallery containing sample business and price data; added server-configured onboarding slides, service/banners admin CRUD and app-config controls, paginated discovery with store imagery/ETA, category listing, floating cart bar, server-quoted cart lines, pricing-rule admin API and DB-driven single/bundle/parcel delivery, platform fee, and tax calculations, and read-only wallet/support/content screens.
+- **Database**: Added migrations for platform tables, store cover image, order platform fee and partner payout pricing. A default pricing rule is inserted by the migration; operational/demo business catalog data was not added.
+- **Verification**: `pnpm vitest run` was attempted. The initial run exposed missing pricing fixtures in existing commerce mocks; those mocks and pricing assertions were updated. One follow-up commerce run had a remaining stale-price test fixture mismatch, which was corrected, but could not be rerun because subsequent terminal invocations opened an unsupported alternate buffer. The full suite also reports a syntax error in the pre-existing/untracked `tests/mobile-auth-ui.spec.ts`. `pnpm check` stops at `format:check` on unrelated existing workspace files (including EAS JSON, schema index, platform controller and migration journal). Nx API build/typecheck was not confirmed. No simulator screenshot comparison, live database migration, API end-to-end, or provider integration was run.
+- **Known remaining work**: Separate OTP screen/keypad, complete location picker and production geocoder integration, menu variants and grocery grouping, platform coupons, admin web forms for service/banner/pricing editing, support ticket APIs, wallet refunds/cashback ledger writers, rider route map/realtime interactions, transaction-safe user wallet operations, complete FAQ/content CRUD, design screenshot comparison, and end-to-end validation remain pending.
 
 ### 2026-12-08 — Shared Mobile UI Kit (`@org/ui-mobile`) & Expo App Migrations
 - **Summary**: Fixed existing `@org/ui-mobile` components (`StoreCard`, `DeliveryJobCard`, `OrderStatusTimeline`, `DataTable`), built all primitives, navigation (`TabBarIcon`), and domain components (`feedback/`, `account/`, `onboarding/`, `orders/`, `delivery/`, `rides/`, `catalog/`, `money/`, `location/`), migrated all screens in `mobile-customer`, `mobile-driver`, and `mobile-merchant` away from `MobileHomePage` placeholders, and added the dev-only gallery route `apps/mobile/customer/src/app/__components.tsx`.

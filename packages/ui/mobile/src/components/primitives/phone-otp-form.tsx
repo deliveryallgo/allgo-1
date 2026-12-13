@@ -10,6 +10,9 @@ export interface PhoneOtpFormProps {
   isSubmitting?: boolean;
 }
 
+/**
+ * @deprecated Use `PhoneLoginScreen` from `@org/ui-mobile` instead.
+ */
 export function PhoneOtpForm({ onSendOtp, onVerifyOtp, isSubmitting = false }: PhoneOtpFormProps) {
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');

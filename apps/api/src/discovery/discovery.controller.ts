@@ -3,17 +3,21 @@ import { ApiTags } from '@nestjs/swagger';
 import {
   and,
   brands,
+  desc,
   eq,
   getDb,
   gte,
   ilike,
+  inArray,
   isNull,
   lte,
   merchantAccounts,
+  offers,
   storeLocations,
   stores,
 } from '@org/database';
-import { getBoundingBox } from '@org/location';
+import { estimateTravelMinutes, getBoundingBox } from '@org/location';
+import { MERCHANT_BUSINESS_TYPES } from '@org/constants';
 import { haversineDistanceKm } from '@org/utils';
 import { nearbyDiscoverySchema } from '@org/validation';
 import { z } from 'zod';
@@ -46,6 +50,24 @@ export class DiscoveryController {
     if (query.businessType) {
       conditions.push(eq(merchantAccounts.businessType, query.businessType));
     }
+    if (query.serviceType) {
+      const businessTypes =
+        query.serviceType === 'food'
+          ? [
+              MERCHANT_BUSINESS_TYPES.RESTAURANT,
+              MERCHANT_BUSINESS_TYPES.HOME_KITCHEN,
+              MERCHANT_BUSINESS_TYPES.INDEPENDENT_STORE,
+            ]
+          : query.serviceType === 'grocery'
+            ? [
+                MERCHANT_BUSINESS_TYPES.INDEPENDENT_STORE,
+                MERCHANT_BUSINESS_TYPES.INDIVIDUAL_SELLER,
+                MERCHANT_BUSINESS_TYPES.BRAND,
+                MERCHANT_BUSINESS_TYPES.MULTI_BRANCH,
+              ]
+            : undefined;
+      if (businessTypes) conditions.push(inArray(merchantAccounts.businessType, businessTypes));
+    }
     if (query.brandId) {
       conditions.push(eq(stores.brandId, query.brandId));
     }
@@ -54,32 +76,39 @@ export class DiscoveryController {
     }
 
     const rows = await db
-      .select({
-        storeId: stores.id,
-        storeName: stores.name,
-        slug: stores.slug,
-        merchantAccountId: stores.merchantAccountId,
-        businessType: merchantAccounts.businessType,
-        brandId: stores.brandId,
-        brandName: brands.name,
-        latitude: storeLocations.latitude,
-        longitude: storeLocations.longitude,
-        city: storeLocations.city,
-        hideExactAddress: storeLocations.hideExactAddress,
-        addressLine1: storeLocations.addressLine1,
-        serviceRadiusKm: stores.serviceRadiusKm,
-        isOpen: stores.isOpen,
-        ratingAverage: stores.ratingAverage,
-        ratingCount: stores.ratingCount,
-      })
-      .from(stores)
-      .innerJoin(merchantAccounts, eq(stores.merchantAccountId, merchantAccounts.id))
-      .innerJoin(storeLocations, eq(storeLocations.storeId, stores.id))
-      .leftJoin(brands, eq(stores.brandId, brands.id))
-      .where(and(...conditions))
-      .limit(100);
+        .select({
+          storeId: stores.id,
+          storeName: stores.name,
+          slug: stores.slug,
+          merchantAccountId: stores.merchantAccountId,
+          businessType: merchantAccounts.businessType,
+          brandId: stores.brandId,
+          brandName: brands.name,
+          coverImageUrl: stores.coverImageUrl,
+          brandCoverImageUrl: brands.coverImageUrl,
+          preparationTimeMinutes: stores.preparationTimeMinutes,
+          latitude: storeLocations.latitude,
+          longitude: storeLocations.longitude,
+          city: storeLocations.city,
+          hideExactAddress: storeLocations.hideExactAddress,
+          addressLine1: storeLocations.addressLine1,
+          serviceRadiusKm: stores.serviceRadiusKm,
+          isOpen: stores.isOpen,
+          ratingAverage: stores.ratingAverage,
+          ratingCount: stores.ratingCount,
+        })
+        .from(stores)
+        .innerJoin(merchantAccounts, eq(stores.merchantAccountId, merchantAccounts.id))
+        .innerJoin(storeLocations, eq(storeLocations.storeId, stores.id))
+        .leftJoin(brands, eq(stores.brandId, brands.id))
+        .where(and(...conditions));
 
-    return rows
+    const supportedServiceTypes = new Set(['food', 'grocery']);
+    if (query.serviceType && !supportedServiceTypes.has(query.serviceType)) {
+      return { items: [], page: query.page, limit: query.limit, total: 0 };
+    }
+
+    const serviceable = rows
       .map((row) => {
         const distanceKm = haversineDistanceKm(
           { latitude: query.latitude, longitude: query.longitude },
@@ -93,6 +122,7 @@ export class DiscoveryController {
           businessType: row.businessType,
           brandId: row.brandId,
           brandName: row.brandName,
+          coverImageUrl: row.coverImageUrl ?? row.brandCoverImageUrl,
           city: row.city,
           // Never expose exact address when hideExactAddress is enabled (e.g. home kitchens)
           publicArea: row.hideExactAddress ? row.city : row.addressLine1,
@@ -102,10 +132,53 @@ export class DiscoveryController {
           isOpen: row.isOpen,
           ratingAverage: row.ratingAverage,
           ratingCount: row.ratingCount,
+          estimatedDeliveryMinutes: row.preparationTimeMinutes + estimateTravelMinutes(distanceKm),
         };
       })
-      .filter((item) => item.distanceKm <= query.radiusKm)
+      .filter((item) => item.distanceKm <= query.radiusKm && item.isServiceable)
       .toSorted((a, b) => a.distanceKm - b.distanceKm);
+    const offset = (query.page - 1) * query.limit;
+    const pagedItems = serviceable.slice(offset, offset + query.limit);
+
+    const activeOfferByStoreId = new Map<string, string>();
+    if (pagedItems.length > 0) {
+      const now = new Date();
+      const pagedStoreIds = pagedItems.map((item) => item.storeId);
+      const activeOffers = await db
+        .select({
+          storeId: offers.storeId,
+          title: offers.title,
+          createdAt: offers.createdAt,
+        })
+        .from(offers)
+        .where(
+          and(
+            inArray(offers.storeId, pagedStoreIds),
+            eq(offers.scope, 'store'),
+            eq(offers.isActive, true),
+            lte(offers.startsAt, now),
+            gte(offers.endsAt, now),
+          ),
+        )
+        .orderBy(desc(offers.createdAt));
+
+      for (const offer of activeOffers) {
+        if (offer.storeId && !activeOfferByStoreId.has(offer.storeId)) {
+          activeOfferByStoreId.set(offer.storeId, offer.title);
+        }
+      }
+    }
+
+    return {
+      items: pagedItems.map((item) =>
+        Object.assign({}, item, {
+          activeOfferTitle: activeOfferByStoreId.get(item.storeId) ?? null,
+        }),
+      ),
+      page: query.page,
+      limit: query.limit,
+      total: serviceable.length,
+    };
   }
 
   @Get('brands')

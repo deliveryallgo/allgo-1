@@ -9,6 +9,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -65,6 +66,7 @@ import {
   rideHandoffRespondSchema,
   rideRequestSchema,
   startRideTripSchema,
+  paginationQuerySchema,
 } from '@org/validation';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
@@ -78,6 +80,15 @@ const safetyEventSchema = z.object({
   longitude: z.number().min(-180).max(180).optional(),
   notes: z.string().max(500).optional(),
 });
+
+const TERMINAL_RIDE_STATUSES = new Set<string>([
+  RIDE_STATUSES.COMPLETED,
+  'cancelled',
+  RIDE_STATUSES.CANCELLED_BY_CUSTOMER,
+  RIDE_STATUSES.CANCELLED_BY_PARTNER,
+  RIDE_STATUSES.CANCELLED_BY_SYSTEM,
+  'failed',
+]);
 
 const ACTIVE_RIDE_STATUSES = [
   RIDE_STATUSES.REQUESTED,
@@ -172,49 +183,50 @@ export class RidesController {
     const durationMin = estimateTravelMinutes(distanceKm, 28);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
-    const quotes: RideQuoteSummary[] = [];
-    for (const cat of categories) {
-      const fare = calculateRideFare(
-        {
+    const quotes: RideQuoteSummary[] = await Promise.all(
+      categories.map(async (cat) => {
+        const fare = calculateRideFare(
+          {
+            categoryId: cat.id,
+            categoryName: cat.name,
+            vehicleType: cat.vehicleType,
+            baseFare: Number.parseFloat(cat.baseFare),
+            perKmRate: Number.parseFloat(cat.perKmRate),
+            perMinuteRate: Number.parseFloat(cat.perMinuteRate),
+            minimumFare: Number.parseFloat(cat.minimumFare),
+            platformCommissionPercent: Number.parseFloat(cat.platformCommissionPercent),
+            waitingChargePerMinute: Number.parseFloat(cat.waitingChargePerMinute),
+            currency: cat.currency,
+          },
+          distanceKm,
+          durationMin,
+        );
+
+        const [inserted] = await db
+          .insert(rideQuotes)
+          .values({
+            customerId: identity.customerProfile?.id ?? null,
+            categoryId: cat.id,
+            distanceKm,
+            estimatedDurationMin: durationMin,
+            totalFare: toMoneyString(fare.totalFare),
+            expiresAt,
+          })
+          .returning();
+
+        return {
+          id: inserted.id,
           categoryId: cat.id,
           categoryName: cat.name,
           vehicleType: cat.vehicleType,
-          baseFare: Number.parseFloat(cat.baseFare),
-          perKmRate: Number.parseFloat(cat.perKmRate),
-          perMinuteRate: Number.parseFloat(cat.perMinuteRate),
-          minimumFare: Number.parseFloat(cat.minimumFare),
-          platformCommissionPercent: Number.parseFloat(cat.platformCommissionPercent),
-          waitingChargePerMinute: Number.parseFloat(cat.waitingChargePerMinute),
-          currency: cat.currency,
-        },
-        distanceKm,
-        durationMin,
-      );
-
-      const [inserted] = await db
-        .insert(rideQuotes)
-        .values({
-          customerId: identity.customerProfile?.id ?? null,
-          categoryId: cat.id,
           distanceKm,
           estimatedDurationMin: durationMin,
-          totalFare: toMoneyString(fare.totalFare),
-          expiresAt,
-        })
-        .returning();
-
-      quotes.push({
-        id: inserted.id,
-        categoryId: cat.id,
-        categoryName: cat.name,
-        vehicleType: cat.vehicleType,
-        distanceKm,
-        estimatedDurationMin: durationMin,
-        totalFare: inserted.totalFare,
-        currency: fare.currency,
-        expiresAt: inserted.expiresAt.toISOString(),
-      });
-    }
+          totalFare: inserted.totalFare,
+          currency: fare.currency,
+          expiresAt: inserted.expiresAt.toISOString(),
+        };
+      }),
+    );
 
     return quotes;
   }
@@ -1416,6 +1428,126 @@ export class RidesController {
     return event;
   }
 
+  @Get('requests/:requestId')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async getRideRequest(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('requestId', ParseUUIDPipe) requestId: string,
+  ) {
+    const db = getDb();
+    const [reqRow] = await db
+      .select()
+      .from(rideRequests)
+      .where(eq(rideRequests.id, requestId))
+      .limit(1);
+    if (!reqRow) {
+      throw new NotFoundException('Ride request not found');
+    }
+
+    const [trip] = await db
+      .select()
+      .from(rideTrips)
+      .where(eq(rideTrips.rideRequestId, reqRow.id))
+      .limit(1);
+
+    const isCustomer = identity.customerProfile?.id === reqRow.customerId;
+    const isPartner = Boolean(trip?.partnerId && identity.mobilityPartner?.id === trip.partnerId);
+    if (!isCustomer && !isPartner) {
+      throw new ForbiddenException('You are not a participant of this ride request');
+    }
+
+    const isTerminal =
+      TERMINAL_RIDE_STATUSES.has(reqRow.status) ||
+      (trip ? TERMINAL_RIDE_STATUSES.has(trip.status) : false);
+
+    let driver: {
+      id: string;
+      name: string;
+      phone: string | null;
+      vehicleType: string | null;
+      vehicleNumber: string | null;
+      latitude: number | null;
+      longitude: number | null;
+    } | null = null;
+
+    if (trip?.partnerId) {
+      const [[profile], [vehicle]] = await Promise.all([
+        db
+          .select({
+            id: mobilityPartnerProfiles.id,
+            name: mobilityPartnerProfiles.fullName,
+            phone: user.phoneNumber,
+            latitude: partnerAvailability.currentLatitude,
+            longitude: partnerAvailability.currentLongitude,
+          })
+          .from(mobilityPartnerProfiles)
+          .innerJoin(user, eq(mobilityPartnerProfiles.userId, user.id))
+          .leftJoin(
+            partnerAvailability,
+            eq(partnerAvailability.partnerId, mobilityPartnerProfiles.id),
+          )
+          .where(eq(mobilityPartnerProfiles.id, trip.partnerId))
+          .limit(1),
+        db
+          .select({
+            vehicleType: partnerVehicles.vehicleType,
+            vehicleNumber: partnerVehicles.registrationNumber,
+          })
+          .from(partnerVehicles)
+          .where(eq(partnerVehicles.partnerId, trip.partnerId))
+          .limit(1),
+      ]);
+      if (profile) {
+        driver = {
+          id: profile.id,
+          name: profile.name,
+          phone: profile.phone ?? null,
+          vehicleType: vehicle?.vehicleType ?? null,
+          vehicleNumber: vehicle?.vehicleNumber ?? null,
+          latitude: isTerminal ? null : (profile.latitude ?? null),
+          longitude: isTerminal ? null : (profile.longitude ?? null),
+        };
+      }
+    }
+
+    const safetyEvents = trip
+      ? await db
+          .select()
+          .from(rideSafetyEvents)
+          .where(eq(rideSafetyEvents.rideTripId, trip.id))
+          .orderBy(desc(rideSafetyEvents.createdAt))
+      : [];
+
+    return {
+      id: trip?.id ?? reqRow.id,
+      rideRequestId: reqRow.id,
+      tripId: trip?.id ?? null,
+      customerId: reqRow.customerId,
+      partnerId: trip?.partnerId ?? null,
+      categoryId: reqRow.categoryId,
+      status: (trip?.status ?? reqRow.status) as RideStatus,
+      pickupAddress: reqRow.pickupAddress,
+      dropoffAddress: reqRow.dropoffAddress,
+      pickupLatitude: reqRow.pickupLatitude,
+      pickupLongitude: reqRow.pickupLongitude,
+      dropoffLatitude: reqRow.dropoffLatitude,
+      dropoffLongitude: reqRow.dropoffLongitude,
+      estimatedDistanceKm: reqRow.estimatedDistanceKm,
+      estimatedDurationMin: reqRow.estimatedDurationMin,
+      estimatedFare: reqRow.estimatedFare,
+      finalFare: trip?.finalFare ?? null,
+      currency: trip?.currency ?? 'INR',
+      createdAt: reqRow.createdAt.toISOString(),
+      rideRequest: reqRow,
+      trip: trip ?? null,
+      driver,
+      partner: driver,
+      safetyEvents,
+    };
+  }
+
   @Get('trips/:tripId')
   @UseGuards(AuthGuard)
   @ApiBearerAuth()
@@ -1423,7 +1555,13 @@ export class RidesController {
   async getTrip(
     @CurrentIdentity() identity: AuthenticatedIdentity,
     @Param('tripId', ParseUUIDPipe) tripId: string,
-  ): Promise<RideTripSummary> {
+  ): Promise<RideTripSummary & {
+    pickupLatitude: number;
+    pickupLongitude: number;
+    dropoffLatitude: number;
+    dropoffLongitude: number;
+    partner: { name: string; phone: string | null; vehicleType: string | null; vehicleNumber: string | null; latitude: number | null; longitude: number | null } | null;
+  }> {
     const db = getDb();
     const [trip] = await db.select().from(rideTrips).where(eq(rideTrips.id, tripId)).limit(1);
     if (!trip) {
@@ -1441,6 +1579,42 @@ export class RidesController {
       .where(eq(rideRequests.id, trip.rideRequestId))
       .limit(1);
 
+    const isTerminal =
+      TERMINAL_RIDE_STATUSES.has(trip.status) ||
+      Boolean(reqRow && TERMINAL_RIDE_STATUSES.has(reqRow.status));
+
+    let partner: {
+      name: string;
+      phone: string | null;
+      vehicleType: string | null;
+      vehicleNumber: string | null;
+      latitude: number | null;
+      longitude: number | null;
+    } | null = null;
+    if (trip.partnerId) {
+      const [[profile], [vehicle]] = await Promise.all([
+        db.select({
+          name: mobilityPartnerProfiles.fullName,
+          phone: user.phoneNumber,
+          latitude: partnerAvailability.currentLatitude,
+          longitude: partnerAvailability.currentLongitude,
+        }).from(mobilityPartnerProfiles)
+          .innerJoin(user, eq(mobilityPartnerProfiles.userId, user.id))
+          .leftJoin(partnerAvailability, eq(partnerAvailability.partnerId, mobilityPartnerProfiles.id))
+          .where(eq(mobilityPartnerProfiles.id, trip.partnerId)).limit(1),
+        db.select({ vehicleType: partnerVehicles.vehicleType, vehicleNumber: partnerVehicles.registrationNumber })
+          .from(partnerVehicles).where(eq(partnerVehicles.partnerId, trip.partnerId)).limit(1),
+      ]);
+      if (profile) partner = {
+        name: profile.name,
+        phone: profile.phone ?? null,
+        latitude: isTerminal ? null : (profile.latitude ?? null),
+        longitude: isTerminal ? null : (profile.longitude ?? null),
+        vehicleType: vehicle?.vehicleType ?? null,
+        vehicleNumber: vehicle?.vehicleNumber ?? null,
+      };
+    }
+
     return {
       id: trip.id,
       rideRequestId: trip.rideRequestId,
@@ -1450,6 +1624,11 @@ export class RidesController {
       status: trip.status as RideStatus,
       pickupAddress: reqRow?.pickupAddress ?? '',
       dropoffAddress: reqRow?.dropoffAddress ?? '',
+      pickupLatitude: reqRow?.pickupLatitude ?? 0,
+      pickupLongitude: reqRow?.pickupLongitude ?? 0,
+      dropoffLatitude: reqRow?.dropoffLatitude ?? 0,
+      dropoffLongitude: reqRow?.dropoffLongitude ?? 0,
+      partner,
       estimatedFare: reqRow?.estimatedFare ?? '0.00',
       finalFare: trip.finalFare,
       currency: trip.currency,
@@ -1461,7 +1640,10 @@ export class RidesController {
   @UseGuards(AuthGuard)
   @ApiBearerAuth()
   @ApiCookieAuth('allgo.session_token')
-  async listCustomerRides(@CurrentIdentity() identity: AuthenticatedIdentity) {
+  async listCustomerRides(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Query(new ZodValidationPipe(paginationQuerySchema)) query: z.infer<typeof paginationQuerySchema>,
+  ) {
     if (!identity.customerProfile) {
       return [];
     }
@@ -1471,7 +1653,8 @@ export class RidesController {
       .from(rideRequests)
       .where(eq(rideRequests.customerId, identity.customerProfile.id))
       .orderBy(desc(rideRequests.createdAt))
-      .limit(30);
+      .limit(query.limit)
+      .offset((query.page - 1) * query.limit);
 
     return Promise.all(
       rows.map(async (reqRow) => {
@@ -1491,6 +1674,8 @@ export class RidesController {
         } | null = null;
 
         if (trip?.partnerId) {
+          const isTerminal =
+            TERMINAL_RIDE_STATUSES.has(trip.status) || TERMINAL_RIDE_STATUSES.has(reqRow.status);
           const [partner] = await db
             .select({
               name: mobilityPartnerProfiles.fullName,
@@ -1520,19 +1705,18 @@ export class RidesController {
               phone: partner.phone ?? null,
               vehicleType: vehicle?.vehicleType ?? null,
               vehicleNumber: vehicle?.registrationNumber ?? null,
-              latitude: partner.latitude ?? null,
-              longitude: partner.longitude ?? null,
+              latitude: isTerminal ? null : (partner.latitude ?? null),
+              longitude: isTerminal ? null : (partner.longitude ?? null),
             };
           }
         }
 
-        return {
-          ...reqRow,
+        return Object.assign({}, reqRow, {
           tripId: trip?.id ?? null,
           startPin: trip?.startPin ?? null,
           finalFare: trip?.finalFare ?? null,
           driver,
-        };
+        });
       }),
     );
   }

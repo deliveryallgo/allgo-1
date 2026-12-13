@@ -5,3 +5,7 @@ export * from './orders';
 export * from './rides';
 export * from './partners';
 export * from './admin';
+export * from './platform';
+export * from './pricing';
+export * from './support';
+export * from './wallet';

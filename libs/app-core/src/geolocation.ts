@@ -21,6 +21,43 @@ export interface GeocodedLocation {
   country?: string;
 }
 
+export interface GeocoderAdapter {
+  search?: (query: string, limit?: number) => Promise<GeocodedLocation[]>;
+  reverse?: (point: GeoPoint) => Promise<GeocodedLocation | null>;
+  forward?: (query: string) => Promise<GeocodedLocation | null>;
+}
+
+let configuredGeocoder: GeocoderAdapter | null = null;
+
+/**
+ * Registers a licensed geocoding adapter (e.g., server `/locations/*` proxy).
+ * Pass `null` to reset (primarily for tests).
+ */
+export function configureGeocoder(adapter: GeocoderAdapter | null): void {
+  configuredGeocoder = adapter;
+}
+
+export function getConfiguredGeocoder(): GeocoderAdapter | null {
+  return configuredGeocoder;
+}
+
+function isProductionRuntime(): boolean {
+  return typeof process !== 'undefined' && process.env?.['NODE_ENV'] === 'production';
+}
+
+function assertNominatimAllowed(): void {
+  if (configuredGeocoder) {
+    throw new Error(
+      'Direct Nominatim geocoding cannot be used while a licensed geocoder adapter is configured.',
+    );
+  }
+  if (isProductionRuntime()) {
+    throw new Error(
+      'Direct Nominatim geocoding is forbidden in production. Configure a licensed geocoder via configureGeocoder().',
+    );
+  }
+}
+
 interface NominatimAddress {
   house_number?: string;
   road?: string;
@@ -82,6 +119,25 @@ export function isValidGeoPoint(lat?: number | null, lng?: number | null): boole
 export async function geocodeAddress(query: string): Promise<GeocodedLocation | null> {
   const trimmed = query.trim();
   if (trimmed.length < 2) return null;
+  if (configuredGeocoder) {
+    if (configuredGeocoder.forward) {
+      try {
+        return await configuredGeocoder.forward(trimmed);
+      } catch {
+        return null;
+      }
+    }
+    if (configuredGeocoder.search) {
+      try {
+        const items = await configuredGeocoder.search(trimmed, 1);
+        return items[0] ?? null;
+      } catch {
+        return null;
+      }
+    }
+    throw new Error('Configured geocoder adapter does not implement forward or search.');
+  }
+  assertNominatimAllowed();
   try {
     const res = await fetch(
       `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=1&q=${encodeURIComponent(trimmed)}`,
@@ -97,6 +153,17 @@ export async function geocodeAddress(query: string): Promise<GeocodedLocation | 
 
 export async function reverseGeocode(point: GeoPoint): Promise<GeocodedLocation | null> {
   if (!isValidGeoPoint(point.latitude, point.longitude)) return null;
+  if (configuredGeocoder) {
+    if (!configuredGeocoder.reverse) {
+      throw new Error('Configured geocoder adapter does not implement reverse geocoding.');
+    }
+    try {
+      return await configuredGeocoder.reverse(point);
+    } catch {
+      return null;
+    }
+  }
+  assertNominatimAllowed();
   try {
     const res = await fetch(
       `https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&lat=${encodeURIComponent(String(point.latitude))}&lon=${encodeURIComponent(String(point.longitude))}`,
@@ -189,10 +256,20 @@ export async function searchAddressSuggestions(
   limit = 5,
 ): Promise<GeocodedLocation[]> {
   const trimmed = query.trim();
+  const safeLimit = Math.min(8, Math.max(1, limit));
+  if (configuredGeocoder) {
+    if (trimmed.length < 2) return [];
+    if (!configuredGeocoder.search) {
+      throw new Error('Configured geocoder adapter does not implement address search.');
+    }
+    const items = await configuredGeocoder.search(trimmed, safeLimit);
+    return items.slice(0, safeLimit);
+  }
   if (trimmed.length < 3) return [];
+  assertNominatimAllowed();
   try {
     const res = await fetch(
-      `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=${Math.min(8, Math.max(1, limit))}&q=${encodeURIComponent(trimmed)}`,
+      `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=${safeLimit}&q=${encodeURIComponent(trimmed)}`,
       { headers: { Accept: 'application/json' } },
     );
     if (!res.ok) return [];

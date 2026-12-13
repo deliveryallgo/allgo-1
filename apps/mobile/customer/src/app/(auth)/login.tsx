@@ -1,95 +1,50 @@
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
+import { Image, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { resolveIdentityRoute } from '@org/auth/client';
-import { BrandHeader, PhoneOtpForm, useToast } from '@org/ui-mobile';
+import { Button } from 'heroui-native';
+import { PhoneField, isValidIndianMobile, useToast } from '@org/ui-mobile';
 import { mobileCustomerAuthClient } from '../../lib/auth';
-import { useSession } from '../../store/session';
-
-const DEMO_PHONE = '9876543210';
-const DEMO_OTP = '123456';
 
 export default function CustomerLoginScreen() {
   const router = useRouter();
   const { showToast } = useToast();
-  const { refreshIdentity } = useSession();
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [phone, setPhone] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
 
-  const verifyAndRoute = async (phoneNumber: string, code: string) => {
-    const res = await mobileCustomerAuthClient.phoneNumber.verify({ phoneNumber, code });
-    if (res.error) throw new Error(res.error.message || 'Invalid OTP');
-    const identity = await refreshIdentity();
-    const routeState = resolveIdentityRoute(identity, 'customer');
-    if (routeState === 'login') {
-      showToast({
-        title: 'Access Denied',
-        description: 'Unable to establish a customer session for this account.',
-        tone: 'danger',
-      });
-      return;
-    }
-    showToast({ title: 'Signed in', tone: 'success' });
-    if (routeState === 'home') {
-      router.replace('/(tabs)/home');
-    } else {
-      router.replace('/(auth)/register');
-    }
+  const sendCode = async () => {
+    if (!isValidIndianMobile(phone)) { setError('Enter a valid 10-digit mobile number'); return; }
+    setSending(true); setError(null);
+    try {
+      const result = await mobileCustomerAuthClient.phoneNumber.sendOtp({ phoneNumber: phone });
+      if (result.error) throw new Error(result.error.message ?? 'Unable to send verification code');
+      showToast({ title: 'Verification code sent', tone: 'success' });
+      router.push({ pathname: '/(auth)/otp', params: { phone } });
+    } catch (err) { setError(err instanceof Error ? err.message : 'Unable to send verification code'); }
+    finally { setSending(false); }
   };
 
   return (
-    <KeyboardAvoidingView
-      className="flex-1 bg-background"
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <ScrollView
-        contentContainerClassName="flex-grow justify-center gap-5 p-6"
-        keyboardShouldPersistTaps="handled"
-      >
-        <BrandHeader />
-        <View className="gap-1">
-          <Text className="text-2xl font-bold text-foreground">Welcome back</Text>
-          <Text className="text-sm text-muted">Enter your 10-digit mobile number to sign in.</Text>
-        </View>
-        <PhoneOtpForm
-          isSubmitting={isSubmitting}
-          onSendOtp={async (phoneNumber) => {
-            setIsSubmitting(true);
-            try {
-              const res = await mobileCustomerAuthClient.phoneNumber.sendOtp({ phoneNumber });
-              if (res.error) throw new Error(res.error.message || 'Failed to send OTP');
-              if (__DEV__ && phoneNumber === DEMO_PHONE) {
-                await verifyAndRoute(phoneNumber, DEMO_OTP);
-                return true;
-              }
-              showToast({ title: 'OTP Sent', description: `Check ${phoneNumber} for your code.` });
-              return false;
-            } catch (err) {
-              showToast({
-                title: 'OTP Failed',
-                description: err instanceof Error ? err.message : 'Failed to send OTP',
-                tone: 'danger',
-              });
-              throw err;
-            } finally {
-              setIsSubmitting(false);
-            }
-          }}
-          onVerifyOtp={async (phoneNumber, code) => {
-            setIsSubmitting(true);
-            try {
-              await verifyAndRoute(phoneNumber, code);
-            } catch (err) {
-              showToast({
-                title: 'Verification Failed',
-                description: err instanceof Error ? err.message : 'Invalid OTP',
-                tone: 'danger',
-              });
-            } finally {
-              setIsSubmitting(false);
-            }
-          }}
-        />
-      </ScrollView>
-    </KeyboardAvoidingView>
+    <ScrollView className="flex-1 bg-background" contentContainerClassName="flex-grow justify-center gap-6 p-6" keyboardShouldPersistTaps="handled">
+      <View className="items-center gap-3">
+        <Image source={require('../../../assets/images/icon.png')} className="h-16 w-16" resizeMode="contain" />
+        <Text className="text-center text-3xl font-extrabold text-foreground">AllGo</Text>
+        <Text className="text-center text-sm text-muted">All your needs, delivered to you.</Text>
+      </View>
+      <View className="gap-2">
+        <Text className="text-center text-xl font-bold text-foreground">Welcome to AllGo</Text>
+        <Text className="text-center text-sm text-muted">Enter your mobile number to continue</Text>
+      </View>
+      <PhoneField value={phone} onChangeText={(value) => { setPhone(value); setError(null); }} error={error ?? undefined} />
+      <View className="flex-row justify-center gap-4">
+        <Text className="text-xs font-medium text-muted">Secure</Text>
+        <Text className="text-xs font-medium text-muted">Fast</Text>
+        <Text className="text-xs font-medium text-muted">Hassle-free</Text>
+      </View>
+      <Button isDisabled={sending || !isValidIndianMobile(phone)} onPress={() => void sendCode()}>
+        <Button.Label>{sending ? 'Sending…' : 'Continue'}</Button.Label>
+      </Button>
+      <Text className="text-center text-xs text-muted">By continuing, you agree to our Terms and Privacy Policy.</Text>
+    </ScrollView>
   );
 }

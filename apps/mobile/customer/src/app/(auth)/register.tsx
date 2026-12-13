@@ -6,6 +6,7 @@ import { resolveIdentityRoute, type IdentityRouteState } from '@org/auth/client'
 import { useToast, VerificationStatusBanner } from '@org/ui-mobile';
 import { Button } from 'heroui-native/button';
 import { mobileCustomerApi } from '../../lib/auth';
+import { searchCustomerAddresses } from '../../lib/geocoder';
 import { useSession } from '../../store/session';
 
 export default function CustomerRegisterScreen() {
@@ -123,28 +124,30 @@ export default function CustomerRegisterScreen() {
         let lng = 0;
         try {
           const q = `${trimmedAddress}, ${city.trim()}, ${stateName.trim()}, ${postalCode.trim()}`;
-          const geoRes = await fetch(
-            `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`,
-            { headers: { 'User-Agent': 'AllGoMobile/1.0' } },
-          );
-          if (geoRes.ok) {
-            const rows = (await geoRes.json()) as Array<{ lat?: string; lon?: string }>;
-            const parsedLat = Number(rows[0]?.lat);
-            const parsedLng = Number(rows[0]?.lon);
-            if (
-              Number.isFinite(parsedLat) &&
-              Number.isFinite(parsedLng) &&
-              parsedLat !== 0 &&
-              parsedLng !== 0
-            ) {
-              lat = parsedLat;
-              lng = parsedLng;
-            }
+          const matches = await searchCustomerAddresses(q);
+          const first = matches[0];
+          if (
+            first &&
+            Number.isFinite(first.latitude) &&
+            Number.isFinite(first.longitude) &&
+            (first.latitude !== 0 || first.longitude !== 0)
+          ) {
+            lat = first.latitude;
+            lng = first.longitude;
           }
-        } catch {
-          // fallback checked below
+        } catch (geoErr) {
+          showToast({
+            title: 'Location Search Unavailable',
+            description:
+              geoErr instanceof Error
+                ? geoErr.message
+                : 'Licensed address lookup is unavailable. Please try again.',
+            tone: 'danger',
+          });
+          setIsSubmitting(false);
+          return;
         }
-        if (lat === 0 || lng === 0) {
+        if (lat === 0 && lng === 0) {
           showToast({
             title: 'Location not resolved',
             description:

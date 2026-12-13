@@ -11,6 +11,13 @@ function CustomerNavigator() {
       <Stack.Screen name="index" />
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="(auth)" />
+      <Stack.Screen name="location/index" options={{ headerShown: true, title: 'Choose Location' }} />
+      <Stack.Screen name="support/index" options={{ headerShown: true, title: 'Help & Support' }} />
+      <Stack.Screen name="support/tickets/[ticketId]" options={{ headerShown: true, title: 'Support Request' }} />
+      <Stack.Screen name="rides/[tripId]" options={{ headerShown: true, title: 'Ride Tracking' }} />
+      <Stack.Screen name="parcel/[id]" options={{ headerShown: true, title: 'Parcel Tracking' }} />
+      <Stack.Screen name="content/[slug]" options={{ headerShown: true, title: 'Information' }} />
+      <Stack.Screen name="stores/index" options={{ headerShown: true, title: 'Nearby Stores' }} />
       <Stack.Screen
         name="stores/[storeId]"
         options={{ headerShown: true, title: 'Store' }}

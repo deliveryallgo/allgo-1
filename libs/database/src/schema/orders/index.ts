@@ -75,6 +75,7 @@ export const orderBundles = pgTable(
     deliveryLongitude: doublePrecision('delivery_longitude').notNull(),
     subtotal: decimal('subtotal', { precision: 12, scale: 2 }).notNull(),
     deliveryFee: decimal('delivery_fee', { precision: 12, scale: 2 }).notNull(),
+    platformFee: decimal('platform_fee', { precision: 12, scale: 2 }).notNull().default('0.00'),
     taxAmount: decimal('tax_amount', { precision: 12, scale: 2 }).notNull(),
     discountAmount: decimal('discount_amount', { precision: 12, scale: 2 })
       .notNull()
@@ -130,6 +131,7 @@ export const orders = pgTable(
     discountAmount: decimal('discount_amount', { precision: 12, scale: 2 })
       .notNull()
       .default('0.00'),
+    platformFee: decimal('platform_fee', { precision: 12, scale: 2 }).notNull().default('0.00'),
     platformCommission: decimal('platform_commission', {
       precision: 12,
       scale: 2,

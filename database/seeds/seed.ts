@@ -4,10 +4,31 @@ import {
   merchantBusinessTypes,
   merchantPlans,
   rideCategories,
+  serviceCategories,
 } from '@org/database';
 
 export async function runSeed(): Promise<void> {
   const db = getDb();
+
+  // Development-only starter service taxonomy. Production service records are owned by admin CRUD.
+  await db
+    .insert(serviceCategories)
+    .values([
+      { slug: 'food', name: 'Food', serviceType: 'food', sortOrder: 10, status: 'active', showOnHome: true },
+      { slug: 'grocery', name: 'Grocery', serviceType: 'grocery', sortOrder: 20, status: 'active', showOnHome: true },
+      { slug: 'medicine', name: 'Medicine', serviceType: 'medicine', sortOrder: 30, status: 'coming_soon', showOnHome: true },
+      { slug: 'parcel', name: 'Parcel', serviceType: 'parcel', sortOrder: 40, status: 'active', showOnHome: true },
+      { slug: 'documents', name: 'Documents', serviceType: 'documents', sortOrder: 50, status: 'active', showOnHome: true },
+      { slug: 'mobility', name: 'Mobility', serviceType: 'mobility', sortOrder: 60, status: 'active', showOnHome: true },
+      { slug: 'electronics', name: 'Electronics', serviceType: 'electronics', sortOrder: 70, status: 'coming_soon', showOnHome: true },
+      { slug: 'beauty', name: 'Beauty', serviceType: 'beauty', sortOrder: 80, status: 'coming_soon', showOnHome: true },
+      { slug: 'gift-items', name: 'Gift items', serviceType: 'gift_items', sortOrder: 90, status: 'coming_soon', showOnHome: true },
+      { slug: 'laundry', name: 'Laundry', serviceType: 'laundry', sortOrder: 100, status: 'coming_soon', showOnHome: true },
+      { slug: 'home-services', name: 'Home services', serviceType: 'home_services', sortOrder: 110, status: 'coming_soon', showOnHome: true },
+      { slug: 'gift-cards', name: 'Gift Cards', serviceType: 'gift_cards', sortOrder: 120, status: 'coming_soon', showOnHome: true },
+      { slug: 'insurance', name: 'Insurance', serviceType: 'insurance', sortOrder: 130, status: 'coming_soon', showOnHome: true },
+    ])
+    .onConflictDoNothing();
 
   await db
     .insert(merchantBusinessTypes)

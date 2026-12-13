@@ -36,6 +36,48 @@
       "when": 1796982164762,
       "tag": "0004_cart_item_versioned_snapshot",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797069404551,
+      "tag": "0005_platform_features",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797069620719,
+      "tag": "0006_store_cover_image",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797069826564,
+      "tag": "0007_platform_fee",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797070733090,
+      "tag": "0008_partner_payout_pricing",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797071773023,
+      "tag": "0009_bundle_platform_fee",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797085272674,
+      "tag": "0010_platform_coupons",
+      "breakpoints": true
     }
   ]
 }

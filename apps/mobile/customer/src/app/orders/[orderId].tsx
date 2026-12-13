@@ -3,8 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   Linking,
-  Platform,
-  Pressable,
   RefreshControl,
   ScrollView,
   Text,
@@ -15,6 +13,7 @@ import { Button } from 'heroui-native';
 import type { OrderSummary } from '@org/types';
 import {
   AppEmptyState,
+  MapPreview,
   BrandHeader,
   DriverInfoCard,
   OrderDetailHeader,
@@ -81,9 +80,11 @@ export default function OrderDetailScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadOrder = useCallback(async () => {
     if (!orderId) return;
+    setLoadError(null);
     try {
       const found = await mobileCustomerApi.request<OrderDetail>(`/orders/${orderId}`);
       setOrder(found);
@@ -99,6 +100,7 @@ export default function OrderDetailScreen() {
         setHandoff(null);
       }
     } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Unable to fetch order');
       showToast({
         title: 'Failed to load order',
         description: err instanceof Error ? err.message : 'Unable to fetch order',
@@ -153,6 +155,7 @@ export default function OrderDetailScreen() {
         />
       }
     >
+      <Text className="text-xl font-extrabold text-foreground">Order Tracking</Text>
       <BrandHeader subtitle="LIVE ORDER TRACKING" />
 
       {handoff?.eligible && handoff.expiresAt && order.deliveryJobId ? (
@@ -200,38 +203,51 @@ export default function OrderDetailScreen() {
             name={order.driver.name}
             vehicleLabel={vehicleLabel || 'AllGo Delivery Partner'}
           />
+          {order.driver.phone ? (
+            <View className="flex-row gap-2">
+              <Button className="flex-1" variant="secondary" onPress={() => void Linking.openURL(`tel:${order.driver?.phone}`)}>
+                <Button.Label>Call rider</Button.Label>
+              </Button>
+              <Button className="flex-1" variant="secondary" onPress={() => void Linking.openURL(`sms:${order.driver?.phone}`)}>
+                <Button.Label>Message rider</Button.Label>
+              </Button>
+            </View>
+          ) : null}
           {order.driver.latitude !== null &&
           order.driver.latitude !== undefined &&
           order.driver.longitude !== null &&
           order.driver.longitude !== undefined ? (
-            <Pressable
-              onPress={() => {
-                const lat = order.driver?.latitude;
-                const lng = order.driver?.longitude;
-                if (lat === undefined || lat === null || lng === undefined || lng === null) return;
-                const url =
-                  Platform.OS === 'ios'
-                    ? `maps:0,0?q=Driver@${lat},${lng}`
-                    : `geo:${lat},${lng}?q=${lat},${lng}(Driver)`;
-                void Linking.openURL(url);
-              }}
-              className="flex-row items-center justify-between rounded-3xl border border-border bg-surface px-4 py-3 shadow-sm"
-            >
-              <View className="flex-row items-center gap-2">
-                <View className="h-2.5 w-2.5 rounded-full bg-success" />
-                <Text className="text-xs font-semibold text-foreground">
-                  Driver Live GPS (Tap for Map)
-                </Text>
-              </View>
-              <Text className="text-xs font-medium text-muted">
-                {order.driver.latitude.toFixed(4)}, {order.driver.longitude.toFixed(4)}
-              </Text>
-            </Pressable>
+            <MapPreview
+                point={{ latitude: order.driver.latitude, longitude: order.driver.longitude }}
+                secondaryPoint={
+                  (order as { deliveryLatitude?: number; deliveryLongitude?: number }).deliveryLatitude !== null &&
+                  (order as { deliveryLatitude?: number; deliveryLongitude?: number }).deliveryLatitude !== undefined &&
+                  (order as { deliveryLatitude?: number; deliveryLongitude?: number }).deliveryLongitude !== null &&
+                  (order as { deliveryLatitude?: number; deliveryLongitude?: number }).deliveryLongitude !== undefined
+                    ? {
+                        latitude: (order as { deliveryLatitude?: number }).deliveryLatitude!,
+                        longitude: (order as { deliveryLongitude?: number }).deliveryLongitude!,
+                      }
+                    : undefined
+                }
+                label={order.driver.name}
+                secondaryLabel="Delivery location"
+                statusLabel={order.deliveryStatus ?? order.status}
+            />
           ) : null}
         </View>
       ) : null}
 
       <OrderStatusTimeline status={order.status} />
+
+      {loadError ? (
+        <View className="gap-2 rounded-2xl border border-danger/30 bg-surface p-4">
+          <Text className="text-sm text-danger">{loadError}</Text>
+          <Button size="sm" variant="secondary" onPress={() => void loadOrder()}>
+            <Button.Label>Retry</Button.Label>
+          </Button>
+        </View>
+      ) : null}
 
       {order.items && order.items.length > 0 ? (
         <OrderItemsList items={order.items as never} />
@@ -275,25 +291,26 @@ export default function OrderDetailScreen() {
                   text: 'Cancel Order',
                   style: 'destructive',
                   onPress: () => {
-                    setActionBusy(true);
-                    void mobileCustomerApi
-                      .request(`/orders/${order.id}/cancel`, {
-                        method: 'POST',
-                        body: JSON.stringify({ reason: 'Cancelled by customer' }),
-                      })
-                      .then(async () => {
+                    void (async () => {
+                      setActionBusy(true);
+                      try {
+                        await mobileCustomerApi.request(`/orders/${order.id}/cancel`, {
+                          method: 'POST',
+                          body: JSON.stringify({ reason: 'Cancelled by customer' }),
+                        });
                         showToast({ title: 'Order cancelled', tone: 'info' });
                         await loadOrder();
-                      })
-                      .catch((err) => {
+                      } catch (err) {
                         showToast({
                           title: 'Cancel failed',
                           description:
                             err instanceof Error ? err.message : 'Unable to cancel order',
                           tone: 'danger',
                         });
-                      })
-                      .finally(() => setActionBusy(false));
+                      } finally {
+                        setActionBusy(false);
+                      }
+                    })();
                   },
                 },
               ]);

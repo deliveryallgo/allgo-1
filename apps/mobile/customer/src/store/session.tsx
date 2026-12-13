@@ -11,6 +11,7 @@ import { APP_IDS } from '@org/constants';
 import { performSafeSignOut, resolveBootRoute, type BootRouteResult } from '@org/auth/mobile-gate';
 import type { AuthenticatedIdentity } from '@org/types';
 import { mobileCustomerApi, mobileCustomerAuthClient } from '../lib/auth';
+import { registerCustomerGeocoder } from '../lib/geocoder';
 import {
   createCanonicalCartController,
   createInitialCanonicalCartState,
@@ -19,6 +20,8 @@ import {
   type CanonicalStoreCart,
   type CartOrderType,
 } from './canonical-cart';
+
+registerCustomerGeocoder();
 
 export type { CanonicalCartLineItem, CanonicalStoreCart, CartOrderType };
 
@@ -31,12 +34,15 @@ interface SessionContextValue {
   cartsByStore: Record<string, CanonicalStoreCart>;
   activeCartStoreId: string | null;
   activeCart: CanonicalStoreCart | null;
+  appliedOfferByStore: Record<string, string | null>;
   cartLoading: boolean;
   cartMutatingByKey: Record<string, boolean>;
   cartError: string | null;
   loadAllCarts: () => Promise<Record<string, CanonicalStoreCart>>;
   loadStoreCart: (storeId: string, storeNameHint?: string) => Promise<CanonicalStoreCart | null>;
   setActiveCartStore: (storeId: string | null) => void;
+  setAppliedOfferCode: (storeId: string, code: string | null) => void;
+  clearAppliedOfferCode: (storeId: string) => void;
   addItemToCart: (input: {
     storeId: string;
     storeName?: string;
@@ -75,6 +81,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [identity, setIdentity] = useState<AuthenticatedIdentity | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [cartState, setCartState] = useState<CanonicalCartState>(createInitialCanonicalCartState);
+  const [appliedOfferByStore, setAppliedOfferByStore] = useState<Record<string, string | null>>({});
   const cartStateRef = useRef(cartState);
   cartStateRef.current = cartState;
 
@@ -149,12 +156,74 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const setAppliedOfferCode = useCallback((storeId: string, code: string | null) => {
+    if (!storeId) return;
+    const normalized = code?.trim() ? code.trim() : null;
+    setAppliedOfferByStore((prev) => {
+      if ((prev[storeId] ?? null) === normalized) return prev;
+      if (normalized === null) {
+        const next = { ...prev };
+        delete next[storeId];
+        return next;
+      }
+      return { ...prev, [storeId]: normalized };
+    });
+  }, []);
+
+  const clearAppliedOfferCode = useCallback((storeId: string) => {
+    if (!storeId) return;
+    setAppliedOfferByStore((prev) => {
+      if (!(storeId in prev)) return prev;
+      const next = { ...prev };
+      delete next[storeId];
+      return next;
+    });
+  }, []);
+
+  const clearStoreCart = useCallback(
+    async (storeId: string) => {
+      await cartController.clearStoreCart(storeId);
+      clearAppliedOfferCode(storeId);
+    },
+    [cartController, clearAppliedOfferCode],
+  );
+
+  const clearCachedStoreCart = useCallback(
+    (storeId: string) => {
+      cartController.clearCachedStoreCart(storeId);
+      clearAppliedOfferCode(storeId);
+    },
+    [cartController, clearAppliedOfferCode],
+  );
+
+  const removeLineItem = useCallback(
+    async (input: { storeId: string; lineItemId: string }) => {
+      await cartController.removeLineItem(input);
+      if (!cartStateRef.current.cartsByStore[input.storeId]) {
+        clearAppliedOfferCode(input.storeId);
+      }
+    },
+    [cartController, clearAppliedOfferCode],
+  );
+
+  const updateLineQuantity = useCallback(
+    async (input: { storeId: string; lineItemId: string; quantity: number; notes?: string }) => {
+      const updated = await cartController.updateLineQuantity(input);
+      if (!cartStateRef.current.cartsByStore[input.storeId]) {
+        clearAppliedOfferCode(input.storeId);
+      }
+      return updated;
+    },
+    [cartController, clearAppliedOfferCode],
+  );
+
   const signOut = useCallback(async () => {
     await performSafeSignOut({
       authClient: mobileCustomerAuthClient,
       userId: identity?.userId ?? null,
     });
     setIdentity(null);
+    setAppliedOfferByStore({});
     cartController.clearAllCachedCarts();
   }, [cartController, identity?.userId]);
 
@@ -173,17 +242,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         cartsByStore: cartState.cartsByStore,
         activeCartStoreId: cartState.activeCartStoreId,
         activeCart,
+        appliedOfferByStore,
         cartLoading: cartState.cartLoading,
         cartMutatingByKey: cartState.cartMutatingByKey,
         cartError: cartState.cartError,
         loadAllCarts: cartController.loadAllCarts,
         loadStoreCart: cartController.loadStoreCart,
         setActiveCartStore: cartController.setActiveCartStore,
+        setAppliedOfferCode,
+        clearAppliedOfferCode,
         addItemToCart: cartController.addItemToCart,
-        updateLineQuantity: cartController.updateLineQuantity,
-        removeLineItem: cartController.removeLineItem,
-        clearStoreCart: cartController.clearStoreCart,
-        clearCachedStoreCart: cartController.clearCachedStoreCart,
+        updateLineQuantity,
+        removeLineItem,
+        clearStoreCart,
+        clearCachedStoreCart,
         runWithStoreOrderLock: cartController.runWithStoreOrderLock,
       }}
     >

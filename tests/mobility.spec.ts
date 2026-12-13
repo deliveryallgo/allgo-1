@@ -386,4 +386,174 @@ describe('RidesController', () => {
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
   });
+
+  it('enforces ownership on GET /rides/requests/:requestId and returns driver: null before assignment', async () => {
+    const controller = new RidesController({} as never);
+    const customer = makeCustomerIdentity();
+    const outsider = makeCustomerIdentity({
+      userId: 'user-outsider',
+      customerProfile: { id: 'customer-other', defaultCity: 'Bengaluru' },
+    });
+
+    const reqRow = {
+      id: 'req-pre-1',
+      customerId: 'customer-1',
+      categoryId: 'cat-1',
+      pickupAddress: 'MG Road',
+      pickupLatitude: 12.9716,
+      pickupLongitude: 77.5946,
+      dropoffAddress: 'Indiranagar',
+      dropoffLatitude: 12.9784,
+      dropoffLongitude: 77.6408,
+      estimatedDistanceKm: 4.2,
+      estimatedDurationMin: 15,
+      estimatedFare: '120.00',
+      paymentMethod: 'cash',
+      status: RIDE_STATUSES.SEARCHING_PARTNER,
+      createdAt: new Date('2026-06-01T10:00:00.000Z'),
+    };
+
+    mockDb.select
+      .mockReturnValueOnce({
+        from: () => ({ where: () => ({ limit: async () => [] }) }),
+      })
+      .mockReturnValueOnce({
+        from: () => ({ where: () => ({ limit: async () => [reqRow] }) }),
+      })
+      .mockReturnValueOnce({
+        from: () => ({ where: () => ({ limit: async () => [] }) }),
+      })
+      .mockReturnValueOnce({
+        from: () => ({ where: () => ({ limit: async () => [reqRow] }) }),
+      })
+      .mockReturnValueOnce({
+        from: () => ({ where: () => ({ limit: async () => [] }) }),
+      });
+
+    await expect(controller.getRideRequest(customer, 'missing-req')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    await expect(controller.getRideRequest(outsider, 'req-pre-1')).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+
+    const detail = await controller.getRideRequest(customer, 'req-pre-1');
+    expect(detail.rideRequestId).toBe('req-pre-1');
+    expect(detail.tripId).toBeNull();
+    expect(detail.trip).toBeNull();
+    expect(detail.driver).toBeNull();
+    expect(detail.partner).toBeNull();
+    expect(detail.safetyEvents).toEqual([]);
+    expect(detail.status).toBe(RIDE_STATUSES.SEARCHING_PARTNER);
+  });
+
+  it('hides partner details on getTrip when unassigned and clears live coordinates once terminal', async () => {
+    const controller = new RidesController({} as never);
+    const customer = makeCustomerIdentity();
+
+    const makeTripSelectMock = (status: string, partnerId: string | null) => {
+      let selectIdx = 0;
+      mockDb.select.mockImplementation(() => {
+        const idx = selectIdx++;
+        if (idx === 0) {
+          return {
+            from: () => ({
+              where: () => ({
+                limit: async () => [
+                  {
+                    id: 'trip-1',
+                    rideRequestId: 'req-1',
+                    customerId: 'customer-1',
+                    partnerId,
+                    categoryId: 'cat-1',
+                    status,
+                    finalFare: status === RIDE_STATUSES.COMPLETED ? '140.00' : null,
+                    currency: 'INR',
+                    createdAt: new Date('2026-06-01T10:00:00.000Z'),
+                  },
+                ],
+              }),
+            }),
+          };
+        }
+        if (idx === 1) {
+          return {
+            from: () => ({
+              where: () => ({
+                limit: async () => [
+                  {
+                    id: 'req-1',
+                    pickupAddress: 'MG Road',
+                    dropoffAddress: 'Indiranagar',
+                    pickupLatitude: 12.9716,
+                    pickupLongitude: 77.5946,
+                    dropoffLatitude: 12.9784,
+                    dropoffLongitude: 77.6408,
+                    estimatedFare: '120.00',
+                    status,
+                  },
+                ],
+              }),
+            }),
+          };
+        }
+        if (idx === 2) {
+          return {
+            from: () => ({
+              innerJoin: () => ({
+                leftJoin: () => ({
+                  where: () => ({
+                    limit: async () => [
+                      {
+                        name: 'Ramesh',
+                        phone: '+919999999999',
+                        latitude: 12.975,
+                        longitude: 77.61,
+                      },
+                    ],
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        return {
+          from: () => ({
+            where: () => ({
+              limit: async () => [{ vehicleType: 'sedan', vehicleNumber: 'KA01AB1234' }],
+            }),
+          }),
+        };
+      });
+    };
+
+    // 1. Unassigned -> partner: null
+    makeTripSelectMock(RIDE_STATUSES.SEARCHING_PARTNER, null);
+    const unassigned = await controller.getTrip(customer, 'trip-1');
+    expect(unassigned.partner).toBeNull();
+
+    // 2. Active trip -> partner includes live coordinates
+    makeTripSelectMock(RIDE_STATUSES.IN_PROGRESS, 'partner-1');
+    const active = await controller.getTrip(customer, 'trip-1');
+    expect(active.partner).toEqual({
+      name: 'Ramesh',
+      phone: '+919999999999',
+      vehicleType: 'sedan',
+      vehicleNumber: 'KA01AB1234',
+      latitude: 12.975,
+      longitude: 77.61,
+    });
+
+    // 3. Terminal trip -> live coordinates cleared
+    makeTripSelectMock(RIDE_STATUSES.COMPLETED, 'partner-1');
+    const completed = await controller.getTrip(customer, 'trip-1');
+    expect(completed.partner).toEqual({
+      name: 'Ramesh',
+      phone: '+919999999999',
+      vehicleType: 'sedan',
+      vehicleNumber: 'KA01AB1234',
+      latitude: null,
+      longitude: null,
+    });
+  });
 });

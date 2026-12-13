@@ -18,6 +18,7 @@ import type {
   RideCategoryRow,
 } from '../../../lib/admin-types';
 import { adminApi } from '../../../lib/auth';
+import { PlatformDataEditor } from './platform-data-editor';
 
 const CATEGORY_OPTIONS = [
   { value: 'pricing', label: 'Pricing' },
@@ -249,6 +250,7 @@ export function AdminSettingsClient({
 
   return (
     <div className="flex flex-col gap-6">
+      <PlatformDataEditor />
       <div className="grid gap-6 lg:grid-cols-2">
         <AdminDataTable
           title="Merchant Subscription Plans"

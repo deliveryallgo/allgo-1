@@ -143,16 +143,18 @@ export default function DriverRegisterScreen() {
       });
 
       const docTypes: PartnerDocumentType[] = ['driving_license', 'national_id', 'police_clearance'];
-      for (const documentType of docTypes) {
-        const doc = documents[documentType];
-        if (doc.url) {
-          await mobileDriverApi.post('/partners/documents', {
-            documentType,
-            documentNumber: doc.number.trim() || undefined,
-            documentUrl: doc.url,
-          });
-        }
-      }
+      await Promise.all(
+        docTypes
+          .filter((documentType) => Boolean(documents[documentType].url))
+          .map((documentType) => {
+            const doc = documents[documentType];
+            return mobileDriverApi.post('/partners/documents', {
+              documentType,
+              documentNumber: doc.number.trim() || undefined,
+              documentUrl: doc.url,
+            });
+          }),
+      );
 
       showToast({
         title: 'Application submitted',
