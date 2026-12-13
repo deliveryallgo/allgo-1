@@ -7,6 +7,10 @@ import {
 } from 'react-native-keyboard-controller';
 import Animated, { FadeInDown, interpolate, useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useUniwind } from 'uniwind';
+
+const appIconLight = require('../../assets/app-icon-light.png');
+const appIconDark = require('../../assets/app-icon-dark.png');
 
 export interface AuthScreenLayoutProps {
   brandName: string;
@@ -43,6 +47,7 @@ export const AuthScreenLayout = memo(function AuthScreenLayout({
   children,
 }: AuthScreenLayoutProps) {
   const insets = useSafeAreaInsets();
+  const { theme } = useUniwind();
   const { progress } = useReanimatedKeyboardAnimation(); // 0 = hidden, 1 = fully shown
 
   // Collapse the brand header in sync with the keyboard (no jump, no re-layout flicker)
@@ -85,6 +90,7 @@ export const AuthScreenLayout = memo(function AuthScreenLayout({
                   alt={brandName}
                   className="rounded-xl"
                 >
+                  <Avatar.Image source={theme === 'dark' ? appIconDark : appIconLight} />
                   <Avatar.Fallback className="font-bold">{initials}</Avatar.Fallback>
                 </Avatar>
                 <Typography.Heading

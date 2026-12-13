@@ -173,7 +173,7 @@ export function MobileTabBar({
     AccessibilityInfo.isReduceMotionEnabled?.()
       .then((v) => mounted && setReduceMotion(!!v))
       .catch(() => {});
-    const sub: any = AccessibilityInfo.addEventListener?.('reduceMotionChanged', (v: boolean) =>
+    const sub = AccessibilityInfo.addEventListener?.('reduceMotionChanged', (v: boolean) =>
       setReduceMotion(!!v),
     );
     return () => {
