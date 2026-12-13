@@ -50,7 +50,10 @@ function AdminLoginContent() {
         if (res.error) {
           throw new Error(res.error.message || 'Unable to send verification code.');
         }
-        appToast.info('Verification code sent', 'Check your registered staff phone for the OTP.');
+        appToast.info(
+          'SMS request accepted',
+          'Check your registered staff phone. Delivery may take a minute.',
+        );
       }}
       onPhoneOtpVerify={async (phoneNumber, code) => {
         const res = await adminAuthClient.phoneNumber.verify({ phoneNumber, code });

@@ -14,8 +14,8 @@ import {
   uploadPartnerDocumentSchema,
 } from '@org/validation';
 import { describe, expect, it, vi } from 'vitest';
-import { PartnersController } from '../apps/api/src/partners/partners.controller';
-import { RidesController } from '../apps/api/src/rides/rides.controller';
+import { PartnersService as PartnersController } from '../../apps/api/src/partners/partners.service';
+import { RidesService as RidesController } from '../../apps/api/src/rides/rides.service';
 
 const mockDb = vi.hoisted(() => ({
   select: vi.fn(),

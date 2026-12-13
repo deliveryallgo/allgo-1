@@ -19,7 +19,6 @@ export * from './stepper';
 export * from './store-card';
 export * from './theme-switch';
 export * from './trip-status-card';
-export * from './ui-mobile';
 export * from './verification-status-banner';
 
 // Primitives & Navigation

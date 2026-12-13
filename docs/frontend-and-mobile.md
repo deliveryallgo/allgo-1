@@ -31,7 +31,7 @@ All 4 web apps use Next.js 16 App Router, `proxy.ts` cookie/session checks, RSC 
 
 ## 4. Testing, Linting & CI
 
-- **Unit Tests (`tests/platform.spec.ts`)**: Vitest (`vitest.config.ts`) covering RBAC/ABAC (`@org/permissions`), order/ride state machines, ride fare & commission math, partner eligibility/ranking, env/CORS validation, HMAC webhook verification, Zod schemas, and NestJS `GlobalExceptionFilter` & guards.
-- **E2E (`tools/e2e/web-*-e2e`)**: 4 Playwright projects configured via `nxE2EPreset` (Chromium, Firefox, WebKit) with starter `Welcome` smoke tests.
+- **Vitest (`tests/unit/`, `tests/api/`)**: Workspace tests are grouped by scope and discovered by `vitest.config.ts`.
+- **E2E (`tools/e2e/web-*-e2e/src/smoke/`)**: 4 app-specific Playwright projects sharing setup through `tools/e2e/shared-config.mts` (Chromium, Firefox, WebKit).
 - **Linting (`.oxlintrc.json`)**: `oxlint` with `eslint`, `typescript`, `unicorn`, `oxc`, `import`, `promise`, plus framework overrides (`react`, `nextjs`, `jsx-a11y`, `node`).
 - **CI (`.github/workflows/ci.yml`)**: Runs on `push` to `main` and `pull_request` using Node 24 and Nx Cloud distributed execution (`nx format:check` + `nx run-many -t lint test build typecheck e2e`).

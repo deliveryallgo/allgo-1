@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { Text, View } from 'react-native';
+import { Card, Typography } from 'heroui-native';
+import { View } from 'react-native';
 
 export interface AppEmptyStateProps {
   title: string;
@@ -20,15 +21,18 @@ export function AppEmptyState({
   className = '',
 }: AppEmptyStateProps) {
   return (
-    <View
-      className={`items-center justify-center rounded-3xl border border-dashed border-border bg-surface/80 px-6 py-9 ${className}`.trim()}
+    <Card
+      variant="secondary"
+      className={`items-center justify-center px-6 py-8 ${className}`.trim()}
     >
       {icon ? <View className="mb-3">{icon}</View> : null}
-      <Text className="text-center text-base font-bold text-foreground">{title}</Text>
+      <Typography className="text-center text-base font-bold text-foreground">{title}</Typography>
       {description ? (
-        <Text className="mt-1.5 text-center text-sm leading-5 text-muted">{description}</Text>
+        <Typography className="mt-1.5 text-center text-sm leading-5 text-muted">
+          {description}
+        </Typography>
       ) : null}
       {action ? <View className="mt-4">{action}</View> : null}
-    </View>
+    </Card>
   );
 }

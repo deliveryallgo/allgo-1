@@ -1,7 +1,10 @@
-# ui-web
+# @org/ui-web
 
-This library was generated with [Nx](https://nx.dev).
+Shared React components, layouts, hooks, and theme utilities for AllGo's web
+applications. App code should consume this package through its public exports
+instead of reaching into its `src/` tree.
 
-## Running unit tests
+## Nx targets
 
-Run `nx test ui-web` to execute the unit tests via [Jest](https://jestjs.io).
+- `pnpm exec nx run ui-web:typecheck`
+- `pnpm exec nx run ui-web:lint`

@@ -46,12 +46,12 @@ import {
 } from '@org/utils';
 import { BadRequestException, type ArgumentsHost, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { GlobalExceptionFilter } from '../apps/api/src/common/http-exception.filter';
+import { GlobalExceptionFilter } from '../../apps/api/src/common/http-exception.filter';
 import {
   AppAccessGuard,
   PlatformPermissionGuard,
   PlatformRoleGuard,
-} from '../apps/api/src/common/auth.guard';
+} from '../../apps/api/src/common/auth.guard';
 import {
   createOrderSchema,
   merchantOnboardingSchema,

@@ -1,6 +1,6 @@
 # Backend API Reference (`apps/api`)
 
-The backend is a **NestJS 12** application (`apps/api/src/main.ts`) running on Express with `bodyParser: false` so Better Auth can handle `/api/auth*` raw streams directly before `express.json({ limit: '2mb' })`.
+The backend is a **NestJS 12** application (`apps/api/src/main.ts`) running on Express with `bodyParser: false` so Better Auth can handle `/api/auth*` raw streams directly before `express.json({ limit: '1mb' })`.
 
 ## 1. Global Pipeline & Conventions
 
@@ -37,6 +37,6 @@ The backend is a **NestJS 12** application (`apps/api/src/main.ts`) running on E
 
 ## 3. Architectural Notes
 
-- Controllers call `getDb()` from `@org/database` directly rather than delegating to NestJS injectable services (except `AppService` and `StorageService`).
+- Feature controllers delegate persistence and use-case orchestration to injectable feature services. Those services use `getDb()` from `@org/database` directly; a repository wrapper is not required for every Drizzle query.
 - Order creation (`POST /api/orders`) and ride requests (`POST /api/rides/request`) enforce idempotency via `idempotencyKey`.
 - Transitioning an order to `ready_for_pickup` (`PATCH /api/orders/:orderId/status`) automatically creates a `delivery_jobs` row in `pending_assignment` status.

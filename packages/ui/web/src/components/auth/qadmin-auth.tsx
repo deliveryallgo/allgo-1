@@ -206,7 +206,7 @@ export function QAdminLoginForm({
       setOtpPhone(normalizedPhone);
       setOtpCode('');
       setInfoMessage(
-        `A 6-digit verification code was sent to ${maskPhoneNumber(normalizedPhone)}.`,
+        `An SMS was requested for ${maskPhoneNumber(normalizedPhone)}. Delivery may take a minute.`,
       );
       setStep('otp');
     } catch (err) {
@@ -286,7 +286,7 @@ export function QAdminLoginForm({
               <Button
                 type="button"
                 size="sm"
-                variant="outline"
+                variant="ghost"
                 isDisabled={loading}
                 onPress={() => {
                   setStep('credentials');

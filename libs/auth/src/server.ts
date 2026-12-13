@@ -26,6 +26,7 @@ import {
 import { getBetterAuthTrustedOrigins, getServerEnv } from '@org/env';
 import { dispatchNotification, sendOtpSms } from '@org/notifications';
 import { generatePlaceholderEmail, normalizePhoneNumber } from '@org/utils';
+import { findAuthorizedPlatformAdminPhone } from './platform-admin-phone.js';
 
 const ADMIN_ONLY_PATHS = new Set([
   '/sign-in/email',
@@ -73,10 +74,6 @@ async function isAuthorizedPlatformAdminByColumn(
 
 async function isAuthorizedPlatformAdminEmail(email: string): Promise<boolean> {
   return isAuthorizedPlatformAdminByColumn(user.email, email.trim().toLowerCase());
-}
-
-async function isAuthorizedPlatformAdminPhone(phone: string): Promise<boolean> {
-  return isAuthorizedPlatformAdminByColumn(user.phoneNumber, normalizePhoneNumber(phone));
 }
 
 export function createAuthServer() {
@@ -192,24 +189,29 @@ export function createAuthServer() {
             if (!body?.phoneNumber) {
               throw new APIError('BAD_REQUEST', { message: 'Phone number is required.' });
             }
-            const allowed = await isAuthorizedPlatformAdminPhone(body.phoneNumber);
-            if (!allowed) {
+            const authorizedPhone = await findAuthorizedPlatformAdminPhone(body.phoneNumber);
+            if (!authorizedPhone) {
               throw new APIError('FORBIDDEN', {
                 message: 'Access is restricted to authorized platform administrators.',
               });
             }
+            body.phoneNumber = authorizedPhone;
           }
 
-          if (ctx.path === '/phone-number/reset-password') {
+          if (
+            ctx.path === '/phone-number/request-password-reset' ||
+            ctx.path === '/phone-number/reset-password'
+          ) {
             if (!body?.phoneNumber) {
               throw new APIError('BAD_REQUEST', { message: 'Phone number is required.' });
             }
-            const allowed = await isAuthorizedPlatformAdminPhone(body.phoneNumber);
-            if (!allowed) {
+            const authorizedPhone = await findAuthorizedPlatformAdminPhone(body.phoneNumber);
+            if (!authorizedPhone) {
               throw new APIError('BAD_REQUEST', {
                 message: 'Invalid or expired verification code.',
               });
             }
+            body.phoneNumber = authorizedPhone;
           }
         }
 
@@ -221,13 +223,14 @@ export function createAuthServer() {
           if (!body?.phoneNumber) {
             throw new APIError('BAD_REQUEST', { message: 'Phone number is required.' });
           }
-          const allowed = await isAuthorizedPlatformAdminPhone(body.phoneNumber);
-          if (!allowed) {
+          const authorizedPhone = await findAuthorizedPlatformAdminPhone(body.phoneNumber);
+          if (!authorizedPhone) {
             throw new APIError('FORBIDDEN', {
               message:
                 'Admin accounts are provisioned by the platform. Access is restricted to authorized administrators.',
             });
           }
+          body.phoneNumber = authorizedPhone;
         }
       }),
     },
@@ -323,8 +326,8 @@ export function createAuthServer() {
         },
         sendPasswordResetOTP: async ({ phoneNumber: rawPhone, code }) => {
           const normalized = normalizePhoneNumber(rawPhone);
-          const allowed = await isAuthorizedPlatformAdminPhone(normalized);
-          if (!allowed) {
+          const authorizedPhone = await findAuthorizedPlatformAdminPhone(normalized);
+          if (!authorizedPhone) {
             return;
           }
           await sendOtpSms(normalized, code);

@@ -14,62 +14,81 @@ export interface NotificationDeliveryResult {
   messageId?: string;
 }
 
+interface TwilioMessageResponse {
+  sid?: string;
+  status?: string;
+  code?: number;
+}
+
 export async function sendOtpSms(
   phoneNumber: string,
   code: string,
 ): Promise<NotificationDeliveryResult> {
   const env = getServerEnv();
 
-  if (env.SMS_PROVIDER === 'twilio' && env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN) {
-    const authHeader = Buffer.from(`${env.TWILIO_ACCOUNT_SID}:${env.TWILIO_AUTH_TOKEN}`).toString(
-      'base64',
-    );
-    const toPhone = /^\d{10}$/.test(phoneNumber) ? `+91${phoneNumber}` : phoneNumber;
-    const body = new URLSearchParams({
-      To: toPhone,
-      Body: `Your AllGo verification code is ${code}. It expires in 5 minutes. Do not share this code.`,
-    });
-    if (env.TWILIO_MESSAGING_SERVICE_SID) {
-      body.set('MessagingServiceSid', env.TWILIO_MESSAGING_SERVICE_SID);
-    } else if (env.TWILIO_FROM_NUMBER) {
-      body.set('From', env.TWILIO_FROM_NUMBER);
-    }
-
-    const res = await fetch(
-      `https://api.twilio.com/2010-04-01/Accounts/${env.TWILIO_ACCOUNT_SID}/Messages.json`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Basic ${authHeader}`,
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: body.toString(),
-      },
-    );
-
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Twilio SMS delivery failed (${res.status}): ${errText}`);
-    }
-
-    const json = (await res.json()) as { sid?: string };
-    return {
-      channel: NOTIFICATION_CHANNELS.SMS,
-      delivered: true,
-      provider: 'twilio',
-      messageId: json.sid,
-    };
+  if (env.SMS_PROVIDER !== 'twilio') {
+    throw new Error('SMS delivery is disabled. Configure SMS_PROVIDER=twilio to send OTPs.');
+  }
+  if (!env.TWILIO_ACCOUNT_SID || !env.TWILIO_AUTH_TOKEN) {
+    throw new Error('Twilio SMS credentials are not configured.');
+  }
+  if (!env.TWILIO_MESSAGING_SERVICE_SID && !env.TWILIO_FROM_NUMBER) {
+    throw new Error('Configure a Twilio messaging service or sender number to send OTPs.');
   }
 
-  // Never log OTP code! Only log redacted recipient.
+  const authHeader = Buffer.from(`${env.TWILIO_ACCOUNT_SID}:${env.TWILIO_AUTH_TOKEN}`).toString(
+    'base64',
+  );
+  const toPhone = /^\d{10}$/.test(phoneNumber) ? `+91${phoneNumber}` : phoneNumber;
+  const body = new URLSearchParams({
+    To: toPhone,
+    Body: `Your AllGo verification code is ${code}. It expires in 5 minutes. Do not share this code.`,
+  });
+  if (env.TWILIO_MESSAGING_SERVICE_SID) {
+    body.set('MessagingServiceSid', env.TWILIO_MESSAGING_SERVICE_SID);
+  } else {
+    body.set('From', env.TWILIO_FROM_NUMBER);
+  }
+
+  const res = await fetch(
+    `https://api.twilio.com/2010-04-01/Accounts/${env.TWILIO_ACCOUNT_SID}/Messages.json`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${authHeader}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: body.toString(),
+    },
+  );
+
+  const responseText = await res.text();
+  let response: TwilioMessageResponse | null = null;
+  try {
+    response = responseText ? (JSON.parse(responseText) as TwilioMessageResponse) : null;
+  } catch {
+    response = null;
+  }
+
+  if (!res.ok) {
+    const errorCode = response?.code ? `, Twilio code ${response.code}` : '';
+    throw new Error(`Twilio SMS request failed (${res.status}${errorCode}).`);
+  }
+  if (!response?.sid || !response.status) {
+    throw new Error('Twilio accepted no usable SMS receipt; check the provider response.');
+  }
+  if (response.status === 'failed' || response.status === 'undelivered') {
+    throw new Error(`Twilio SMS was not delivered (status: ${response.status}).`);
+  }
+
   console.warn(
-    `[SMS:${env.SMS_PROVIDER}] Verification OTP dispatched to ${maskPhone(phoneNumber)}`,
+    `[SMS:twilio] OTP request accepted (sid=${response.sid}, status=${response.status})`,
   );
   return {
     channel: NOTIFICATION_CHANNELS.SMS,
-    delivered: true,
-    provider: 'console',
-    messageId: `console_otp_${Date.now()}`,
+    delivered: response.status === 'delivered',
+    provider: 'twilio',
+    messageId: response.sid,
   };
 }
 

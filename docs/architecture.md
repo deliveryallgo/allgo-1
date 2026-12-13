@@ -8,7 +8,7 @@ AllGo is structured as an **Nx 24.1.0** monorepo using **pnpm workspaces** (`pnp
 
 - **Backend (`apps/api`)**: `api` — NestJS 12 REST + SSE API and Better Auth host.
 - **Web (`apps/web/*`)**: `web-admin`, `web-customer`, `web-merchant`, `web-driver` — Next.js 16 App Router frontends.
-- **Mobile (`apps/mobile/*`)**: `mobile-customer`, `mobile-merchant`, `mobile-driver` — Expo 56 / React Native 0.85 apps.
+- **Mobile (`apps/mobile/*`)**: `mobile-customer`, `mobile-merchant`, `mobile-driver` — Expo 58 / React Native 0.88 apps.
 - **UI Packages (`packages/ui/*`)**:
   - `ui-web` (`@org/ui-web`) — Shared HeroUI v3 web components, auth forms, shells, and `next-themes` providers.
   - `ui-mobile` (`@org/ui-mobile`) — Shared HeroUI Native + Uniwind mobile components, theme tokens, and navigation options.
@@ -28,9 +28,16 @@ AllGo is structured as an **Nx 24.1.0** monorepo using **pnpm workspaces** (`pnp
   - `libs/api-client` (`@org/api-client`) — Fetch wrapper (`createApiClient`) prepending `/api`, sending `credentials: 'include'`, `x-app-id`, optional Bearer token and `x-device-id`.
 - **E2E (`tools/e2e/*`)**: `web-admin-e2e`, `web-customer-e2e`, `web-merchant-e2e`, `web-driver-e2e`.
 
-### Legacy / Non-Nx Directories
+### Repository Organization
 
-Directories such as `apps/admin`, `apps/customer-web`, `apps/merchant-web`, `apps/hub-web`, `apps/partner-web`, `apps/*-mobile`, `packages/api-client`, `packages/auth`, `packages/common`, `packages/env`, `packages/react-native-*`, and `services/*` are outside the Nx project graph (mostly leftover `node_modules`/`.next` or older scaffolding). Active development lives in `apps/api`, `apps/web/*`, `apps/mobile/*`, `libs/*`, `packages/ui/*`, `packages/notifications`, `database/`, `tests/`, and `tools/`.
+The active project roots are the Nx projects listed above. Shared domain and
+runtime libraries live in `libs/*`; specialized packages live in
+`packages/*`; Drizzle migrations and seeds live in `database/`; and
+workspace-level tests and tooling live in `tests/` and `tools/`. Generated
+directories such as `dist`, `.next`, `.expo`, and `node_modules` are ignored
+build/install output, not source projects. See the
+[repository structure and organization plan](repository-structure.md) for
+conventions and staged improvements.
 
 ## 2. Dependency Flow
 

@@ -5,7 +5,7 @@ import {
   createInitialCanonicalCartState,
   type CanonicalCartState,
   type CartApiAdapter,
-} from '../apps/mobile/customer/src/store/canonical-cart';
+} from '../../apps/mobile/customer/src/store/canonical-cart';
 
 function createDeferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;

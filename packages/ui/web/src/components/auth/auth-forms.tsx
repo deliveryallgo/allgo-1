@@ -619,7 +619,7 @@ export function OTPVerificationForm({
           <Button
             type="button"
             size="sm"
-            variant="outline"
+            variant="ghost"
             isDisabled={loading}
             onPress={onChangeNumber}
           >

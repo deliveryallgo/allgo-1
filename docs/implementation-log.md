@@ -16,8 +16,9 @@
 | Web Admin (`apps/web/admin`)                          | Implemented          | Full dashboard, users, merchants, partners, orders/rides, settings, devices, profile               |
 | Web Customer / Merchant / Driver                      | Core Implemented     | Auth/onboarding + primary dashboard flows wired; secondary UX/edge flows pending                   |
 | Mobile Apps (`apps/mobile/*`)                         | Scaffolded Only      | Expo Router + Uniwind + HeroUI Native navigation shells; no API/auth integration yet               |
-| Unit Tests (`tests/platform.spec.ts`)                 | Implemented          | Vitest coverage for permissions, domain math/transitions, env/CORS, NestJS filter/guards           |
-| E2E Tests (`tools/e2e/*`)                             | Starter Only         | Playwright configs + starter `Welcome` smoke tests                                                 |
+| Unit Tests (`tests/unit/`)                            | Implemented          | Vitest coverage for app-core, domain logic, client cart state, permissions, environment and guards |
+| API Tests (`tests/api/`)                              | Implemented          | Vitest coverage for API service and endpoint behavior                                              |
+| E2E Tests (`tools/e2e/*/src/smoke/`)                  | Starter Only         | App-specific Playwright smoke tests and project configs                                            |
 
 ---
 
@@ -49,6 +50,7 @@
 ## 3. Completed Changelog
 
 ### 2026-12-08 — Shared Mobile UI Kit (`@org/ui-mobile`) & Expo App Migrations
+
 - **Summary**: Fixed existing `@org/ui-mobile` components (`StoreCard`, `DeliveryJobCard`, `OrderStatusTimeline`, `DataTable`), built all primitives, navigation (`TabBarIcon`), and domain components (`feedback/`, `account/`, `onboarding/`, `orders/`, `delivery/`, `rides/`, `catalog/`, `money/`, `location/`), migrated all screens in `mobile-customer`, `mobile-driver`, and `mobile-merchant` away from `MobileHomePage` placeholders, and added the dev-only gallery route `apps/mobile/customer/src/app/__components.tsx`.
 - **Verification**: `pnpm nx sync` and `tsc --noEmit` passed across `ui-mobile`, `mobile-customer`, `mobile-driver`, and `mobile-merchant`.
 

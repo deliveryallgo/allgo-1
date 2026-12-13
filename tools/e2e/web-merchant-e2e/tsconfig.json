@@ -2,11 +2,14 @@
   "extends": "../../../tsconfig.base.json",
   "compilerOptions": {
     "allowJs": true,
+    "allowImportingTsExtensions": true,
     "outDir": "out-tsc/playwright",
+    "rootDir": "..",
     "sourceMap": false,
     "types": ["node"]
   },
   "include": [
+    "../shared-config.mts",
     "**/*.ts",
     "**/*.js",
     "playwright.config.mts",

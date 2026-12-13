@@ -1,5 +1,4 @@
-import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
-import { getDb, sql } from '@org/database';
+import { Controller, Get } from '@nestjs/common';
 import { AppService } from './app.service';
 
 @Controller()
@@ -21,18 +20,7 @@ export class AppController {
   }
 
   @Get('health')
-  async getHealth() {
-    try {
-      const db = getDb();
-      await db.execute(sql`select 1`);
-      return {
-        status: 'ok',
-        database: 'connected',
-        timestamp: new Date().toISOString(),
-        uptimeSeconds: Math.round(process.uptime()),
-      };
-    } catch {
-      throw new ServiceUnavailableException('Database connectivity check failed');
-    }
+  getHealth() {
+    return this.appService.getHealth();
   }
 }

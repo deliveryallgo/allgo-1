@@ -23,4 +23,3 @@ export * from './tables/admin-data-table';
 export * from './tables/app-data-display';
 export * from './tables/data-table';
 export * from './theme-switch';
-export * from './ui-web';

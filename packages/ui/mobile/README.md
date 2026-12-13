@@ -1,7 +1,10 @@
-# ui-mobile
+# @org/ui-mobile
 
-This library was generated with [Nx](https://nx.dev).
+Shared React Native components, navigation helpers, providers, and theme
+utilities for AllGo's Expo applications. App code should consume this package
+through its public exports instead of reaching into its `src/` tree.
 
-## Running unit tests
+## Nx targets
 
-Run `nx test ui-mobile` to execute the unit tests via [Jest](https://jestjs.io).
+- `pnpm exec nx run ui-mobile:typecheck`
+- `pnpm exec nx run ui-mobile:lint`

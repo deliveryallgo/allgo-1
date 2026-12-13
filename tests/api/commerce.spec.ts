@@ -1,6 +1,6 @@
 import * as paymentsModule from '@org/payments';
 import { UnsupportedPaymentProviderError } from '@org/payments';
-import { ApiClientError, createApiClient } from '../libs/api-client/src/index';
+import { ApiClientError, createApiClient } from '../../libs/api-client/src/index';
 import { createHmac } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import * as database from '@org/database';
@@ -30,14 +30,15 @@ import {
   buildValidatedOrderLineItems,
   isUniqueViolation,
   loadBundleReplayResult,
-  OrdersController,
-  PaymentsWebhookController,
   releaseReservedStock,
   reserveStockSequentially,
   scopeIdempotencyKey,
   validateStoreForOrder,
-} from '../apps/api/src/orders/orders.controller';
-import { fetchUnreadNotificationSummary } from '../apps/api/src/notifications/notifications.controller';
+  OrdersService as OrdersController,
+} from '../../apps/api/src/orders/orders.service';
+import { ParcelService } from '../../apps/api/src/orders/parcels/parcel.service';
+import { PaymentWebhookService } from '../../apps/api/src/orders/payments/payment-webhook.service';
+import { fetchUnreadNotificationSummary } from '../../apps/api/src/notifications/notifications.service';
 
 describe('Commerce validation schemas', () => {
   it('validates cart item update', () => {
@@ -131,12 +132,12 @@ describe('Commerce validation schemas', () => {
   });
 });
 
-describe('PaymentsWebhookController', () => {
+describe('PaymentWebhookService', () => {
   it('rejects missing or invalid webhook signature with UnauthorizedException', async () => {
     process.env.DATABASE_URL ??= 'postgres://postgres:postgres@localhost:5432/allgo';
     process.env.BETTER_AUTH_SECRET ??= 'test-secret-at-least-32-characters-long';
     process.env.BETTER_AUTH_URL ??= 'http://localhost:3000';
-    const controller = new PaymentsWebhookController();
+    const controller = new PaymentWebhookService();
     await expect(
       controller.handleWebhook(
         'razorpay',
@@ -152,7 +153,7 @@ describe('PaymentsWebhookController', () => {
   });
 
   it('rejects unsupported payment provider and missing secret outside test mode', async () => {
-    const controller = new PaymentsWebhookController();
+    const controller = new PaymentWebhookService();
     const body = {
       event: 'payment.captured',
       providerTransactionId: 'tx_wrong_provider',
@@ -209,7 +210,7 @@ describe('PaymentsWebhookController', () => {
     } as never);
 
     try {
-      const controller = new PaymentsWebhookController();
+      const controller = new PaymentWebhookService();
       const body = {
         event: 'payment.captured',
         providerTransactionId: 'tx_replayed_1',
@@ -782,14 +783,14 @@ describe('Parcel delivery endpoints', () => {
   } as never;
 
   it('caps parcel distance at 50 km on estimate and request', async () => {
-    const controller = new OrdersController({
+    const service = new ParcelService({
       notifyUser: vi.fn(),
       broadcastToOnlinePartners: vi.fn(),
     } as never);
 
     // Bengaluru to Mumbai (~840 km)
     await expect(
-      controller.estimateParcel({
+      service.estimateParcel({
         pickupLatitude: 12.9716,
         pickupLongitude: 77.5946,
         dropoffLatitude: 19.076,
@@ -839,12 +840,12 @@ describe('Parcel delivery endpoints', () => {
     } as never);
 
     try {
-      const controller = new OrdersController({
+      const service = new ParcelService({
         notifyUser: vi.fn().mockResolvedValue(undefined),
         broadcastToOnlinePartners: vi.fn().mockResolvedValue(undefined),
       } as never);
 
-      const res = await controller.requestParcelDelivery(customerIdentity, {
+      const res = await service.requestParcelDelivery(customerIdentity, {
         pickupLatitude: 12.9716,
         pickupLongitude: 77.5946,
         dropoffLatitude: 12.98,
@@ -877,7 +878,7 @@ describe('Parcel delivery endpoints', () => {
         }),
       } as never);
 
-      await expect(controller.getParcelById(customerIdentity, 'parcel-1')).rejects.toThrow(
+      await expect(service.getParcelById(customerIdentity, 'parcel-1')).rejects.toThrow(
         ForbiddenException,
       );
 
@@ -892,7 +893,7 @@ describe('Parcel delivery endpoints', () => {
         }),
       } as never);
 
-      await expect(controller.cancelParcel(customerIdentity, 'parcel-1')).rejects.toThrow(
+      await expect(service.cancelParcel(customerIdentity, 'parcel-1')).rejects.toThrow(
         BadRequestException,
       );
     } finally {
@@ -1527,7 +1528,7 @@ describe('Order transaction, payment idempotency & bundle webhook sync (Task 2)'
     }
   });
 
-  it('PaymentsWebhookController treats duplicate capture on already-captured order idempotently and ignores late failure downgrade', async () => {
+  it('PaymentWebhookService treats duplicate capture on already-captured order idempotently and ignores late failure downgrade', async () => {
     const envSpy = vi.spyOn(envModule, 'getServerEnv').mockReturnValue({
       NODE_ENV: 'test',
       PAYMENT_PROVIDER: 'mock',
@@ -1568,7 +1569,7 @@ describe('Order transaction, payment idempotency & bundle webhook sync (Task 2)'
     } as never);
 
     try {
-      const controller = new PaymentsWebhookController();
+      const controller = new PaymentWebhookService();
 
       // 1. Duplicate capture with new providerTransactionId
       const capBody = {
@@ -1614,7 +1615,7 @@ describe('Order transaction, payment idempotency & bundle webhook sync (Task 2)'
     }
   });
 
-  it('PaymentsWebhookController synchronizes bundle parent and all child orders on capture and failure', async () => {
+  it('PaymentWebhookService synchronizes bundle parent and all child orders on capture and failure', async () => {
     const envSpy = vi.spyOn(envModule, 'getServerEnv').mockReturnValue({
       NODE_ENV: 'test',
       PAYMENT_PROVIDER: 'mock',
@@ -1708,7 +1709,7 @@ describe('Order transaction, payment idempotency & bundle webhook sync (Task 2)'
     } as never);
 
     try {
-      const controller = new PaymentsWebhookController();
+      const controller = new PaymentWebhookService();
       const body = {
         event: 'payment.captured',
         providerTransactionId: 'tx_bnd_cap_1',
@@ -1733,7 +1734,7 @@ describe('Order transaction, payment idempotency & bundle webhook sync (Task 2)'
     }
   });
 
-  it('PaymentsWebhookController cancels bundle parent, all child orders, and delivery job on bundle payment failure', async () => {
+  it('PaymentWebhookService cancels bundle parent, all child orders, and delivery job on bundle payment failure', async () => {
     const envSpy = vi.spyOn(envModule, 'getServerEnv').mockReturnValue({
       NODE_ENV: 'test',
       PAYMENT_PROVIDER: 'mock',
@@ -1820,7 +1821,7 @@ describe('Order transaction, payment idempotency & bundle webhook sync (Task 2)'
     } as never);
 
     try {
-      const controller = new PaymentsWebhookController();
+      const controller = new PaymentWebhookService();
       const body = {
         event: 'payment.failed',
         providerTransactionId: 'tx_bnd_fail_1',
@@ -2164,7 +2165,7 @@ describe('Order transaction, payment idempotency & bundle webhook sync (Task 2)'
     }
   });
 
-  it('PaymentsWebhookController serializes concurrent distinct-txId capture webhooks so inventory is deducted once', async () => {
+  it('PaymentWebhookService serializes concurrent distinct-txId capture webhooks so inventory is deducted once', async () => {
     const envSpy = vi.spyOn(envModule, 'getServerEnv').mockReturnValue({
       NODE_ENV: 'test',
       PAYMENT_PROVIDER: 'mock',
@@ -2243,7 +2244,7 @@ describe('Order transaction, payment idempotency & bundle webhook sync (Task 2)'
     } as never);
 
     try {
-      const controller = new PaymentsWebhookController();
+      const controller = new PaymentWebhookService();
       const body1 = {
         event: 'payment.captured',
         providerTransactionId: 'tx_conc_1',
@@ -2455,7 +2456,7 @@ describe('Exact cart-line snapshot cleanup & ambiguous payment recovery (Fix A &
     } as never);
 
     try {
-      const controller = new PaymentsWebhookController();
+      const controller = new PaymentWebhookService();
       const body = {
         event: 'payment.captured',
         providerTransactionId: 'tx_snap_1',

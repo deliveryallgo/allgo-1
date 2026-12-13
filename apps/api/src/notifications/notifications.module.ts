@@ -1,11 +1,12 @@
 import { Global, Module } from '@nestjs/common';
 import { NotificationsController } from './notifications.controller';
+import { NotificationsService } from './notifications.service';
 import { RealtimeService } from './realtime.service';
 
 @Global()
 @Module({
   controllers: [NotificationsController],
-  providers: [RealtimeService],
+  providers: [NotificationsService, RealtimeService],
   exports: [RealtimeService],
 })
 export class NotificationsModule {}

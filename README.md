@@ -36,9 +36,9 @@ AllGo (`@org/source`) is a multi-sided hyperlocal commerce, food/home-kitchen de
 | Customer Web       | `web-customer`    | Next.js 16, HeroUI v3                     | `3101`       | `apps/web/customer`    |
 | Merchant Web       | `web-merchant`    | Next.js 16, HeroUI v3                     | `3102`       | `apps/web/merchant`    |
 | Driver/Partner Web | `web-driver`      | Next.js 16, HeroUI v3                     | `3103`       | `apps/web/driver`      |
-| Customer Mobile    | `mobile-customer` | Expo 58, React Native 0.85, HeroUI Native | Metro        | `apps/mobile/customer` |
-| Merchant Mobile    | `mobile-merchant` | Expo 58, React Native 0.85, HeroUI Native | Metro        | `apps/mobile/merchant` |
-| Driver Mobile      | `mobile-driver`   | Expo 58, React Native 0.85, HeroUI Native | Metro        | `apps/mobile/driver`   |
+| Customer Mobile    | `mobile-customer` | Expo 58, React Native 0.88, HeroUI Native | Metro        | `apps/mobile/customer` |
+| Merchant Mobile    | `mobile-merchant` | Expo 58, React Native 0.88, HeroUI Native | Metro        | `apps/mobile/merchant` |
+| Driver Mobile      | `mobile-driver`   | Expo 58, React Native 0.88, HeroUI Native | Metro        | `apps/mobile/driver`   |
 
 ## Common Commands
 
@@ -53,7 +53,7 @@ pnpm dev:mobile:customer  # Start Expo customer app
 pnpm check                # format:check && sync:check && lint && typecheck
 pnpm lint                 # Run oxlint across workspace
 pnpm typecheck            # TypeScript project-reference checks
-pnpm vitest run           # Run unit tests (tests/platform.spec.ts)
+pnpm vitest run           # Run workspace unit and API tests under tests/
 pnpm e2e                  # Run Playwright E2E suites (tools/e2e/*)
 pnpm build                # Build API and all web apps
 ```
@@ -61,6 +61,7 @@ pnpm build                # Build API and all web apps
 ## Documentation Index
 
 - **[Architecture & Workspace Map](docs/architecture.md)** — Nx project graph, shared libraries (`libs/*`, `packages/*`), environment config, and domain engines.
+- **[Repository Structure & Organization Plan](docs/repository-structure.md)** — Current folder map, verified issues, NestJS conventions, and a staged improvement plan.
 - **[Backend API Reference](docs/backend-api.md)** — NestJS bootstrap, middleware, guards, validation, and all 12 feature modules & endpoints.
 - **[Database, Auth & Permissions](docs/database-and-auth.md)** — Drizzle PostgreSQL schema, Better Auth configuration, session/device tracking, and RBAC/ABAC matrices.
 - **[Web, Mobile & Testing](docs/frontend-and-mobile.md)** — Next.js apps, HeroUI v3 design system (`DESIGN.md`), Expo mobile apps, Vitest, Playwright, and CI.
