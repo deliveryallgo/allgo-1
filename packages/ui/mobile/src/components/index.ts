@@ -43,6 +43,7 @@ export * from './primitives/money-text';
 export * from './primitives/toast';
 export * from './primitives/confirm-dialog';
 export * from './primitives/bottom-sheet';
+export * from './navigation/mobile-tab-bar';
 export * from './navigation/tab-bar-icon';
 
 // Domain Components

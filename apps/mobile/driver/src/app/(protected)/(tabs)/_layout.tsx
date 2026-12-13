@@ -1,11 +1,11 @@
 import { Tabs } from 'expo-router';
-import { TabBarIcon, useMobileTabScreenOptions } from '@org/ui-mobile';
+import { MobileTabBar, TabBarIcon, useMobileTabScreenOptions } from '@org/ui-mobile';
 
 export default function DriverTabLayout() {
   const tabScreenOptions = useMobileTabScreenOptions();
 
   return (
-    <Tabs screenOptions={tabScreenOptions}>
+    <Tabs screenOptions={tabScreenOptions} tabBar={(props) => <MobileTabBar {...props} />}>
       <Tabs.Screen
         name="home/index"
         options={{

@@ -22,6 +22,7 @@ export interface TabBarIconProps {
   label: string;
   focused: boolean;
   color?: string;
+  size?: number;
 }
 
 const TAB_ICONS: Record<string, IconSvgElement> = {
@@ -41,7 +42,7 @@ const TAB_ICONS: Record<string, IconSvgElement> = {
   profile: UserIcon,
 };
 
-export function TabBarIcon({ label, focused, color }: TabBarIconProps) {
+export function TabBarIcon({ label, focused, color, size = 20 }: TabBarIconProps) {
   const [accent, muted] = useThemeColor(['accent', 'muted']);
   const icon = TAB_ICONS[label.toLowerCase()] ?? CircleIcon;
 
@@ -49,9 +50,9 @@ export function TabBarIcon({ label, focused, color }: TabBarIconProps) {
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       <HugeiconsIcon
         icon={icon}
-        size={22}
+        size={size}
         color={color ?? (focused ? accent : muted)}
-        strokeWidth={focused ? 2.2 : 1.75}
+        strokeWidth={focused ? 1.75 : 1.3}
       />
     </View>
   );
