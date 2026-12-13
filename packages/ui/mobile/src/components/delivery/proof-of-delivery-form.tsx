@@ -1,5 +1,6 @@
+import { Input } from 'heroui-native';
 import { useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { Button } from 'heroui-native/button';
 import { OtpInput } from '../primitives/otp-input';
 
@@ -29,14 +30,14 @@ export function ProofOfDeliveryForm({
   return (
     <View className="border-border gap-3 rounded-3xl border bg-surface shadow-sm p-4">
       <Text className="text-sm font-semibold text-foreground">Proof of Delivery</Text>
-      <TextInput
+      <Input
         value={recipientName}
         onChangeText={setRecipientName}
         placeholder="Recipient name"
         className="border-border min-h-11 rounded-xl border bg-background px-3 text-sm text-foreground"
       />
       <OtpInput value={otpCode} onChangeText={setOtpCode} length={4} />
-      <TextInput
+      <Input
         value={notes}
         onChangeText={setNotes}
         placeholder="Delivery notes (optional)"

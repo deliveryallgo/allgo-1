@@ -1,5 +1,6 @@
+import { Input } from 'heroui-native';
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Text, View } from 'react-native';
 import type { DataTableProps } from '@org/app-core';
 import { Button } from 'heroui-native/button';
 import { AppEmptyState } from './app-empty-state';
@@ -37,7 +38,7 @@ export function DataTable<T extends Record<string, unknown>>({
   return (
     <View className="gap-3">
       {searchPlaceholder ? (
-        <TextInput
+        <Input
           value={query}
           onChangeText={setQuery}
           placeholder={searchPlaceholder}

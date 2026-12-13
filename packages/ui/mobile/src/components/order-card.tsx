@@ -1,4 +1,5 @@
-import { Pressable, Text, View } from 'react-native';
+import { PressableFeedback } from 'heroui-native';
+import { Text, View } from 'react-native';
 import { getOrderStatusLabel, type OrderCardProps } from '@org/app-core';
 import { formatCurrency } from '@org/utils';
 import { Button } from 'heroui-native/button';
@@ -25,7 +26,7 @@ export function OrderCard({ order, onSelect, actionLabel, onAction }: OrderCardP
   const tone = getOrderTone(order.status);
 
   return (
-    <Pressable
+    <PressableFeedback
       onPress={() => onSelect?.(order.id)}
       className="rounded-3xl border border-border bg-surface p-4 shadow-sm active:opacity-90"
     >
@@ -58,6 +59,6 @@ export function OrderCard({ order, onSelect, actionLabel, onAction }: OrderCardP
           </Button>
         ) : null}
       </View>
-    </Pressable>
+    </PressableFeedback>
   );
 }

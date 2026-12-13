@@ -89,7 +89,10 @@ export function createAuthServer() {
     database: drizzleAdapter(db, {
       provider: 'pg',
     }),
-    trustedOrigins: [...trustedOrigins, 'exp://*'],
+    trustedOrigins: [
+      ...trustedOrigins,
+      ...(env.NODE_ENV === 'development' ? ['exp://*'] : []),
+    ],
     emailAndPassword: {
       enabled: true,
       disableSignUp: true,

@@ -39,6 +39,10 @@ import {
 import { ParcelService } from '../../apps/api/src/orders/parcels/parcel.service';
 import { PaymentWebhookService } from '../../apps/api/src/orders/payments/payment-webhook.service';
 import { fetchUnreadNotificationSummary } from '../../apps/api/src/notifications/notifications.service';
+import { DiscoveryController } from '../../apps/api/src/discovery/discovery.controller';
+import { DiscoveryService } from '../../apps/api/src/discovery/discovery.service';
+import { CatalogController } from '../../apps/api/src/catalog/catalog.controller';
+import { CatalogService } from '../../apps/api/src/catalog/catalog.service';
 
 describe('Commerce validation schemas', () => {
   it('validates cart item update', () => {
@@ -196,6 +200,7 @@ describe('PaymentWebhookService', () => {
 
     const updateSpy = vi.fn();
     const fakeTx = {
+      execute: async () => undefined,
       select: () => ({
         from: () => ({
           where: () => ({
@@ -560,7 +565,12 @@ describe('Customer order cancellation (POST orders/:orderId/cancel)', () => {
         reason: 'Changed mind',
       });
       expect(res.status).toBe('cancelled');
+      expect(res.paymentStatus).toBe('refund_pending');
       expect(insertedRefunds.length).toBeGreaterThanOrEqual(2);
+      const refundInsert = insertedRefunds.find(
+        (entry) => (entry as { table: unknown }).table === database.refunds,
+      ) as { vals: { status: string } } | undefined;
+      expect(refundInsert?.vals.status).toBe('pending');
       expect(notifyOrderParties).toHaveBeenCalledTimes(1);
     } finally {
       dbSpy.mockRestore();
@@ -587,19 +597,37 @@ describe('Refund cap inside transaction (POST orders/:orderId/refund)', () => {
     const priorRefunds: Array<{ amount: string; status: string }> = [
       { amount: '150.00', status: 'processed' },
     ];
+    const insertedTransactions: Array<Record<string, unknown>> = [];
+    const creditUserMock = vi.fn().mockResolvedValue({
+      id: 'wl-1',
+      balancePaise: 5000,
+    });
 
     const fakeTx = {
+      execute: async () => undefined,
       select: () => ({
-        from: () => ({
-          where: () =>
-            Object.assign(Promise.resolve(priorRefunds), {
-              limit: async () => [{ id: 'pay-1', provider: 'mock' }],
-            }),
+        from: (table: unknown) => ({
+          where: () => {
+            if (table === database.refunds) {
+              return Promise.resolve(priorRefunds);
+            }
+            if (table === database.customerProfiles) {
+              return { limit: async () => [{ userId: 'cust-user-1' }] };
+            }
+            return Object.assign(Promise.resolve([]), {
+              limit: async () => [{ id: 'pay-1', provider: 'mock', paymentMethod: 'online' }],
+            });
+          },
         }),
       }),
-      insert: () => ({
+      insert: (table: unknown) => ({
         values: (vals: Record<string, unknown>) => {
-          priorRefunds.push({ amount: String(vals.amount), status: 'processed' });
+          if (table === database.refunds) {
+            priorRefunds.push({ amount: String(vals.amount), status: String(vals.status) });
+          }
+          if (table === database.paymentTransactions) {
+            insertedTransactions.push(vals);
+          }
           return {
             returning: async () => [{ id: 'ref-2', ...vals }],
           };
@@ -607,7 +635,10 @@ describe('Refund cap inside transaction (POST orders/:orderId/refund)', () => {
       }),
       update: () => ({
         set: () => ({
-          where: async () => undefined,
+          where: () =>
+            Object.assign(Promise.resolve(undefined), {
+              returning: async () => [{ balancePaise: 5000 }],
+            }),
         }),
       }),
     };
@@ -619,6 +650,7 @@ describe('Refund cap inside transaction (POST orders/:orderId/refund)', () => {
             limit: async () => [
               {
                 id: 'ord-1',
+                customerId: 'cust-1',
                 merchantAccountId: 'merch-1',
                 storeId: 'store-1',
                 paymentStatus: 'captured',
@@ -632,7 +664,10 @@ describe('Refund cap inside transaction (POST orders/:orderId/refund)', () => {
     } as never);
 
     try {
-      const controller = new OrdersController({ notifyOrderParties: vi.fn() } as never);
+      const controller = new OrdersController(
+        { notifyOrderParties: vi.fn() } as never,
+        { creditUser: creditUserMock } as never,
+      );
       // Trying to refund 100 when 150 of 200 is already refunded must fail
       await expect(
         controller.refundOrder(merchantIdentity, 'ord-1', {
@@ -641,12 +676,27 @@ describe('Refund cap inside transaction (POST orders/:orderId/refund)', () => {
         }),
       ).rejects.toThrow(BadRequestException);
 
-      // Refunding the remaining 50 succeeds
+      // Refunding the remaining 50 succeeds via WalletService.creditUser
       const ok = await controller.refundOrder(merchantIdentity, 'ord-1', {
         amount: 50,
         reason: 'Remaining balance',
       });
       expect(ok.amount).toBe('50.00');
+      expect(ok.payoutMethod).toBe('wallet');
+      expect(ok.status).toBe('wallet_credited');
+      expect(creditUserMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'cust-user-1',
+          amountPaise: 5000,
+          type: 'credit_refund',
+          idempotencyKey: 'refund:ref-2',
+        }),
+        expect.anything(),
+      );
+      expect(insertedTransactions[0]).toMatchObject({
+        provider: 'wallet',
+        status: 'wallet_credited',
+      });
 
       // Any further refund fails
       await expect(
@@ -830,9 +880,23 @@ describe('Parcel delivery endpoints', () => {
 
     const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
       select: () => ({
-        from: () => ({
+        from: (table: unknown) => ({
           where: () => ({
-            limit: async () => [],
+            limit: async () =>
+              table === database.pricingRules
+                ? [
+                    {
+                      serviceType: 'default',
+                      baseDeliveryFeePaise: 2500,
+                      perKmFeePaise: 800,
+                      platformFeePaise: 500,
+                      taxRateBps: 500,
+                      partnerPayoutBps: 8000,
+                      sizeMultipliers: { document: 1, small: 1.15, medium: 1.4, large: 1.8 },
+                      isActive: true,
+                    },
+                  ]
+                : [],
           }),
         }),
       }),
@@ -1007,7 +1071,11 @@ describe('Post-commit notification isolation', () => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(
-        new Response('<html>Bad Gateway</html>', { status: 502, statusText: 'Bad Gateway' }),
+        new Response('<html>Bad Gateway</html>', {
+          status: 502,
+          statusText: 'Bad Gateway',
+          headers: { 'content-type': 'text/html' },
+        }),
       )
       .mockImplementationOnce((_url, init) => {
         return new Promise((_resolve, reject) => {
@@ -1028,6 +1096,8 @@ describe('Post-commit notification isolation', () => {
         name: 'ApiClientError',
         code: 'HTTP_ERROR',
         statusCode: 502,
+        message:
+          'The API returned an HTML error page instead of JSON. Check that the backend is running and EXPO_PUBLIC_API_URL is the API origin without /api or /v1.',
       });
 
       await expect(client.get('/slow')).rejects.toThrow(ApiClientError);
@@ -1095,7 +1165,25 @@ function makeOrderDbMock(opts: {
 
   return {
     select: () => ({
-      from: () => {
+      from: (table: unknown) => {
+        if (table === database.pricingRules) {
+          return {
+            where: () => ({
+              limit: async () => [
+                {
+                  serviceType: 'default',
+                  baseDeliveryFeePaise: 2500,
+                  perKmFeePaise: 800,
+                  platformFeePaise: 500,
+                  taxRateBps: 500,
+                  partnerPayoutBps: 8000,
+                  sizeMultipliers: { document: 1, small: 1.15, medium: 1.4, large: 1.8 },
+                  isActive: true,
+                },
+              ],
+            }),
+          };
+        }
         const idx = selectCall++;
         if (idx === 5) {
           return {
@@ -1904,6 +1992,24 @@ describe('Order transaction, payment idempotency & bundle webhook sync (Task 2)'
               }),
             };
           }
+          if (table === database.pricingRules) {
+            return {
+              where: () => ({
+                limit: async () => [
+                  {
+                    serviceType: 'default',
+                    baseDeliveryFeePaise: 4000,
+                    perKmFeePaise: 1000,
+                    extraStopFeePaise: 1500,
+                    platformFeePaise: 1000,
+                    taxRateBps: 500,
+                    partnerPayoutBps: 8000,
+                    isActive: true,
+                  },
+                ],
+              }),
+            };
+          }
           if (table === database.storeLocations) {
             const s = locPick++ === 0 ? 'a' : 'b';
             return {
@@ -2157,9 +2263,10 @@ describe('Order transaction, payment idempotency & bundle webhook sync (Task 2)'
         updatedRecords.some(
           (u) =>
             u.table === database.orderBundles &&
-            (u.values as { paymentStatus?: string }).paymentStatus === 'refunded',
+            (u.values as { paymentStatus?: string }).paymentStatus === 'refund_pending',
         ),
       ).toBe(true);
+      expect((insertedRefunds[0] as { status: string }).status).toBe('pending');
     } finally {
       dbSpy.mockRestore();
     }
@@ -2537,7 +2644,25 @@ describe('Exact cart-line snapshot cleanup & ambiguous payment recovery (Fix A &
 
       const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
         select: () => ({
-          from: () => {
+          from: (table: unknown) => {
+            if (table === database.pricingRules) {
+              return {
+                where: () => ({
+                  limit: async () => [
+                    {
+                      serviceType: 'default',
+                      baseDeliveryFeePaise: 2500,
+                      perKmFeePaise: 800,
+                      platformFeePaise: 500,
+                      taxRateBps: 500,
+                      partnerPayoutBps: 8000,
+                      sizeMultipliers: { document: 1, small: 1.15, medium: 1.4, large: 1.8 },
+                      isActive: true,
+                    },
+                  ],
+                }),
+              };
+            }
             const idx = selectIdx++;
             if (idx === 5) {
               return {
@@ -2777,6 +2902,19 @@ describe('Exact cart-line snapshot cleanup & ambiguous payment recovery (Fix A &
                   }
                   if (table === database.stores) {
                     return selectIdx++ % 2 === 0 ? [store1] : [store2];
+                  }
+                  if (table === database.pricingRules) {
+                    return [
+                      {
+                        scope: 'bundle',
+                        baseFee: '40.00',
+                        perKmFee: '10.00',
+                        extraStopFee: '15.00',
+                        platformFee: '10.00',
+                        taxRate: '0.05',
+                        isActive: true,
+                      },
+                    ];
                   }
                   if (table === database.storeLocations) {
                     return [{ storeId: 'store-1', latitude: 12.9716, longitude: 77.5946 }];
@@ -3729,6 +3867,25 @@ describe('Bundle checkout quote endpoint (POST /orders/bundle/quote)', () => {
     const db = {
       select: () => ({
         from: (table: unknown) => {
+          if (table === database.pricingRules) {
+            return {
+              where: () => ({
+                limit: async () => [
+                  {
+                    serviceType: 'default',
+                    baseDeliveryFeePaise: 4000,
+                    perKmFeePaise: 1000,
+                    extraStopFeePaise: 1500,
+                    platformFeePaise: 0,
+                    taxRateBps: 500,
+                    partnerPayoutBps: 8000,
+                    sizeMultipliers: { document: 1, small: 1.15, medium: 1.4, large: 1.8 },
+                    isActive: true,
+                  },
+                ],
+              }),
+            };
+          }
           if (table === database.cartItems) {
             return {
               innerJoin: () => ({
@@ -3776,6 +3933,19 @@ describe('Bundle checkout quote endpoint (POST /orders/bundle/quote)', () => {
                 }
                 if (table === database.stores) {
                   return storeCall++ % 2 === 0 ? [store1] : [store2];
+                }
+                if (table === database.pricingRules) {
+                  return [
+                    {
+                      serviceType: 'default',
+                      baseDeliveryFeePaise: 4000,
+                      perKmFeePaise: 1000,
+                      extraStopFeePaise: 1500,
+                      platformFeePaise: 0,
+                      taxRateBps: 500,
+                      isActive: true,
+                    },
+                  ];
                 }
                 if (table === database.storeLocations) {
                   return locCall++ % 2 === 0
@@ -4061,6 +4231,25 @@ describe('Single-order quote & createOrder parity (POST /orders/quote)', () => {
     const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
       select: () => ({
         from: (table: unknown) => {
+          if (table === database.pricingRules) {
+            return {
+              where: () => ({
+                limit: async () => [
+                  {
+                    serviceType: 'default',
+                    baseDeliveryFeePaise: 2500,
+                    perKmFeePaise: 800,
+                    extraStopFeePaise: 1500,
+                    platformFeePaise: 500,
+                    taxRateBps: 500,
+                    partnerPayoutBps: 8000,
+                    sizeMultipliers: { document: 1, small: 1.15, medium: 1.4, large: 1.8 },
+                    isActive: true,
+                  },
+                ],
+              }),
+            };
+          }
           if (table === database.cartItems) {
             return {
               innerJoin: () => ({
@@ -4102,6 +4291,19 @@ describe('Single-order quote & createOrder parity (POST /orders/quote)', () => {
                         isOpen: true,
                         verificationStatus: 'approved',
                         serviceRadiusKm: 10,
+                      },
+                    ];
+                  }
+                  if (table === database.pricingRules) {
+                    return [
+                      {
+                        scope: 'bundle',
+                        baseFee: '40.00',
+                        perKmFee: '10.00',
+                        extraStopFee: '15.00',
+                        platformFee: '10.00',
+                        taxRate: '0.05',
+                        isActive: true,
                       },
                     ];
                   }
@@ -4162,8 +4364,16 @@ describe('Single-order quote & createOrder parity (POST /orders/quote)', () => {
       expect(quote.subtotal).toBe(300);
       expect(quote.discountAmount).toBe(30);
       expect(quote.taxAmount).toBe(13.5);
+      expect(quote.platformFee).toBe(5);
       expect(quote.deliveryFee).toBeGreaterThanOrEqual(25);
-      expect(quote.totalAmount).toBe(270 + quote.deliveryFee + 13.5);
+      expect(quote.totalAmount).toBe(270 + quote.deliveryFee + quote.platformFee + 13.5);
+      expect(quote.lines).toEqual([
+        { label: 'Items subtotal', amount: 300 },
+        { label: 'Delivery fee', amount: quote.deliveryFee },
+        { label: 'Platform fee', amount: 5 },
+        { label: 'Discount', amount: -30 },
+        { label: 'Taxes', amount: 13.5 },
+      ]);
       expect(quote.appliedOfferCode).toBe('SAVE10');
       expect(offerQueryCount).toBeGreaterThanOrEqual(1);
 
@@ -4180,6 +4390,25 @@ describe('Single-order quote & createOrder parity (POST /orders/quote)', () => {
     const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
       select: () => ({
         from: (table: unknown) => {
+          if (table === database.pricingRules) {
+            return {
+              where: () => ({
+                limit: async () => [
+                  {
+                    serviceType: 'default',
+                    baseDeliveryFeePaise: 2500,
+                    perKmFeePaise: 800,
+                    extraStopFeePaise: 1500,
+                    platformFeePaise: 500,
+                    taxRateBps: 500,
+                    partnerPayoutBps: 8000,
+                    sizeMultipliers: { document: 1, small: 1.15, medium: 1.4, large: 1.8 },
+                    isActive: true,
+                  },
+                ],
+              }),
+            };
+          }
           if (table === database.cartItems) {
             return {
               innerJoin: () => ({
@@ -4214,6 +4443,19 @@ describe('Single-order quote & createOrder parity (POST /orders/quote)', () => {
                       isOpen: true,
                       verificationStatus: 'approved',
                       serviceRadiusKm: 10,
+                    },
+                  ];
+                }
+                if (table === database.pricingRules) {
+                  return [
+                    {
+                      serviceType: 'default',
+                      baseDeliveryFeePaise: 4000,
+                      perKmFeePaise: 1000,
+                      extraStopFeePaise: 1500,
+                      platformFeePaise: 0,
+                      taxRateBps: 500,
+                      isActive: true,
                     },
                   ];
                 }
@@ -4261,6 +4503,25 @@ describe('Single-order quote & createOrder parity (POST /orders/quote)', () => {
     const makePriceDb = (basePrice: string, withTx = false) => ({
       select: () => ({
         from: (table: unknown) => {
+          if (table === database.pricingRules) {
+            return {
+              where: () => ({
+                limit: async () => [
+                  {
+                    serviceType: 'default',
+                    baseDeliveryFeePaise: 2500,
+                    perKmFeePaise: 800,
+                    extraStopFeePaise: 1500,
+                    platformFeePaise: 500,
+                    taxRateBps: 500,
+                    partnerPayoutBps: 8000,
+                    sizeMultipliers: { document: 1, small: 1.15, medium: 1.4, large: 1.8 },
+                    isActive: true,
+                  },
+                ],
+              }),
+            };
+          }
           if (table === database.cartItems) {
             return {
               innerJoin: () => ({
@@ -4298,6 +4559,19 @@ describe('Single-order quote & createOrder parity (POST /orders/quote)', () => {
                       isOpen: true,
                       verificationStatus: 'approved',
                       serviceRadiusKm: 10,
+                    },
+                  ];
+                }
+                if (table === database.pricingRules) {
+                  return [
+                    {
+                      serviceType: 'default',
+                      baseDeliveryFeePaise: 4000,
+                      perKmFeePaise: 1000,
+                      extraStopFeePaise: 1500,
+                      platformFeePaise: 0,
+                      taxRateBps: 500,
+                      isActive: true,
                     },
                   ];
                 }
@@ -4344,7 +4618,14 @@ describe('Single-order quote & createOrder parity (POST /orders/quote)', () => {
                     Object.assign(Promise.resolve([]), {
                       returning: async () =>
                         table === database.orders
-                          ? [{ id: 'ord-accepted-1', totalAmount: '340.00', ...(vals as object) }]
+                          ? [
+                              {
+                                id: 'ord-accepted-1',
+                                totalAmount:
+                                  (vals as { totalAmount?: string }).totalAmount ?? '345.00',
+                                ...(vals as object),
+                              },
+                            ]
                           : [{ id: 'inv-1' }],
                     }),
                 }),
@@ -4474,6 +4755,19 @@ describe('Single-order quote & createOrder parity (POST /orders/quote)', () => {
                     },
                   ];
                 }
+                if (table === database.pricingRules) {
+                  return [
+                    {
+                      serviceType: 'default',
+                      baseDeliveryFeePaise: 4000,
+                      perKmFeePaise: 1000,
+                      extraStopFeePaise: 1500,
+                      platformFeePaise: 0,
+                      taxRateBps: 500,
+                      isActive: true,
+                    },
+                  ];
+                }
                 if (table === database.storeLocations) {
                   return [{ storeId: 'store-1', latitude: 12.9716, longitude: 77.5946 }];
                 }
@@ -4539,6 +4833,20 @@ describe('Single-order quote & createOrder parity (POST /orders/quote)', () => {
                   },
                 ];
               }
+              if (table === database.pricingRules) {
+                return [
+                  {
+                    serviceType: 'default',
+                    baseDeliveryFeePaise: 2500,
+                    perKmFeePaise: 800,
+                    extraStopFeePaise: 1500,
+                    platformFeePaise: 500,
+                    taxRateBps: 500,
+                    partnerPayoutBps: 8000,
+                    isActive: true,
+                  },
+                ];
+              }
               if (table === database.storeLocations) {
                 return [{ storeId: 'store-1', latitude: 12.9716, longitude: 77.5946 }];
               }
@@ -4556,6 +4864,1810 @@ describe('Single-order quote & createOrder parity (POST /orders/quote)', () => {
           addressId: 'addr-missing',
         }),
       ).rejects.toThrow('Delivery address not found');
+    } finally {
+      dbSpy.mockRestore();
+    }
+  });
+});
+
+describe('DiscoveryController.findNearbyStores (Phase 1)', () => {
+  it('returns paginated { items, page, limit, total } filtered to serviceable stores within radius', async () => {
+    const storeRows = [
+      {
+        storeId: 'store-near-1',
+        storeName: 'Near Spice',
+        slug: 'near-spice',
+        merchantAccountId: 'm-1',
+        businessType: 'restaurant',
+        brandId: null,
+        brandName: null,
+        coverImageUrl: 'https://cdn.example.com/s1.jpg',
+        brandCoverImageUrl: null,
+        preparationTimeMinutes: 15,
+        latitude: 12.972,
+        longitude: 77.595,
+        city: 'Bengaluru',
+        hideExactAddress: false,
+        addressLine1: '1 MG Road',
+        serviceRadiusKm: 5,
+        isOpen: true,
+        ratingAverage: '4.5',
+        ratingCount: 20,
+      },
+      {
+        storeId: 'store-near-2',
+        storeName: 'Near Greens',
+        slug: 'near-greens',
+        merchantAccountId: 'm-2',
+        businessType: 'restaurant',
+        brandId: null,
+        brandName: null,
+        coverImageUrl: null,
+        brandCoverImageUrl: 'https://cdn.example.com/b2.jpg',
+        preparationTimeMinutes: 20,
+        latitude: 12.98,
+        longitude: 77.605,
+        city: 'Bengaluru',
+        hideExactAddress: true,
+        addressLine1: 'Secret Home Address',
+        serviceRadiusKm: 10,
+        isOpen: true,
+        ratingAverage: '4.8',
+        ratingCount: 40,
+      },
+      {
+        storeId: 'store-out-of-service-radius',
+        storeName: 'Too Small Radius',
+        slug: 'too-small-radius',
+        merchantAccountId: 'm-3',
+        businessType: 'restaurant',
+        brandId: null,
+        brandName: null,
+        coverImageUrl: null,
+        brandCoverImageUrl: null,
+        preparationTimeMinutes: 10,
+        latitude: 12.99,
+        longitude: 77.62,
+        city: 'Bengaluru',
+        hideExactAddress: false,
+        addressLine1: 'Farther St',
+        serviceRadiusKm: 1, // ~3.4 km away > 1 km serviceRadiusKm
+        isOpen: true,
+        ratingAverage: '4.1',
+        ratingCount: 5,
+      },
+    ];
+
+    const offerRows = [
+      {
+        storeId: 'store-near-1',
+        title: '20% Off First Order',
+        createdAt: new Date('2026-06-01T00:00:00.000Z'),
+      },
+    ];
+
+    const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
+      select: () => ({
+        from: (table: unknown) => {
+          if (table === database.offers) {
+            return {
+              where: () => ({
+                orderBy: async () => offerRows,
+              }),
+            };
+          }
+          return {
+            innerJoin: () => ({
+              innerJoin: () => ({
+                leftJoin: () => ({
+                  where: async () => storeRows,
+                }),
+              }),
+            }),
+          };
+        },
+      }),
+    } as never);
+
+    try {
+      const controller = new DiscoveryController(new DiscoveryService());
+      const page1 = await controller.findNearbyStores({
+        latitude: 12.9716,
+        longitude: 77.5946,
+        radiusKm: 10,
+        serviceType: 'food',
+        page: 1,
+        limit: 1,
+      });
+
+      expect(page1.page).toBe(1);
+      expect(page1.limit).toBe(1);
+      expect(page1.total).toBe(2);
+      expect(page1.items).toHaveLength(1);
+      expect(page1.items[0].storeId).toBe('store-near-1');
+      expect(page1.items[0].isServiceable).toBe(true);
+      expect(page1.items[0].activeOfferTitle).toBe('20% Off First Order');
+
+      const page2 = await controller.findNearbyStores({
+        latitude: 12.9716,
+        longitude: 77.5946,
+        radiusKm: 10,
+        serviceType: 'food',
+        page: 2,
+        limit: 1,
+      });
+      expect(page2.items).toHaveLength(1);
+      expect(page2.items[0].storeId).toBe('store-near-2');
+      expect(page2.items[0].publicArea).toBe('Bengaluru');
+      expect(page2.items[0].coverImageUrl).toBe('https://cdn.example.com/b2.jpg');
+      expect(page2.items[0].activeOfferTitle).toBeNull();
+
+      const unsupported = await controller.findNearbyStores({
+        latitude: 12.9716,
+        longitude: 77.5946,
+        radiusKm: 10,
+        serviceType: 'medicine',
+        page: 1,
+        limit: 20,
+      });
+      expect(unsupported).toEqual({ items: [], page: 1, limit: 20, total: 0 });
+    } finally {
+      dbSpy.mockRestore();
+    }
+  });
+
+  it('excludes expired, inactive, future, and non-store offers when populating activeOfferTitle', async () => {
+    const now = Date.now();
+    const storeRows = [
+      {
+        storeId: 'store-1',
+        storeName: 'Store One',
+        slug: 'store-one',
+        merchantAccountId: 'm-1',
+        businessType: 'restaurant',
+        brandId: null,
+        brandName: null,
+        coverImageUrl: null,
+        brandCoverImageUrl: null,
+        preparationTimeMinutes: 15,
+        latitude: 12.972,
+        longitude: 77.595,
+        city: 'Bengaluru',
+        hideExactAddress: false,
+        addressLine1: '1 MG Road',
+        serviceRadiusKm: 5,
+        isOpen: true,
+        ratingAverage: '4.5',
+        ratingCount: 10,
+      },
+    ];
+    const allOffers = [
+      {
+        storeId: 'store-1',
+        scope: 'store',
+        isActive: true,
+        startsAt: new Date(now - 86_400_000),
+        endsAt: new Date(now - 1_000),
+        title: 'Expired Offer',
+        createdAt: new Date(now),
+      },
+      {
+        storeId: 'store-1',
+        scope: 'store',
+        isActive: false,
+        startsAt: new Date(now - 86_400_000),
+        endsAt: new Date(now + 86_400_000),
+        title: 'Inactive Offer',
+        createdAt: new Date(now),
+      },
+      {
+        storeId: 'store-1',
+        scope: 'store',
+        isActive: true,
+        startsAt: new Date(now + 86_400_000),
+        endsAt: new Date(now + 172_800_000),
+        title: 'Future Offer',
+        createdAt: new Date(now),
+      },
+      {
+        storeId: 'store-1',
+        scope: 'platform',
+        isActive: true,
+        startsAt: new Date(now - 86_400_000),
+        endsAt: new Date(now + 86_400_000),
+        title: 'Platform Offer',
+        createdAt: new Date(now),
+      },
+    ];
+
+    let capturedOffersWhere: unknown = null;
+    const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
+      select: () => ({
+        from: (table: unknown) => {
+          if (table === database.offers) {
+            return {
+              where: (cond: unknown) => {
+                capturedOffersWhere = cond;
+                return {
+                  orderBy: async () =>
+                    allOffers.filter(
+                      (o) =>
+                        o.scope === 'store' &&
+                        o.isActive &&
+                        o.startsAt.getTime() <= now &&
+                        o.endsAt.getTime() >= now,
+                    ),
+                };
+              },
+            };
+          }
+          return {
+            innerJoin: () => ({
+              innerJoin: () => ({
+                leftJoin: () => ({
+                  where: async () => storeRows,
+                }),
+              }),
+            }),
+          };
+        },
+      }),
+    } as never);
+
+    try {
+      const controller = new DiscoveryController(new DiscoveryService());
+      const res = await controller.findNearbyStores({
+        latitude: 12.9716,
+        longitude: 77.5946,
+        radiusKm: 10,
+        serviceType: 'food',
+        page: 1,
+        limit: 10,
+      });
+      expect(capturedOffersWhere).toBeTruthy();
+      expect(res.items[0].activeOfferTitle).toBeNull();
+    } finally {
+      dbSpy.mockRestore();
+    }
+  });
+});
+
+describe('CatalogController.getCustomerMenu and getItemById', () => {
+  it('loads store with coverImageUrl, categories, active offers, and items with variants, images, and sections', async () => {
+    const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
+      select: () => ({
+        from: (table: unknown) => {
+          if (table === database.stores) {
+            return {
+              where: () => ({
+                limit: async () => [
+                  {
+                    id: 'store-1',
+                    name: 'Spice House',
+                    isOpen: true,
+                    coverImageUrl: 'https://cdn.example.com/cover.jpg',
+                  },
+                ],
+              }),
+            };
+          }
+          if (table === database.catalogItems) {
+            return {
+              leftJoin: () => ({
+                where: () => ({
+                  orderBy: async () => [
+                    {
+                      id: 'item-1',
+                      storeId: 'store-1',
+                      categoryId: 'cat-1',
+                      categoryName: 'Mains',
+                      name: 'Paneer Tikka',
+                      slug: 'paneer-tikka',
+                      description: 'Grilled cottage cheese',
+                      itemType: 'food',
+                      basePrice: '240.00',
+                      compareAtPrice: '280.00',
+                      currency: 'INR',
+                      isAvailable: true,
+                      isFeatured: true,
+                    },
+                  ],
+                }),
+              }),
+            };
+          }
+          if (table === database.inventory) {
+            return {
+              where: async () => [
+                {
+                  catalogItemId: 'item-1',
+                  variantId: 'var-1',
+                  quantityOnHand: 10,
+                  reservedQuantity: 2,
+                },
+              ],
+            };
+          }
+          if (table === database.catalogCategories) {
+            return {
+              where: () => ({
+                orderBy: async () => [{ id: 'cat-1', name: 'Mains', sortOrder: 1 }],
+              }),
+            };
+          }
+          if (table === database.offers) {
+            return {
+              where: async () => [
+                { id: 'offer-1', title: '20% Off', code: 'SPICE20', isActive: true },
+              ],
+            };
+          }
+          if (table === database.productVariants) {
+            return {
+              where: async () => [
+                {
+                  id: 'var-1',
+                  catalogItemId: 'item-1',
+                  name: 'Full',
+                  price: '240.00',
+                  isAvailable: true,
+                },
+              ],
+            };
+          }
+          if (table === database.productImages) {
+            return {
+              where: () => ({
+                orderBy: async () => [
+                  { id: 'img-1', catalogItemId: 'item-1', url: 'https://cdn.example.com/p1.jpg' },
+                ],
+              }),
+            };
+          }
+          if (table === database.menuItems) {
+            return {
+              innerJoin: () => ({
+                where: () => ({
+                  orderBy: async () => [
+                    { catalogItemId: 'item-1', sectionName: 'Chef Specials', sortOrder: 1 },
+                  ],
+                }),
+              }),
+            };
+          }
+          return { where: async () => [] };
+        },
+      }),
+    } as never);
+
+    try {
+      const controller = new CatalogController(new CatalogService());
+      const menu = await controller.getCustomerMenu('store-1');
+      expect(menu.store).toEqual({
+        id: 'store-1',
+        name: 'Spice House',
+        isOpen: true,
+        coverImageUrl: 'https://cdn.example.com/cover.jpg',
+      });
+      expect(menu.categories).toHaveLength(1);
+      expect(menu.offers).toHaveLength(1);
+      expect(menu.items).toHaveLength(1);
+      expect(menu.items[0]).toMatchObject({
+        id: 'item-1',
+        isAvailable: true,
+        stockAvailable: 8,
+        sectionName: 'Chef Specials',
+      });
+      expect(menu.items[0].variants).toHaveLength(1);
+      expect(menu.items[0].images).toHaveLength(1);
+    } finally {
+      dbSpy.mockRestore();
+    }
+  });
+
+  it('handles variant-level inventory, zero-stock items, absent inventory rows, and date-windowed offers in getCustomerMenu', async () => {
+    const now = Date.now();
+    const allStoreOffers = [
+      {
+        id: 'off-active',
+        title: 'Active 15%',
+        isActive: true,
+        startsAt: new Date(now - 60_000),
+        endsAt: new Date(now + 60_000),
+      },
+      {
+        id: 'off-expired',
+        title: 'Expired 50%',
+        isActive: true,
+        startsAt: new Date(now - 120_000),
+        endsAt: new Date(now - 1_000),
+      },
+      {
+        id: 'off-future',
+        title: 'Upcoming 30%',
+        isActive: true,
+        startsAt: new Date(now + 60_000),
+        endsAt: new Date(now + 120_000),
+      },
+    ];
+    let offersWhereCond: unknown = null;
+
+    const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
+      select: () => ({
+        from: (table: unknown) => {
+          if (table === database.stores) {
+            return {
+              where: () => ({
+                limit: async () => [
+                  { id: 'store-1', name: 'Mart', isOpen: true, coverImageUrl: null },
+                ],
+              }),
+            };
+          }
+          if (table === database.catalogItems) {
+            return {
+              leftJoin: () => ({
+                where: () => ({
+                  orderBy: async () => [
+                    {
+                      id: 'item-no-inv',
+                      storeId: 'store-1',
+                      name: 'Untracked Dal',
+                      isAvailable: true,
+                    },
+                    {
+                      id: 'item-var-inv',
+                      storeId: 'store-1',
+                      name: 'Milk Pack',
+                      isAvailable: true,
+                    },
+                    {
+                      id: 'item-zero-inv',
+                      storeId: 'store-1',
+                      name: 'Sold Out Curd',
+                      isAvailable: true,
+                    },
+                  ],
+                }),
+              }),
+            };
+          }
+          if (table === database.inventory) {
+            return {
+              where: async () => [
+                // item-no-inv intentionally has NO rows
+                {
+                  catalogItemId: 'item-var-inv',
+                  variantId: 'var-500ml',
+                  quantityOnHand: 0,
+                  reservedQuantity: 0,
+                },
+                {
+                  catalogItemId: 'item-var-inv',
+                  variantId: 'var-1l',
+                  quantityOnHand: 4,
+                  reservedQuantity: 1,
+                },
+                {
+                  catalogItemId: 'item-zero-inv',
+                  variantId: null,
+                  quantityOnHand: 2,
+                  reservedQuantity: 2,
+                },
+              ],
+            };
+          }
+          if (table === database.offers) {
+            return {
+              where: async (cond: unknown) => {
+                offersWhereCond = cond;
+                return allStoreOffers.filter(
+                  (o) => o.isActive && o.startsAt.getTime() <= now && o.endsAt.getTime() >= now,
+                );
+              },
+            };
+          }
+          if (table === database.productVariants) {
+            return {
+              where: async () => [
+                {
+                  id: 'var-500ml',
+                  catalogItemId: 'item-var-inv',
+                  name: '500 ml',
+                  price: '30.00',
+                  isAvailable: true,
+                },
+                {
+                  id: 'var-1l',
+                  catalogItemId: 'item-var-inv',
+                  name: '1 L',
+                  price: '58.00',
+                  isAvailable: true,
+                },
+              ],
+            };
+          }
+          if (table === database.catalogCategories) {
+            return { where: () => ({ orderBy: async () => [] }) };
+          }
+          if (table === database.productImages) {
+            return { where: () => ({ orderBy: async () => [] }) };
+          }
+          if (table === database.menuItems) {
+            return { innerJoin: () => ({ where: () => ({ orderBy: async () => [] }) }) };
+          }
+          return { where: async () => [] };
+        },
+      }),
+    } as never);
+
+    try {
+      const controller = new CatalogController(new CatalogService());
+      const menu = await controller.getCustomerMenu('store-1');
+      expect(offersWhereCond).toBeTruthy();
+      expect(menu.offers.map((o) => o.id)).toEqual(['off-active']);
+
+      const noInv = menu.items.find((i) => i.id === 'item-no-inv');
+      const varInv = menu.items.find((i) => i.id === 'item-var-inv');
+      const zeroInv = menu.items.find((i) => i.id === 'item-zero-inv');
+
+      // Consistent with reserveStockSequentially: absent inventory rows remain orderable
+      expect(noInv?.isAvailable).toBe(true);
+      expect(noInv?.stockAvailable).toBeNull();
+
+      // Variant-level inventory: 500ml has 0 stock, 1L has 3 -> item is available with stockAvailable=3
+      expect(varInv?.isAvailable).toBe(true);
+      expect(varInv?.stockAvailable).toBe(3);
+      expect(varInv?.variants.find((v) => v.id === 'var-500ml')?.isAvailable).toBe(false);
+      expect(varInv?.variants.find((v) => v.id === 'var-1l')?.isAvailable).toBe(true);
+
+      // Zero available stock -> out of stock
+      expect(zeroInv?.isAvailable).toBe(false);
+      expect(zeroInv?.stockAvailable).toBe(0);
+    } finally {
+      dbSpy.mockRestore();
+    }
+  });
+
+  it('returns images, variants, compareAtPrice, and consistent stock availability from getItemById', async () => {
+    const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
+      select: () => ({
+        from: (table: unknown) => {
+          if (table === database.catalogItems) {
+            return {
+              leftJoin: () => ({
+                where: () => ({
+                  limit: async () => [
+                    {
+                      id: 'item-1',
+                      storeId: 'store-1',
+                      categoryId: 'cat-1',
+                      name: 'Cold Brew',
+                      slug: 'cold-brew',
+                      description: 'Smooth roast',
+                      itemType: 'grocery',
+                      basePrice: '120.00',
+                      compareAtPrice: '150.00',
+                      currency: 'INR',
+                      isAvailable: true,
+                      isFeatured: false,
+                      quantityOnHand: 5,
+                    },
+                  ],
+                }),
+              }),
+            };
+          }
+          if (table === database.productVariants) {
+            return {
+              where: async () => [
+                {
+                  id: 'var-1',
+                  catalogItemId: 'item-1',
+                  name: '250ml',
+                  price: '120.00',
+                  isAvailable: true,
+                },
+                {
+                  id: 'var-2',
+                  catalogItemId: 'item-1',
+                  name: '500ml',
+                  price: '210.00',
+                  isAvailable: true,
+                },
+              ],
+            };
+          }
+          if (table === database.productImages) {
+            return {
+              where: () => ({
+                orderBy: async () => [
+                  {
+                    id: 'img-1',
+                    catalogItemId: 'item-1',
+                    url: 'https://cdn.example.com/cb1.jpg',
+                    sortOrder: 0,
+                  },
+                ],
+              }),
+            };
+          }
+          if (table === database.inventory) {
+            return {
+              where: async () => [
+                {
+                  catalogItemId: 'item-1',
+                  variantId: 'var-1',
+                  quantityOnHand: 5,
+                  reservedQuantity: 2,
+                },
+                {
+                  catalogItemId: 'item-1',
+                  variantId: 'var-2',
+                  quantityOnHand: 0,
+                  reservedQuantity: 0,
+                },
+              ],
+            };
+          }
+          return { where: async () => [] };
+        },
+      }),
+    } as never);
+
+    try {
+      const controller = new CatalogController(new CatalogService());
+      const item = await controller.getItemById('item-1');
+      expect(item.compareAtPrice).toBe('150.00');
+      expect(item.isAvailable).toBe(true);
+      expect(item.stockAvailable).toBe(3);
+      expect(item.quantityOnHand).toBe(5);
+      expect(item.imageUrl).toBe('https://cdn.example.com/cb1.jpg');
+      expect(item.images).toHaveLength(1);
+      expect(item.variants).toHaveLength(2);
+      expect(item.variants[0]?.isAvailable).toBe(true);
+      expect(item.variants[1]?.isAvailable).toBe(false);
+    } finally {
+      dbSpy.mockRestore();
+    }
+  });
+});
+
+describe('OrdersController wallet checkout, honest refunds, and platform/store coupons (M2.2A)', () => {
+  const customerIdentity = {
+    userId: 'user-wallet-1',
+    customerProfile: { id: 'cust-1' },
+  } as never;
+
+  it('createOrder debits wallet via WalletService.debitUser, skips payment gateway, confirms order, and records wallet paymentTransaction', async () => {
+    const envSpy = vi.spyOn(envModule, 'getServerEnv').mockReturnValue({
+      NODE_ENV: 'production',
+      PAYMENT_PROVIDER: 'stripe',
+    } as never);
+    const gatewaySpy = vi.spyOn(paymentsModule, 'createMockOrProviderPaymentIntent');
+    const debitUserMock = vi.fn().mockResolvedValue({
+      id: 'wl-1',
+      amountPaise: -23500,
+      balanceAfterPaise: 26500,
+    });
+
+    const insertedOrderPayloads: Array<{ table: unknown; vals: unknown }> = [];
+    let cartDeletes = 0;
+    const baseDb = makeOrderDbMock({
+      onCartDelete: () => {
+        cartDeletes += 1;
+      },
+    });
+    const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
+      ...baseDb,
+      transaction: async (cb: (tx: unknown) => Promise<unknown>) => {
+        const fakeTx = {
+          execute: async () => [],
+          select: () => ({
+            from: () => ({
+              where: () =>
+                Object.assign(
+                  Promise.resolve([{ sourceCartItemId: 'ci-1', sourceCartItemVersion: 1 }]),
+                  { limit: async () => [{ id: 'inv-1' }] },
+                ),
+            }),
+          }),
+          update: () => ({
+            set: () => ({
+              where: () =>
+                Object.assign(Promise.resolve([]), {
+                  returning: async () => [{ id: 'inv-1' }],
+                }),
+            }),
+          }),
+          insert: (table: unknown) => ({
+            values: (vals: unknown) => {
+              insertedOrderPayloads.push({ table, vals });
+              return Object.assign(Promise.resolve([vals]), {
+                returning: async () => [
+                  {
+                    id: 'ord-wal-1',
+                    orderNumber: 'ORD-WAL-1',
+                    storeId: 'store-1',
+                    ...(typeof vals === 'object' && vals !== null ? vals : {}),
+                  },
+                ],
+                onConflictDoNothing: () => ({ returning: async () => [] }),
+              });
+            },
+          }),
+          delete: (table: unknown) => ({
+            where: async () => {
+              if (table === database.cartItems) cartDeletes += 1;
+              return [];
+            },
+          }),
+        };
+        return cb(fakeTx);
+      },
+    } as never);
+
+    try {
+      const controller = new OrdersController(
+        { notifyOrderParties: vi.fn().mockResolvedValue(undefined) } as never,
+        { debitUser: debitUserMock, creditUser: vi.fn() } as never,
+      );
+
+      const created = await controller.createOrder(customerIdentity, {
+        storeId: 'store-1',
+        addressId: 'addr-1',
+        orderType: 'food',
+        paymentMethod: 'wallet',
+        idempotencyKey: 'wallet-order-key-1',
+      });
+
+      expect(gatewaySpy).not.toHaveBeenCalled();
+      expect(debitUserMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'user-wallet-1',
+          amountPaise: 24000,
+          idempotencyKey: 'debit:order:cust-1:wallet-order-key-1',
+        }),
+        expect.anything(),
+      );
+      expect(created.status).toBe('confirmed');
+      expect(created.paymentStatus).toBe('captured');
+      expect(created.paymentMethod).toBe('wallet');
+      expect(cartDeletes).toBe(1);
+
+      const ptx = insertedOrderPayloads.find((p) => p.table === database.paymentTransactions);
+      expect(ptx?.vals).toMatchObject({
+        provider: 'wallet',
+        status: 'captured',
+        transactionType: 'charge',
+      });
+    } finally {
+      gatewaySpy.mockRestore();
+      dbSpy.mockRestore();
+      envSpy.mockRestore();
+    }
+  });
+
+  it('createOrder throws 400 BadRequestException on insufficient wallet balance with zero order or cart mutations', async () => {
+    const debitUserMock = vi
+      .fn()
+      .mockRejectedValue(new BadRequestException('Insufficient wallet balance'));
+    const insertedTables: unknown[] = [];
+    let cartDeletes = 0;
+
+    const baseDb = makeOrderDbMock({});
+    const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
+      ...baseDb,
+      transaction: async (cb: (tx: unknown) => Promise<unknown>) => {
+        const fakeTx = {
+          execute: async () => [],
+          select: () => ({
+            from: () => ({ where: () => ({ limit: async () => [{ id: 'inv-1' }] }) }),
+          }),
+          update: () => ({
+            set: () => ({
+              where: () => ({ returning: async () => [{ id: 'inv-1' }] }),
+            }),
+          }),
+          insert: (table: unknown) => ({
+            values: (vals: unknown) => {
+              insertedTables.push(table);
+              return { returning: async () => [vals] };
+            },
+          }),
+          delete: () => ({
+            where: async () => {
+              cartDeletes += 1;
+              return [];
+            },
+          }),
+        };
+        return cb(fakeTx);
+      },
+    } as never);
+
+    try {
+      const controller = new OrdersController(
+        { notifyOrderParties: vi.fn() } as never,
+        { debitUser: debitUserMock, creditUser: vi.fn() } as never,
+      );
+
+      await expect(
+        controller.createOrder(customerIdentity, {
+          storeId: 'store-1',
+          addressId: 'addr-1',
+          orderType: 'food',
+          paymentMethod: 'wallet',
+          idempotencyKey: 'wallet-insufficient-1',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(insertedTables).toHaveLength(0);
+      expect(cartDeletes).toBe(0);
+    } finally {
+      dbSpy.mockRestore();
+    }
+  });
+
+  it('createOrder replays existing wallet order idempotently without re-debiting', async () => {
+    const debitUserMock = vi.fn();
+    const existingOrder = {
+      id: 'ord-existing-wal-1',
+      status: 'confirmed',
+      paymentStatus: 'captured',
+      paymentMethod: 'wallet',
+    };
+    const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => [existingOrder],
+          }),
+        }),
+      }),
+    } as never);
+
+    try {
+      const controller = new OrdersController(
+        { notifyOrderParties: vi.fn() } as never,
+        { debitUser: debitUserMock, creditUser: vi.fn() } as never,
+      );
+      const replayed = await controller.createOrder(customerIdentity, {
+        storeId: 'store-1',
+        addressId: 'addr-1',
+        orderType: 'food',
+        paymentMethod: 'wallet',
+        idempotencyKey: 'wallet-order-key-1',
+      });
+      expect(replayed).toEqual(existingOrder);
+      expect(debitUserMock).not.toHaveBeenCalled();
+    } finally {
+      dbSpy.mockRestore();
+    }
+  });
+
+  it('createBundledOrder debits wallet atomically, skips gateway, and rejects insufficient balance without mutations', async () => {
+    const gatewaySpy = vi.spyOn(paymentsModule, 'createMockOrProviderPaymentIntent');
+    const debitUserMock = vi.fn().mockResolvedValue({ id: 'wl-bnd-1', balancePaise: 10000 });
+    let storePick = 0;
+    let locPick = 0;
+    let cartPick = 0;
+    let itemPick = 0;
+    const insertedTables: Array<{ table: unknown; vals: unknown }> = [];
+
+    const makeBundleWalletDb = () => ({
+      select: () => ({
+        from: (table: unknown) => {
+          if (table === database.orderBundles) return { where: () => ({ limit: async () => [] }) };
+          if (table === database.pricingRules) {
+            return {
+              where: () => ({
+                limit: async () => [
+                  {
+                    serviceType: 'default',
+                    baseDeliveryFeePaise: 4000,
+                    perKmFeePaise: 1000,
+                    extraStopFeePaise: 1500,
+                    platformFeePaise: 1000,
+                    taxRateBps: 500,
+                    isActive: true,
+                  },
+                ],
+              }),
+            };
+          }
+          if (table === database.customerAddresses) {
+            return {
+              where: () => ({
+                limit: async () => [
+                  {
+                    id: 'addr-1',
+                    customerId: 'cust-1',
+                    label: 'Home',
+                    addressLine1: '12 Main',
+                    city: 'BLR',
+                    state: 'KA',
+                    postalCode: '560001',
+                    latitude: 12.9716,
+                    longitude: 77.5946,
+                  },
+                ],
+              }),
+            };
+          }
+          if (table === database.stores) {
+            const idx = storePick++;
+            const id =
+              idx % 2 === 0
+                ? '00000000-0000-0000-0000-000000000001'
+                : '00000000-0000-0000-0000-000000000002';
+            return {
+              where: () => ({
+                limit: async () => [
+                  {
+                    id,
+                    merchantAccountId: `m-${idx}`,
+                    name: `Store ${idx}`,
+                    isOpen: true,
+                    verificationStatus: 'approved',
+                    serviceRadiusKm: 10,
+                  },
+                ],
+              }),
+            };
+          }
+          if (table === database.storeLocations) {
+            const idx = locPick++;
+            const id =
+              idx % 2 === 0
+                ? '00000000-0000-0000-0000-000000000001'
+                : '00000000-0000-0000-0000-000000000002';
+            return {
+              where: () => ({
+                limit: async () => [{ storeId: id, latitude: 12.972, longitude: 77.595 }],
+              }),
+            };
+          }
+          if (table === database.shoppingCarts) {
+            const idx = cartPick++;
+            const id =
+              idx % 2 === 0
+                ? '00000000-0000-0000-0000-000000000001'
+                : '00000000-0000-0000-0000-000000000002';
+            return {
+              where: () => ({
+                limit: async () => [{ id: `cart-${idx}`, customerId: 'cust-1', storeId: id }],
+              }),
+            };
+          }
+          const idx = itemPick++;
+          const sId =
+            idx % 2 === 0
+              ? '00000000-0000-0000-0000-000000000001'
+              : '00000000-0000-0000-0000-000000000002';
+          return {
+            innerJoin: () => ({
+              leftJoin: () => ({
+                where: async () => [
+                  {
+                    id: `ci-${idx}`,
+                    catalogItemId: `cat-${idx}`,
+                    variantId: null,
+                    quantity: 1,
+                    version: 1,
+                    itemName: 'Item',
+                    basePrice: '100.00',
+                    itemStoreId: sId,
+                    itemIsAvailable: true,
+                    variantCatalogItemId: null,
+                    variantPrice: null,
+                    variantIsAvailable: null,
+                  },
+                ],
+              }),
+            }),
+          };
+        },
+      }),
+      transaction: async (cb: (tx: unknown) => Promise<unknown>) => {
+        const fakeTx = {
+          execute: async () => [],
+          select: () => ({
+            from: () => ({
+              where: () =>
+                Object.assign(Promise.resolve([]), { limit: async () => [{ id: 'inv-1' }] }),
+            }),
+          }),
+          update: () => ({
+            set: () => ({
+              where: () =>
+                Object.assign(Promise.resolve([]), { returning: async () => [{ id: 'inv-1' }] }),
+            }),
+          }),
+          insert: (table: unknown) => ({
+            values: (vals: unknown) => {
+              insertedTables.push({ table, vals });
+              return Object.assign(Promise.resolve([vals]), {
+                returning: async () => [
+                  { id: 'row-1', ...(typeof vals === 'object' && vals !== null ? vals : {}) },
+                ],
+              });
+            },
+          }),
+          delete: () => ({ where: async () => [] }),
+        };
+        return cb(fakeTx);
+      },
+    });
+
+    const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue(makeBundleWalletDb() as never);
+    try {
+      const controller = new OrdersController(
+        {
+          notifyBundleParties: vi.fn().mockResolvedValue(undefined),
+          broadcastToOnlinePartners: vi.fn().mockResolvedValue(undefined),
+        } as never,
+        { debitUser: debitUserMock, creditUser: vi.fn() } as never,
+      );
+
+      const res = await controller.createBundledOrder(customerIdentity, {
+        stores: [
+          { storeId: '00000000-0000-0000-0000-000000000001', orderType: 'food' },
+          { storeId: '00000000-0000-0000-0000-000000000002', orderType: 'grocery' },
+        ],
+        addressId: '00000000-0000-0000-0000-000000000003',
+        paymentMethod: 'wallet',
+        idempotencyKey: 'bnd-wallet-1',
+      });
+
+      expect(gatewaySpy).not.toHaveBeenCalled();
+      expect(debitUserMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'user-wallet-1',
+          idempotencyKey: 'debit:bundle:cust-1:bnd-wallet-1',
+        }),
+        expect.anything(),
+      );
+      expect(res.bundle.status).toBe('confirmed');
+      expect(res.bundle.paymentStatus).toBe('captured');
+      const ptx = insertedTables.find((t) => t.table === database.paymentTransactions);
+      expect(ptx?.vals).toMatchObject({ provider: 'wallet', status: 'captured' });
+
+      // Insufficient balance check -> zero bundle inserts
+      insertedTables.length = 0;
+      debitUserMock.mockRejectedValueOnce(new BadRequestException('Insufficient wallet balance'));
+      await expect(
+        controller.createBundledOrder(customerIdentity, {
+          stores: [
+            { storeId: '00000000-0000-0000-0000-000000000001', orderType: 'food' },
+            { storeId: '00000000-0000-0000-0000-000000000002', orderType: 'grocery' },
+          ],
+          addressId: '00000000-0000-0000-0000-000000000003',
+          paymentMethod: 'wallet',
+          idempotencyKey: 'bnd-wallet-2',
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(insertedTables).toHaveLength(0);
+    } finally {
+      gatewaySpy.mockRestore();
+      dbSpy.mockRestore();
+    }
+  });
+
+  it('requestParcelDelivery supports wallet payment with idempotency and rejects insufficient balance cleanly', async () => {
+    const gatewaySpy = vi.spyOn(paymentsModule, 'createMockOrProviderPaymentIntent');
+    const debitUserMock = vi.fn().mockResolvedValue({ id: 'wl-pcl-1', balancePaise: 5000 });
+    const insertedRows: unknown[] = [];
+
+    const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
+      select: () => ({
+        from: (table: unknown) => ({
+          where: () => ({
+            limit: async () =>
+              table === database.pricingRules
+                ? [
+                    {
+                      serviceType: 'default',
+                      baseDeliveryFeePaise: 2500,
+                      perKmFeePaise: 800,
+                      platformFeePaise: 500,
+                      taxRateBps: 500,
+                      partnerPayoutBps: 8000,
+                      sizeMultipliers: { small: 1 },
+                      isActive: true,
+                    },
+                  ]
+                : [],
+          }),
+        }),
+      }),
+      transaction: async (cb: (tx: unknown) => Promise<unknown>) =>
+        cb({
+          insert: () => ({
+            values: (vals: unknown) => {
+              insertedRows.push(vals);
+              return { returning: async () => [{ id: 'parcel-wal-1', ...(vals as object) }] };
+            },
+          }),
+        }),
+    } as never);
+
+    try {
+      const parcelService = new ParcelService(
+        {
+          notifyUser: vi.fn().mockResolvedValue(undefined),
+          broadcastToOnlinePartners: vi.fn().mockResolvedValue(undefined),
+        } as never,
+        { debitUser: debitUserMock, creditUser: vi.fn() } as never,
+      );
+
+      const ok = await parcelService.requestParcelDelivery(customerIdentity, {
+        pickupLatitude: 12.9716,
+        pickupLongitude: 77.5946,
+        dropoffLatitude: 12.98,
+        dropoffLongitude: 77.6,
+        packageSize: 'small',
+        pickupAddress: 'MG Road',
+        dropoffAddress: 'Indiranagar',
+        recipientName: 'Priya',
+        recipientPhone: '9876543210',
+        paymentMethod: 'wallet',
+        idempotencyKey: 'parcel-wal-key-1',
+      });
+
+      expect(gatewaySpy).not.toHaveBeenCalled();
+      expect(debitUserMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'user-wallet-1',
+          idempotencyKey: 'debit:parcel:cust-1:parcel-wal-key-1',
+        }),
+        expect.anything(),
+      );
+      expect(ok.deliveryJob.paymentMethod).toBe('wallet');
+      expect(ok.deliveryJob.paymentStatus).toBe('captured');
+      expect(ok.deliveryJob.status).toBe('pending_assignment');
+
+      insertedRows.length = 0;
+      debitUserMock.mockRejectedValueOnce(new BadRequestException('Insufficient wallet balance'));
+      await expect(
+        parcelService.requestParcelDelivery(customerIdentity, {
+          pickupLatitude: 12.9716,
+          pickupLongitude: 77.5946,
+          dropoffLatitude: 12.98,
+          dropoffLongitude: 77.6,
+          packageSize: 'small',
+          pickupAddress: 'MG Road',
+          dropoffAddress: 'Indiranagar',
+          recipientName: 'Priya',
+          recipientPhone: '9876543210',
+          paymentMethod: 'wallet',
+          idempotencyKey: 'parcel-wal-key-2',
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(insertedRows).toHaveLength(0);
+    } finally {
+      gatewaySpy.mockRestore();
+      dbSpy.mockRestore();
+    }
+  });
+
+  it('honestly handles wallet-credited refunds vs pending gateway refunds across cancelCustomerOrder, merchant cancel, and cancelParcel', async () => {
+    const creditUserMock = vi.fn().mockResolvedValue({ id: 'wl-ref-1', balancePaise: 20000 });
+    const merchantIdentity = {
+      userId: 'merch-u-1',
+      merchantMemberships: [
+        {
+          merchantAccountId: 'merch-1',
+          storeId: 'store-1',
+          role: 'business_owner',
+          status: 'active',
+          permissions: ['orders:fulfill'],
+          verificationStatus: 'approved',
+        },
+      ],
+    } as never;
+
+    // 1. Wallet-paid customer cancel credits wallet and records wallet_credited
+    const walletInserted: Array<{ table: unknown; vals: Record<string, unknown> }> = [];
+    const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => [
+              {
+                id: 'ord-wal-cancel',
+                orderNumber: 'ORD-WC-1',
+                customerId: 'cust-1',
+                merchantAccountId: 'merch-1',
+                storeId: 'store-1',
+                status: 'confirmed',
+                paymentMethod: 'wallet',
+                paymentStatus: 'captured',
+                totalAmount: '180.00',
+              },
+            ],
+          }),
+        }),
+      }),
+      transaction: async (cb: (tx: unknown) => Promise<unknown>) =>
+        cb({
+          execute: async () => [],
+          select: () => ({
+            from: (table: unknown) => ({
+              where: () => {
+                if (table === database.orderPayments) {
+                  return {
+                    limit: async () => [
+                      { id: 'pay-wal-1', provider: 'wallet', paymentMethod: 'wallet' },
+                    ],
+                  };
+                }
+                if (table === database.customerProfiles) {
+                  return { limit: async () => [{ userId: 'user-wallet-1' }] };
+                }
+                return Object.assign(Promise.resolve([]), { limit: async () => [] });
+              },
+            }),
+          }),
+          update: () => ({
+            set: () => ({
+              where: () => ({
+                returning: async () => [
+                  {
+                    id: 'ord-wal-cancel',
+                    orderNumber: 'ORD-WC-1',
+                    status: 'cancelled',
+                    paymentStatus: 'captured',
+                  },
+                ],
+              }),
+            }),
+          }),
+          insert: (table: unknown) => ({
+            values: (vals: Record<string, unknown>) => {
+              walletInserted.push({ table, vals });
+              return { returning: async () => [{ id: 'ref-wal-1', ...vals }] };
+            },
+          }),
+          delete: () => ({ where: async () => [] }),
+        }),
+    } as never);
+
+    try {
+      const controller = new OrdersController(
+        { notifyOrderParties: vi.fn().mockResolvedValue(undefined) } as never,
+        { creditUser: creditUserMock, debitUser: vi.fn() } as never,
+      );
+      const parcelService = new ParcelService(
+        { notifyUser: vi.fn(), broadcastToOnlinePartners: vi.fn() } as never,
+        { creditUser: creditUserMock, debitUser: vi.fn() } as never,
+      );
+
+      const cancelledWalletOrder = await controller.cancelCustomerOrder(
+        customerIdentity,
+        'ord-wal-cancel',
+        {},
+      );
+      expect(cancelledWalletOrder.paymentStatus).toBe('wallet_credited');
+      expect(creditUserMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'user-wallet-1',
+          amountPaise: 18000,
+          type: 'credit_refund',
+          idempotencyKey: 'refund:ref-wal-1',
+        }),
+        expect.anything(),
+      );
+      expect(walletInserted.find((r) => r.table === database.refunds)?.vals.status).toBe(
+        'wallet_credited',
+      );
+      expect(
+        walletInserted.find((r) => r.table === database.paymentTransactions)?.vals.status,
+      ).toBe('wallet_credited');
+
+      // 2. Merchant cancel on online order NEVER marks refunded/processed; marks pending/refund_pending
+      const merchOnlineInserted: Array<{ table: unknown; vals: Record<string, unknown> }> = [];
+      dbSpy.mockReturnValue({
+        select: () => ({
+          from: (table: unknown) => ({
+            where: () => ({
+              limit: async () =>
+                table === database.stores
+                  ? [{ brandId: null }]
+                  : [
+                      {
+                        id: 'ord-onl-cancel',
+                        orderNumber: 'ORD-OC-1',
+                        customerId: 'cust-1',
+                        merchantAccountId: 'merch-1',
+                        storeId: 'store-1',
+                        bundleId: null,
+                        status: 'confirmed',
+                        paymentMethod: 'online',
+                        paymentStatus: 'captured',
+                        totalAmount: '220.00',
+                      },
+                    ],
+            }),
+          }),
+        }),
+        transaction: async (cb: (tx: unknown) => Promise<unknown>) =>
+          cb({
+            select: () => ({
+              from: (table: unknown) => ({
+                where: () => {
+                  if (table === database.orderPayments) {
+                    return {
+                      limit: async () => [
+                        { id: 'pay-onl-1', provider: 'mock', paymentMethod: 'online' },
+                      ],
+                    };
+                  }
+                  return Object.assign(Promise.resolve([]), { limit: async () => [] });
+                },
+              }),
+            }),
+            update: () => ({
+              set: () => ({
+                where: () => ({
+                  returning: async () => [
+                    {
+                      id: 'ord-onl-cancel',
+                      orderNumber: 'ORD-OC-1',
+                      status: 'cancelled',
+                      paymentStatus: 'captured',
+                    },
+                  ],
+                }),
+              }),
+            }),
+            insert: (table: unknown) => ({
+              values: (vals: Record<string, unknown>) => {
+                merchOnlineInserted.push({ table, vals });
+                return { returning: async () => [{ id: 'ref-onl-1', ...vals }] };
+              },
+            }),
+            delete: () => ({ where: async () => [] }),
+          }),
+      } as never);
+
+      const merchCancelled = await controller.transitionOrderStatus(
+        merchantIdentity,
+        'ord-onl-cancel',
+        {
+          status: 'cancelled',
+          reason: 'Out of ingredients',
+        },
+      );
+      expect(merchCancelled.paymentStatus).toBe('refund_pending');
+      expect(merchOnlineInserted.find((r) => r.table === database.refunds)?.vals.status).toBe(
+        'pending',
+      );
+      expect(
+        merchOnlineInserted.find((r) => r.table === database.paymentTransactions)?.vals.status,
+      ).toBe('pending');
+
+      // 3. cancelParcel: wallet parcel credits wallet; online parcel marks refund_pending (never refunded)
+      creditUserMock.mockClear();
+      for (const method of ['wallet', 'online'] as const) {
+        const parcelUpdates: Array<Record<string, unknown>> = [];
+        dbSpy.mockReturnValue({
+          select: () => ({
+            from: () => ({
+              where: () => ({
+                limit: async () => [
+                  {
+                    id: `pcl-${method}`,
+                    customerId: 'cust-1',
+                    status: 'pending_assignment',
+                    paymentMethod: method,
+                    paymentStatus: 'captured',
+                    feeAmount: '75.00',
+                    pickupLatitude: 12.97,
+                    pickupLongitude: 77.59,
+                    partnerId: null,
+                  },
+                ],
+              }),
+            }),
+          }),
+          transaction: async (cb: (tx: unknown) => Promise<unknown>) =>
+            cb({
+              update: () => ({
+                set: (vals: Record<string, unknown>) => {
+                  parcelUpdates.push(vals);
+                  return {
+                    where: () => ({
+                      returning: async () => [
+                        { id: `pcl-${method}`, status: 'cancelled', ...vals },
+                      ],
+                    }),
+                  };
+                },
+              }),
+              insert: () => ({ values: async () => [] }),
+            }),
+        } as never);
+
+        const cancelledParcel = await parcelService.cancelParcel(customerIdentity, `pcl-${method}`);
+        if (method === 'wallet') {
+          expect(cancelledParcel.paymentStatus).toBe('wallet_credited');
+          expect(creditUserMock).toHaveBeenCalledWith(
+            expect.objectContaining({
+              userId: 'user-wallet-1',
+              amountPaise: 7500,
+              idempotencyKey: 'refund:parcel:pcl-wallet',
+            }),
+            expect.anything(),
+          );
+        } else {
+          expect(cancelledParcel.paymentStatus).toBe('refund_pending');
+          expect(parcelUpdates[0]?.paymentStatus).not.toBe('refunded');
+        }
+      }
+    } finally {
+      dbSpy.mockRestore();
+    }
+  });
+
+  it('validates platform & store coupons in quoteOrder and enforces redemption limits', async () => {
+    const now = Date.now();
+    let redemptionsForOffer: Array<{ id: string }> = [];
+    const mockOffer = {
+      id: 'off-plat-1',
+      scope: 'platform',
+      storeId: null,
+      code: 'ALLGO50',
+      discountType: 'flat',
+      discountValue: '50.00',
+      minOrderAmount: '200.00',
+      maxRedemptions: 10,
+      maxRedemptionsPerCustomer: 1,
+      startsAt: new Date(now - 60_000),
+      endsAt: new Date(now + 60_000),
+      isActive: true,
+    };
+
+    const dbSpy = vi.spyOn(database, 'getDb').mockReturnValue({
+      select: () => ({
+        from: (table: unknown) => {
+          if (table === database.pricingRules) {
+            return {
+              where: () => ({
+                limit: async () => [
+                  {
+                    serviceType: 'default',
+                    baseDeliveryFeePaise: 2500,
+                    perKmFeePaise: 800,
+                    extraStopFeePaise: 1500,
+                    platformFeePaise: 500,
+                    taxRateBps: 500,
+                    isActive: true,
+                  },
+                ],
+              }),
+            };
+          }
+          if (table === database.cartItems) {
+            return {
+              innerJoin: () => ({
+                leftJoin: () => ({
+                  where: async () => [
+                    {
+                      id: 'ci-1',
+                      catalogItemId: 'cat-1',
+                      variantId: null,
+                      quantity: 2,
+                      version: 1,
+                      itemName: 'Thali',
+                      basePrice: '150.00',
+                      itemStoreId: 'store-1',
+                      itemIsAvailable: true,
+                      variantCatalogItemId: null,
+                      variantPrice: null,
+                      variantIsAvailable: null,
+                    },
+                  ],
+                }),
+              }),
+            };
+          }
+          if (table === database.offerRedemptions) {
+            return { where: async () => redemptionsForOffer };
+          }
+          return {
+            where: () => ({
+              limit: async () => {
+                if (table === database.stores) {
+                  return [
+                    {
+                      id: 'store-1',
+                      name: 'Thali House',
+                      isOpen: true,
+                      verificationStatus: 'approved',
+                      serviceRadiusKm: 10,
+                    },
+                  ];
+                }
+                if (table === database.storeLocations) {
+                  return [{ storeId: 'store-1', latitude: 12.9716, longitude: 77.5946 }];
+                }
+                if (table === database.customerAddresses) {
+                  return [
+                    { id: 'addr-1', customerId: 'cust-1', latitude: 12.972, longitude: 77.595 },
+                  ];
+                }
+                if (table === database.shoppingCarts) {
+                  return [{ id: 'cart-1', customerId: 'cust-1', storeId: 'store-1' }];
+                }
+                if (table === database.offers) {
+                  return [mockOffer];
+                }
+                return [];
+              },
+            }),
+          };
+        },
+      }),
+    } as never);
+
+    try {
+      const controller = new OrdersController({ notifyOrderParties: vi.fn() } as never);
+      const quote = await controller.quoteOrder(customerIdentity, {
+        storeId: 'store-1',
+        addressId: 'addr-1',
+        offerCode: 'allgo50',
+      });
+      expect(quote.appliedOfferCode).toBe('ALLGO50');
+      expect(quote.discountAmount).toBe(50);
+
+      // Customer already redeemed once (maxRedemptionsPerCustomer = 1) -> rejected
+      redemptionsForOffer = [{ id: 'red-1' }];
+      await expect(
+        controller.quoteOrder(customerIdentity, {
+          storeId: 'store-1',
+          addressId: 'addr-1',
+          offerCode: 'ALLGO50',
+        }),
+      ).rejects.toThrow('Per-customer offer redemption limit reached');
+    } finally {
+      dbSpy.mockRestore();
+    }
+  });
+});
+
+describe('Parcel and order tracking driver privacy & trackingEvents (M3.1)', () => {
+  const customerIdentity = {
+    userId: 'user-1',
+    customerProfile: { id: 'cust-1' },
+  } as never;
+
+  it('GET /parcels/:id returns driver: null before assignment, full driver + trackingEvents when active, and clears coordinates once terminal', async () => {
+    const controller = new ParcelService({} as never);
+
+    const makeParcelDb = (status: string, partnerId: string | null) => ({
+      select: () => ({
+        from: (table: unknown) => {
+          if (table === database.deliveryJobs) {
+            return {
+              where: () => ({
+                limit: async () => [
+                  {
+                    id: 'parcel-1',
+                    customerId: 'cust-1',
+                    partnerId,
+                    status,
+                    pickupLatitude: 12.9716,
+                    pickupLongitude: 77.5946,
+                    dropoffLatitude: 12.98,
+                    dropoffLongitude: 77.6,
+                    feeAmount: '75.00',
+                    currency: 'INR',
+                  },
+                ],
+              }),
+            };
+          }
+          if (table === database.deliveryStops) {
+            return {
+              where: async () => [
+                { stopType: 'pickup', addressLabel: 'MG Road' },
+                { stopType: 'dropoff', addressLabel: 'Indiranagar' },
+              ],
+            };
+          }
+          if (table === database.deliveryTrackingEvents) {
+            return {
+              where: () => ({
+                orderBy: async () => [
+                  {
+                    id: 'evt-1',
+                    deliveryJobId: 'parcel-1',
+                    status: 'pending_assignment',
+                    note: 'Requested',
+                  },
+                ],
+              }),
+            };
+          }
+          if (table === database.mobilityPartnerProfiles) {
+            return {
+              innerJoin: () => ({
+                leftJoin: () => ({
+                  where: () => ({
+                    limit: async () => [
+                      {
+                        id: 'partner-1',
+                        name: 'Suresh',
+                        phone: '+919888888888',
+                        latitude: 12.974,
+                        longitude: 77.598,
+                      },
+                    ],
+                  }),
+                }),
+              }),
+            };
+          }
+          if (table === database.partnerVehicles) {
+            return {
+              where: () => ({
+                limit: async () => [{ vehicleType: 'bike', registrationNumber: 'KA05XY9876' }],
+              }),
+            };
+          }
+          return { where: async () => [] };
+        },
+      }),
+    });
+
+    const dbSpy = vi
+      .spyOn(database, 'getDb')
+      .mockReturnValue(makeParcelDb('pending_assignment', null) as never);
+
+    try {
+      const preAssign = await controller.getParcelById(customerIdentity, 'parcel-1');
+      expect(preAssign.driver).toBeNull();
+      expect(preAssign.trackingEvents).toHaveLength(1);
+      expect(preAssign.pickupAddress).toBe('MG Road');
+      expect(preAssign.dropoffAddress).toBe('Indiranagar');
+
+      dbSpy.mockReturnValue(makeParcelDb('picked_up', 'partner-1') as never);
+      const active = await controller.getParcelById(customerIdentity, 'parcel-1');
+      expect(active.driver).toEqual({
+        id: 'partner-1',
+        name: 'Suresh',
+        phone: '+919888888888',
+        vehicleType: 'bike',
+        vehicleNumber: 'KA05XY9876',
+        latitude: 12.974,
+        longitude: 77.598,
+      });
+
+      dbSpy.mockReturnValue(makeParcelDb('delivered', 'partner-1') as never);
+      const terminal = await controller.getParcelById(customerIdentity, 'parcel-1');
+      expect(terminal.driver).toEqual({
+        id: 'partner-1',
+        name: 'Suresh',
+        phone: '+919888888888',
+        vehicleType: 'bike',
+        vehicleNumber: 'KA05XY9876',
+        latitude: null,
+        longitude: null,
+      });
+    } finally {
+      dbSpy.mockRestore();
+    }
+  });
+
+  it('GET /orders/:orderId returns driver: null before assignment and clears driver coordinates once terminal', async () => {
+    const controller = new OrdersController({} as never);
+
+    const makeOrderDetailDb = (
+      orderStatus: string,
+      jobStatus: string,
+      partnerId: string | null,
+    ) => ({
+      select: () => ({
+        from: (table: unknown) => {
+          if (table === database.orders) {
+            return {
+              where: () => ({
+                limit: async () => [
+                  {
+                    id: 'ord-track-1',
+                    customerId: 'cust-1',
+                    merchantAccountId: 'merch-1',
+                    storeId: 'store-1',
+                    bundleId: null,
+                    status: orderStatus,
+                  },
+                ],
+              }),
+            };
+          }
+          if (table === database.orderItems) {
+            return { where: async () => [{ id: 'oi-1', itemNameSnapshot: 'Dosa', quantity: 1 }] };
+          }
+          if (table === database.orderStatusHistory) {
+            return { where: () => ({ orderBy: async () => [] }) };
+          }
+          if (table === database.deliveryJobs) {
+            return {
+              where: () => ({
+                limit: async () => [
+                  {
+                    id: 'job-1',
+                    orderId: 'ord-track-1',
+                    partnerId,
+                    status: jobStatus,
+                    pickedUpAt: null,
+                    deliveredAt: null,
+                    rideHandoffEligible: false,
+                    rideHandoffExpiresAt: null,
+                  },
+                ],
+              }),
+            };
+          }
+          if (table === database.mobilityPartnerProfiles) {
+            return {
+              innerJoin: () => ({
+                leftJoin: () => ({
+                  where: () => ({
+                    limit: async () => [
+                      {
+                        id: 'partner-1',
+                        name: 'Vikram',
+                        phone: '+919777777777',
+                        latitude: 12.976,
+                        longitude: 77.601,
+                        lastHeartbeatAt: new Date('2026-06-01T10:05:00.000Z'),
+                      },
+                    ],
+                  }),
+                }),
+              }),
+            };
+          }
+          if (table === database.partnerVehicles) {
+            return {
+              where: () => ({
+                limit: async () => [{ vehicleType: 'scooter', registrationNumber: 'KA01ZZ0001' }],
+              }),
+            };
+          }
+          return { where: async () => [] };
+        },
+      }),
+    });
+
+    const dbSpy = vi
+      .spyOn(database, 'getDb')
+      .mockReturnValue(makeOrderDetailDb('confirmed', 'pending_assignment', null) as never);
+
+    try {
+      const preAssign = await controller.getOrderTrackingDetail(customerIdentity, 'ord-track-1');
+      expect(preAssign.driver).toBeNull();
+
+      dbSpy.mockReturnValue(makeOrderDetailDb('in_transit', 'picked_up', 'partner-1') as never);
+      const inTransit = await controller.getOrderTrackingDetail(customerIdentity, 'ord-track-1');
+      expect(inTransit.driver).toMatchObject({
+        id: 'partner-1',
+        name: 'Vikram',
+        latitude: 12.976,
+        longitude: 77.601,
+      });
+
+      dbSpy.mockReturnValue(makeOrderDetailDb('delivered', 'delivered', 'partner-1') as never);
+      const delivered = await controller.getOrderTrackingDetail(customerIdentity, 'ord-track-1');
+      expect(delivered.driver).toMatchObject({
+        id: 'partner-1',
+        name: 'Vikram',
+        latitude: null,
+        longitude: null,
+        lastHeartbeatAt: null,
+      });
     } finally {
       dbSpy.mockRestore();
     }

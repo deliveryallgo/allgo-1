@@ -1,5 +1,6 @@
-import { Switch, Text, View } from 'react-native';
-import { Card, Input } from 'heroui-native';
+import { Text, View } from 'react-native';
+import { Card, Input, Switch } from 'heroui-native';
+import { mobileAppName } from '../../lib/app-name';
 
 export interface RidePitStopCardProps {
   enabled: boolean;
@@ -24,17 +25,15 @@ export function RidePitStopCard({
         <View className="flex-row items-center justify-between gap-2">
           <View className="flex-1 gap-0.5">
             <Text className="text-[11px] font-extrabold uppercase tracking-wider text-accent">
-              AllGo Innovation • Ride + Delivery
+              {mobileAppName} Innovation • Ride + Delivery
             </Text>
             <Text className="text-sm font-bold text-foreground">
               Add Food / Grocery Pit-Stop
             </Text>
           </View>
           <Switch
-            value={enabled}
-            onValueChange={onToggle}
-            trackColor={{ false: '#E8E3FA', true: '#5B33F6' }}
-            thumbColor="#FFFFFF"
+            isSelected={enabled}
+            onSelectedChange={onToggle}
           />
         </View>
         <Text className="text-xs text-muted">

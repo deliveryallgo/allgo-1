@@ -1,53 +1,60 @@
-import { useRef, type ComponentRef } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Platform } from 'react-native';
+import { InputOTP, REGEXP_ONLY_DIGITS } from 'heroui-native';
 
 export interface OtpInputProps {
   value: string;
   onChangeText: (code: string) => void;
+  onSubmit?: () => void;
   length?: number;
   autoFocus?: boolean;
+  isDisabled?: boolean;
+  isInvalid?: boolean;
 }
 
-export function OtpInput({ value, onChangeText, length = 6, autoFocus = true }: OtpInputProps) {
-  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+export function OtpInput({
+  value,
+  onChangeText,
+  onSubmit,
+  length = 6,
+  autoFocus = true,
+  isDisabled = false,
+  isInvalid = false,
+}: OtpInputProps) {
   const digits = value.replace(/\D/g, '').slice(0, length);
 
   return (
-    <View className="gap-2">
-      <Pressable
-        onPress={() => inputRef.current?.focus()}
-        accessibilityRole="button"
-        accessibilityLabel="Focus verification code input"
-        className="flex-row justify-between gap-2"
-      >
-        {Array.from({ length }).map((_, idx) => {
-          const char = digits[idx] ?? '';
-          const isActive = idx === Math.min(digits.length, length - 1);
-          return (
-            <View
-              key={idx}
-              className={`min-h-12 flex-1 items-center justify-center rounded-xl border bg-surface ${
-                char || isActive ? 'border-accent' : 'border-border'
-              }`}
-            >
-              <Text className="text-lg font-semibold text-foreground">{char}</Text>
-            </View>
-          );
-        })}
-      </Pressable>
-      <TextInput
-        ref={inputRef}
-        value={digits}
-        onChangeText={(text) => onChangeText(text.replace(/\D/g, '').slice(0, length))}
-        keyboardType="number-pad"
-        textContentType="oneTimeCode"
-        autoComplete="sms-otp"
-        autoFocus={autoFocus}
-        maxLength={length}
-        accessibilityLabel="One-time verification code"
-        placeholder="Tap here or boxes to enter 6-digit code"
-        className="min-h-11 rounded-xl border border-border bg-surface px-3 py-2 text-center text-sm text-foreground"
-      />
-    </View>
+    <InputOTP
+      value={digits}
+      onChange={(text) => onChangeText(text.replace(/\D/g, '').slice(0, length))}
+      maxLength={length}
+      pattern={REGEXP_ONLY_DIGITS}
+      inputMode="numeric"
+      isDisabled={isDisabled}
+      isInvalid={isInvalid}
+      textInputProps={{
+        autoFocus,
+        autoComplete: Platform.OS === 'android' ? 'sms-otp' : 'one-time-code',
+        textContentType: 'oneTimeCode',
+        importantForAutofill: 'yes',
+        returnKeyType: 'send',
+        onSubmitEditing: onSubmit,
+        accessibilityLabel: 'One-time verification code',
+      }}
+      className="w-full"
+    >
+      <InputOTP.Group className="flex-row justify-between gap-2">
+        {Array.from({ length }, (_, index) => (
+          <InputOTP.Slot
+            key={index}
+            index={index}
+            className="min-h-14 min-w-0 flex-1 rounded-xl border border-border bg-surface"
+          >
+            <InputOTP.SlotPlaceholder className="text-lg text-muted" />
+            <InputOTP.SlotValue className="text-lg font-semibold text-foreground" />
+            <InputOTP.SlotCaret className="h-5 w-0.5 bg-accent" />
+          </InputOTP.Slot>
+        ))}
+      </InputOTP.Group>
+    </InputOTP>
   );
 }

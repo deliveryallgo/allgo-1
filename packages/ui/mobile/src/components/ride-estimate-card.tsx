@@ -1,4 +1,5 @@
-import { Pressable, Text, View } from 'react-native';
+import { PressableFeedback } from 'heroui-native';
+import { Text, View } from 'react-native';
 import { formatRideEstimateSummary, type RideEstimateCardProps } from '@org/app-core';
 
 /**
@@ -8,7 +9,7 @@ export function RideEstimateCard({ estimate, selected = false, onSelect }: RideE
   const { title, fareLabel, etaLabel } = formatRideEstimateSummary(estimate);
 
   return (
-    <Pressable
+    <PressableFeedback
       onPress={() => onSelect(estimate.categoryId)}
       className={`rounded-3xl border p-4 shadow-sm ${
         selected ? 'border-accent bg-accent/10' : 'border-border bg-surface'
@@ -42,6 +43,6 @@ export function RideEstimateCard({ estimate, selected = false, onSelect }: RideE
           </Text>
         </View>
       </View>
-    </Pressable>
+    </PressableFeedback>
   );
 }

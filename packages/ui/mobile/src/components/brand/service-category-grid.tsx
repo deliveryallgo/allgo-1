@@ -1,79 +1,84 @@
-import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react-native';
+import {
+  Car01Icon,
+  File01Icon,
+  GridIcon,
+  PackageIcon,
+  Restaurant01Icon,
+  ShoppingBasket01Icon,
+} from '@hugeicons/core-free-icons';
 import { Button, Card, useThemeColor } from 'heroui-native';
-import type { ComponentProps } from 'react';
-import { View } from 'react-native';
-
-type IconName = ComponentProps<typeof MaterialCommunityIcons>['name'];
+import { Image, View } from 'react-native';
 
 export interface ServiceCategoryItem {
   id: string;
-  label: string;
-  iconName: IconName;
+  slug: string;
+  name: string;
+  iconUrl?: string | null;
+  icon?: IconSvgElement;
+  serviceType: string;
+  status: 'active' | 'coming_soon' | 'disabled';
   onPress: () => void;
 }
 
 export interface ServiceCategoryGridProps {
-  items?: ServiceCategoryItem[];
-  onSelectFood?: () => void;
-  onSelectGrocery?: () => void;
-  onSelectRides?: () => void;
-  onSelectParcel?: () => void;
-  onSelectBundle?: () => void;
+  items: ServiceCategoryItem[];
+  columns?: 4;
 }
 
-/**
- * Shared 4-pillar AllGo service category strip matching the AllGo brand UI.
- * Food Delivery (orange), Grocery & Instamart (emerald), Bike & Car Rides (blue), Bundle/Parcel (pink).
- */
-export function ServiceCategoryGrid({
-  items,
-  onSelectFood,
-  onSelectGrocery,
-  onSelectRides,
-  onSelectParcel,
-  onSelectBundle,
-}: ServiceCategoryGridProps) {
+const SERVICE_ICONS: Record<string, IconSvgElement> = {
+  food: Restaurant01Icon,
+  grocery: ShoppingBasket01Icon,
+  mobility: Car01Icon,
+  parcel: PackageIcon,
+  documents: File01Icon,
+};
+
+export function ServiceCategoryGrid({ items }: ServiceCategoryGridProps) {
   const [accent] = useThemeColor(['accent']);
-  const resolvedItems: ServiceCategoryItem[] = items ?? [
-    {
-      id: 'food',
-      label: 'Food',
-      iconName: 'silverware-fork-knife',
-      onPress: onSelectFood ?? (() => {}),
-    },
-    {
-      id: 'grocery',
-      label: 'Groceries',
-      iconName: 'basket-outline',
-      onPress: onSelectGrocery ?? (() => {}),
-    },
-    {
-      id: 'rides',
-      label: 'Rides',
-      iconName: 'car-outline',
-      onPress: onSelectRides ?? (() => {}),
-    },
-    {
-      id: onSelectParcel ? 'parcel' : 'bundle',
-      label: onSelectParcel ? 'Parcel' : 'Bundle',
-      iconName: onSelectParcel ? 'package-variant' : 'package-variant-closed',
-      onPress: onSelectParcel ?? onSelectBundle ?? (() => {}),
-    },
-  ];
+
+  if (items.length === 0) return null;
 
   return (
     <Card variant="secondary" className="rounded-2xl border border-border p-3">
-      <View className="flex-row items-start justify-between gap-2">
-        {resolvedItems.map((item) => (
+      <View className="flex-row flex-wrap gap-y-2">
+        {items.map((item) => (
           <Button
             key={item.id}
             variant="ghost"
             onPress={item.onPress}
-            accessibilityLabel={item.label}
-            className="min-h-20 flex-1 flex-col items-center justify-center gap-2 rounded-xl px-1 py-2"
+            isDisabled={item.status === 'disabled'}
+            accessibilityLabel={`${item.name}${item.status === 'coming_soon' ? ', coming soon' : ''}`}
+            className="min-h-20 w-1/4 flex-col items-center justify-center gap-2 rounded-xl px-1 py-2"
           >
-            <MaterialCommunityIcons name={item.iconName} size={22} color={accent} />
-            <Button.Label className="text-center text-xs font-semibold">{item.label}</Button.Label>
+            <View
+              className="h-12 w-12 items-center justify-center rounded-2xl bg-surface-secondary"
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+            >
+              {item.iconUrl ? (
+                <Image
+                  source={{ uri: item.iconUrl }}
+                  className="h-8 w-8 rounded-lg"
+                  resizeMode="contain"
+                  accessible={false}
+                />
+              ) : (
+                <HugeiconsIcon
+                  icon={item.icon ?? SERVICE_ICONS[item.serviceType] ?? GridIcon}
+                  size={22}
+                  color={accent}
+                />
+              )}
+            </View>
+            <Button.Label className="text-center text-[11px] leading-tight font-semibold">
+              {item.name}
+            </Button.Label>
+            {item.status === 'coming_soon' ? (
+              <Button.Label className="text-[9px] font-semibold text-muted uppercase">
+                Soon
+              </Button.Label>
+            ) : null}
           </Button>
         ))}
       </View>

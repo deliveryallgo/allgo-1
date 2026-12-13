@@ -1,4 +1,5 @@
-import { Pressable, ScrollView, Text } from 'react-native';
+import { PressableFeedback } from 'heroui-native';
+import { ScrollView, Text } from 'react-native';
 
 export interface CategoryChip {
   id: string;
@@ -17,7 +18,7 @@ export function CategoryChips({ categories, selectedId, onSelect }: CategoryChip
       {categories.map((cat) => {
         const selected = cat.id === selectedId;
         return (
-          <Pressable
+          <PressableFeedback
             key={cat.id}
             onPress={() => onSelect(selected ? null : cat.id)}
             accessibilityRole="button"
@@ -30,7 +31,7 @@ export function CategoryChips({ categories, selectedId, onSelect }: CategoryChip
             <Text className={`text-xs font-semibold ${selected ? 'text-white' : 'text-foreground'}`}>
               {cat.label}
             </Text>
-          </Pressable>
+          </PressableFeedback>
         );
       })}
     </ScrollView>

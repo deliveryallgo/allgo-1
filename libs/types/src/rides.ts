@@ -25,6 +25,18 @@ export interface RideTripSummary {
   status: RideStatus;
   pickupAddress: string;
   dropoffAddress: string;
+  pickupLatitude?: number;
+  pickupLongitude?: number;
+  dropoffLatitude?: number;
+  dropoffLongitude?: number;
+  partner?: {
+    name: string;
+    phone: string | null;
+    vehicleType: string | null;
+    vehicleNumber: string | null;
+    latitude: number | null;
+    longitude: number | null;
+  } | null;
   estimatedFare: string;
   finalFare: string | null;
   currency: string;

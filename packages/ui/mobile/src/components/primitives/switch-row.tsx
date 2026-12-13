@@ -1,4 +1,5 @@
-import { Switch, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
+import { Switch } from 'heroui-native';
 
 export interface SwitchRowProps {
   label: string;
@@ -22,9 +23,9 @@ export function SwitchRow({
         {description ? <Text className="text-xs text-muted">{description}</Text> : null}
       </View>
       <Switch
-        value={value}
-        onValueChange={onValueChange}
-        disabled={disabled}
+        isSelected={value}
+        onSelectedChange={onValueChange}
+        isDisabled={disabled}
         accessibilityLabel={label}
       />
     </View>

@@ -79,6 +79,24 @@ export interface AuthPhoneFieldProps {
   className?: string;
 }
 
+export function sanitizeLocalPhone(raw: string): string {
+  const trimmed = raw.trim();
+  const digits = trimmed.replace(/\D/g, '');
+  if (trimmed.startsWith('+') && !trimmed.startsWith(DEFAULT_DIAL_CODE)) {
+    return trimmed.replace(/[\s()-]/g, '');
+  }
+  if (digits.length === 12 && digits.startsWith('91')) {
+    return digits.slice(2);
+  }
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return digits.slice(1);
+  }
+  if (trimmed.startsWith(DEFAULT_DIAL_CODE) && digits.startsWith('91')) {
+    return digits.slice(2, 12);
+  }
+  return digits.slice(0, 10);
+}
+
 export function AuthPhoneField({
   name = 'phoneNumber',
   label = 'Mobile Number',
@@ -95,7 +113,7 @@ export function AuthPhoneField({
     <TextField
       name={name}
       value={phoneNumber}
-      onChange={onPhoneChange}
+      onChange={(next) => onPhoneChange(sanitizeLocalPhone(next))}
       isRequired={isRequired}
       isDisabled={isDisabled}
       isInvalid={Boolean(error)}
@@ -117,7 +135,7 @@ export function AuthPhoneField({
           className="pl-2.5"
           placeholder={placeholder}
           inputMode="tel"
-          autoComplete="tel-national"
+          autoComplete="tel"
         />
       </InputGroup>
       {description ? <Description>{description}</Description> : null}

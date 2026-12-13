@@ -5,6 +5,7 @@ import * as permissions from '../../libs/permissions/src';
 import type { AuthenticatedIdentity } from '@org/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminService } from '../../apps/api/src/admin/admin.service';
+import { PlatformDataService } from '../../apps/api/src/admin/platform-data.service';
 import { MerchantsService } from '../../apps/api/src/merchants/merchants.service';
 import { UsersService } from '../../apps/api/src/users/users.service';
 
@@ -196,6 +197,24 @@ describe('Platform Endpoints (Wave 1)', () => {
       await expect(
         service.processPayout(identity, 'payout_missing', { status: 'paid' }),
       ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('PlatformDataService', () => {
+    const service = new PlatformDataService({} as never);
+
+    it('rejects unsupported public app-config keys before writing', async () => {
+      await expect(
+        service.upsertAppConfig(makeIdentity(), 'private_config', { value: {} }),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockDb.insert).not.toHaveBeenCalled();
+    });
+
+    it('rejects empty service-category updates', async () => {
+      await expect(service.updateService(makeIdentity(), 'service_1', {})).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(mockDb.update).not.toHaveBeenCalled();
     });
   });
 });

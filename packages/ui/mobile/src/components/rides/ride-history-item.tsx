@@ -1,4 +1,5 @@
-import { Pressable, Text, View } from 'react-native';
+import { PressableFeedback } from 'heroui-native';
+import { Text, View } from 'react-native';
 import type { RideTripSummary } from '@org/types';
 import { MoneyText } from '../primitives/money-text';
 import { StatusBadge } from '../primitives/status-badge';
@@ -10,7 +11,7 @@ export interface RideHistoryItemProps {
 
 export function RideHistoryItem({ trip, onPress }: RideHistoryItemProps) {
   return (
-    <Pressable
+    <PressableFeedback
       onPress={() => onPress?.(trip.id)}
       accessibilityRole="button"
       accessibilityLabel={`Ride from ${trip.pickupAddress} to ${trip.dropoffAddress}`}
@@ -23,6 +24,6 @@ export function RideHistoryItem({ trip, onPress }: RideHistoryItemProps) {
       <Text className="text-sm font-medium text-foreground" numberOfLines={1}>
         {trip.pickupAddress} → {trip.dropoffAddress}
       </Text>
-    </Pressable>
+    </PressableFeedback>
   );
 }

@@ -1,5 +1,6 @@
+import { Input } from 'heroui-native';
 import { useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { Button } from 'heroui-native/button';
 import { SelectField } from '../primitives/select-field';
 
@@ -42,7 +43,7 @@ export function VehicleForm({ initialValues, onSubmit, isSubmitting = false }: V
       />
       <View className="gap-1">
         <Text className="text-xs font-medium text-muted">Make</Text>
-        <TextInput
+        <Input
           value={make}
           onChangeText={setMake}
           placeholder="Honda"
@@ -51,7 +52,7 @@ export function VehicleForm({ initialValues, onSubmit, isSubmitting = false }: V
       </View>
       <View className="gap-1">
         <Text className="text-xs font-medium text-muted">Model</Text>
-        <TextInput
+        <Input
           value={model}
           onChangeText={setModel}
           placeholder="Activa 6G"
@@ -60,7 +61,7 @@ export function VehicleForm({ initialValues, onSubmit, isSubmitting = false }: V
       </View>
       <View className="gap-1">
         <Text className="text-xs font-medium text-muted">Registration Number</Text>
-        <TextInput
+        <Input
           value={registrationNumber}
           onChangeText={setRegistrationNumber}
           placeholder="KA01AB1234"

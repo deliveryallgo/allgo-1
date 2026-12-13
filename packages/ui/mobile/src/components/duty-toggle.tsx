@@ -1,6 +1,6 @@
-import { Text, View } from 'react-native';
+import { Button, Card, Typography } from 'heroui-native';
+import { View } from 'react-native';
 import type { DutyToggleProps } from '@org/app-core';
-import { Button } from 'heroui-native/button';
 
 /**
  * Partner online/offline duty toggle card.
@@ -13,11 +13,12 @@ export function DutyToggle({
   isLoading = false,
 }: DutyToggleProps) {
   return (
-    <View
+    <Card
+      variant="secondary"
       className={
         isOnline
-          ? 'flex-row items-center justify-between gap-3 rounded-3xl border border-success/30 bg-surface p-4 shadow-sm'
-          : 'flex-row items-center justify-between gap-3 rounded-3xl border border-border bg-surface p-4 shadow-sm'
+          ? 'flex-row items-center justify-between gap-3 rounded-3xl border border-success/30 p-4 shadow-sm'
+          : 'flex-row items-center justify-between gap-3 rounded-3xl border border-border p-4 shadow-sm'
       }
     >
       <View className="flex-1 gap-1">
@@ -27,17 +28,17 @@ export function DutyToggle({
               isOnline ? 'h-2.5 w-2.5 rounded-full bg-success' : 'h-2.5 w-2.5 rounded-full bg-muted'
             }
           />
-          <Text className="text-base font-extrabold text-foreground">
+          <Typography className="text-base font-extrabold text-foreground">
             {isOnline ? 'Online & Active' : 'Currently Offline'}
-          </Text>
+          </Typography>
         </View>
-        <Text className="text-xs text-muted">
+        <Typography className="text-xs text-muted">
           {activeCapability
             ? `Active mode: ${activeCapability}`
             : isOnline
               ? 'Receiving live deliveries & ride offers'
               : 'Go online to start earning'}
-        </Text>
+        </Typography>
       </View>
 
       <Button
@@ -47,8 +48,10 @@ export function DutyToggle({
         isDisabled={isLoading}
         onPress={() => onToggle(!isOnline)}
       >
-        {isLoading ? 'Updating...' : isOnline ? 'Go Offline' : 'Go Online'}
+        <Button.Label>
+          {isLoading ? 'Updating...' : isOnline ? 'Go Offline' : 'Go Online'}
+        </Button.Label>
       </Button>
-    </View>
+    </Card>
   );
 }

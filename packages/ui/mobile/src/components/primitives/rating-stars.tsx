@@ -1,4 +1,5 @@
-import { Pressable, Text, View } from 'react-native';
+import { PressableFeedback } from 'heroui-native';
+import { Text, View } from 'react-native';
 
 export interface RatingStarsProps {
   value: number;
@@ -20,7 +21,7 @@ export function RatingStars({ value, max = 5, onChange }: RatingStarsProps) {
           );
         }
         return (
-          <Pressable
+          <PressableFeedback
             key={star}
             onPress={() => onChange(star)}
             accessibilityRole="button"
@@ -30,7 +31,7 @@ export function RatingStars({ value, max = 5, onChange }: RatingStarsProps) {
             <Text className={`text-xl ${filled ? 'text-warning' : 'text-muted'}`}>
               {filled ? '★' : '☆'}
             </Text>
-          </Pressable>
+          </PressableFeedback>
         );
       })}
     </View>

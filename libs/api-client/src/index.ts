@@ -83,6 +83,11 @@ export function createApiClient(config: ApiClientConfig) {
     }
 
     const rawText = await response.text();
+    const isHtmlResponse =
+      response.headers.get('content-type')?.toLowerCase().includes('text/html') ||
+      /^\s*(?:<!doctype\s+html|<html\b)/i.test(rawText);
+    const htmlErrorMessage =
+      'The API returned an HTML error page instead of JSON. Check that the backend is running and EXPO_PUBLIC_API_URL is the API origin without /api or /v1.';
     let parsed: ApiResponse<T> | null = null;
     if (rawText) {
       try {
@@ -102,7 +107,9 @@ export function createApiClient(config: ApiClientConfig) {
         );
       }
       throw new ApiClientError(
-        rawText || response.statusText || `HTTP ${response.status}`,
+        isHtmlResponse
+          ? htmlErrorMessage
+          : rawText || response.statusText || `HTTP ${response.status}`,
         'HTTP_ERROR',
         response.status,
       );
@@ -114,7 +121,7 @@ export function createApiClient(config: ApiClientConfig) {
 
     if (!parsed) {
       throw new ApiClientError(
-        'Invalid JSON response from server',
+        isHtmlResponse ? htmlErrorMessage : 'Invalid JSON response from server',
         'INVALID_JSON',
         response.status,
       );

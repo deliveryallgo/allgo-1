@@ -1,3 +1,4 @@
+import { useThemeColor } from 'heroui-native';
 import { Text, View } from 'react-native';
 import Svg, { Rect } from 'react-native-svg';
 
@@ -12,6 +13,7 @@ export interface SimpleBarChartProps {
 }
 
 export function SimpleBarChart({ data, height = 140 }: SimpleBarChartProps) {
+  const [accent, muted] = useThemeColor(['accent', 'muted']);
   const max = Math.max(1, ...data.map((d) => d.value));
 
   return (
@@ -29,7 +31,7 @@ export function SimpleBarChart({ data, height = 140 }: SimpleBarChartProps) {
                   width={24}
                   height={barHeight}
                   rx={8}
-                  fill={isPeak ? '#5B33F6' : '#A78BFA'}
+                  fill={isPeak ? accent : muted}
                 />
               </Svg>
               <Text className="text-[11px] font-semibold text-muted" numberOfLines={1}>

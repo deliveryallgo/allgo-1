@@ -1,4 +1,5 @@
-import { Switch, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
+import { Switch } from 'heroui-native';
 import { MoneyText } from '../primitives/money-text';
 
 export interface MerchantItemRowProps {
@@ -48,10 +49,8 @@ export function MerchantItemRow({
         </View>
       </View>
       <Switch
-        value={isAvailable}
-        onValueChange={(next) => onToggleAvailability(id, next)}
-        trackColor={{ false: '#E8E3FA', true: '#5B33F6' }}
-        thumbColor="#FFFFFF"
+        isSelected={isAvailable}
+        onSelectedChange={(next) => onToggleAvailability(id, next)}
         accessibilityLabel={`Toggle availability for ${name}`}
       />
     </View>

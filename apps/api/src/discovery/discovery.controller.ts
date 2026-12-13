@@ -15,25 +15,7 @@ export class DiscoveryController {
     @Query(new ZodValidationPipe(nearbyDiscoverySchema))
     query: z.infer<typeof nearbyDiscoverySchema>,
   ) {
-    const rows = await this.service.findNearbyStores(query);
-    return rows.map((row) => ({
-      storeId: row.storeId,
-      storeName: row.storeName,
-      slug: row.slug,
-      merchantAccountId: row.merchantAccountId,
-      businessType: row.businessType,
-      brandId: row.brandId,
-      brandName: row.brandName,
-      city: row.city,
-      // Never expose exact address when hideExactAddress is enabled (e.g. home kitchens)
-      publicArea: row.hideExactAddress ? row.city : row.addressLine1,
-      distanceKm: row.distanceKm,
-      serviceRadiusKm: row.serviceRadiusKm,
-      isServiceable: row.distanceKm <= row.serviceRadiusKm,
-      isOpen: row.isOpen,
-      ratingAverage: row.ratingAverage,
-      ratingCount: row.ratingCount,
-    }));
+    return this.service.findNearbyStores(query);
   }
 
   @Get('brands')

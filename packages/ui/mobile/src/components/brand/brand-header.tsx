@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Typography } from 'heroui-native';
 import { View } from 'react-native';
+import { mobileAppName } from '../../lib/app-name';
 
 export interface BrandHeaderProps {
   title?: string;
@@ -10,11 +11,12 @@ export interface BrandHeaderProps {
 }
 
 /**
+ * @deprecated Use `AuthScreenLayout` for auth screens.
  * Shared AllGo brand header used across Customer, Driver, and Merchant apps.
  * Updating this component updates branding simultaneously across all mobile apps.
  */
 export function BrandHeader({
-  title = 'AllGo',
+  title = mobileAppName,
   subtitle = 'YOUR EVERYDAY, DELIVERED',
   roleLabel,
   rightSlot,

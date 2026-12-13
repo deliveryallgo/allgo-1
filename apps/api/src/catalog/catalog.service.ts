@@ -1,17 +1,22 @@
 import { BadRequestException, NotFoundException, Injectable } from '@nestjs/common';
 import {
   and,
+  asc,
   catalogCategories,
   catalogItems,
   eq,
   foodItemDetails,
+  gte,
   getDb,
+  inArray,
   inventory,
   inventoryMovements,
   isNull,
+  lte,
   menuItems,
   menus,
   offers,
+  or,
   productImages,
   productVariants,
   promotions,
@@ -47,8 +52,10 @@ export class CatalogService {
         description: catalogItems.description,
         itemType: catalogItems.itemType,
         basePrice: catalogItems.basePrice,
+        compareAtPrice: catalogItems.compareAtPrice,
         currency: catalogItems.currency,
         isAvailable: catalogItems.isAvailable,
+        isFeatured: catalogItems.isFeatured,
         quantityOnHand: inventory.quantityOnHand,
       })
       .from(catalogItems)
@@ -57,6 +64,152 @@ export class CatalogService {
         and(eq(inventory.catalogItemId, catalogItems.id), isNull(inventory.variantId)),
       )
       .where(and(eq(catalogItems.storeId, storeId), isNull(catalogItems.deletedAt)));
+  }
+
+  async getCustomerMenu(storeId: string) {
+    const db = getDb();
+    const [store] = await db
+      .select({
+        id: stores.id,
+        name: stores.name,
+        isOpen: stores.isOpen,
+        coverImageUrl: stores.coverImageUrl,
+      })
+      .from(stores)
+      .where(and(eq(stores.id, storeId), isNull(stores.deletedAt)))
+      .limit(1);
+    if (!store) {
+      throw new NotFoundException('Store not found');
+    }
+
+    const now = new Date();
+    const [items, categories, activeOffers] = await Promise.all([
+      db
+        .select({
+          id: catalogItems.id,
+          storeId: catalogItems.storeId,
+          categoryId: catalogItems.categoryId,
+          categoryName: catalogCategories.name,
+          name: catalogItems.name,
+          slug: catalogItems.slug,
+          description: catalogItems.description,
+          itemType: catalogItems.itemType,
+          basePrice: catalogItems.basePrice,
+          compareAtPrice: catalogItems.compareAtPrice,
+          currency: catalogItems.currency,
+          isAvailable: catalogItems.isAvailable,
+          isFeatured: catalogItems.isFeatured,
+        })
+        .from(catalogItems)
+        .leftJoin(catalogCategories, eq(catalogItems.categoryId, catalogCategories.id))
+        .where(and(eq(catalogItems.storeId, storeId), isNull(catalogItems.deletedAt)))
+        .orderBy(asc(catalogCategories.sortOrder), asc(catalogItems.name)),
+      db
+        .select()
+        .from(catalogCategories)
+        .where(and(eq(catalogCategories.storeId, storeId), eq(catalogCategories.isActive, true)))
+        .orderBy(asc(catalogCategories.sortOrder)),
+      db
+        .select()
+        .from(offers)
+        .where(
+          and(
+            eq(offers.storeId, storeId),
+            eq(offers.scope, 'store'),
+            eq(offers.isActive, true),
+            or(isNull(offers.startsAt), lte(offers.startsAt, now)),
+            or(isNull(offers.endsAt), gte(offers.endsAt, now)),
+          ),
+        ),
+    ]);
+
+    if (items.length === 0) {
+      return {
+        store: { ...store, coverImageUrl: store.coverImageUrl ?? null },
+        categories,
+        items: [],
+        offers: activeOffers,
+      };
+    }
+
+    const itemIds = items.map((item) => item.id);
+    const [variants, images, menuRows, inventoryRows] = await Promise.all([
+      db
+        .select()
+        .from(productVariants)
+        .where(
+          and(
+            inArray(productVariants.catalogItemId, itemIds),
+            eq(productVariants.isAvailable, true),
+          ),
+        ),
+      db
+        .select()
+        .from(productImages)
+        .where(inArray(productImages.catalogItemId, itemIds))
+        .orderBy(asc(productImages.sortOrder)),
+      db
+        .select({
+          catalogItemId: menuItems.catalogItemId,
+          sectionName: menuItems.sectionName,
+          sortOrder: menuItems.sortOrder,
+        })
+        .from(menuItems)
+        .innerJoin(menus, eq(menuItems.menuId, menus.id))
+        .where(and(eq(menus.storeId, storeId), eq(menus.isActive, true)))
+        .orderBy(asc(menuItems.sortOrder)),
+      db
+        .select({
+          catalogItemId: inventory.catalogItemId,
+          variantId: inventory.variantId,
+          quantityOnHand: inventory.quantityOnHand,
+          reservedQuantity: inventory.reservedQuantity,
+        })
+        .from(inventory)
+        .where(inArray(inventory.catalogItemId, itemIds)),
+    ]);
+
+    return {
+      store: { ...store, coverImageUrl: store.coverImageUrl ?? null },
+      categories,
+      offers: activeOffers,
+      items: items.map((item) => {
+        const itemInventory = inventoryRows.filter((row) => row.catalogItemId === item.id);
+        const hasInventory = itemInventory.length > 0;
+        const stockAvailable = hasInventory
+          ? itemInventory.reduce(
+              (sum, row) =>
+                sum + Math.max(0, Number(row.quantityOnHand) - Number(row.reservedQuantity ?? 0)),
+              0,
+            )
+          : null;
+        const itemVariants = variants
+          .filter((variant) => variant.catalogItemId === item.id)
+          .map((variant) => {
+            const variantInventory = itemInventory.filter((row) => row.variantId === variant.id);
+            if (variantInventory.length === 0) return variant;
+            const variantStock = variantInventory.reduce(
+              (sum, row) =>
+                sum + Math.max(0, Number(row.quantityOnHand) - Number(row.reservedQuantity ?? 0)),
+              0,
+            );
+            return Object.assign({}, variant, {
+              isAvailable: variant.isAvailable && variantStock > 0,
+            });
+          });
+
+        return Object.assign({}, item, {
+          stockAvailable,
+          isAvailable: item.isAvailable && (!hasInventory || (stockAvailable ?? 0) > 0),
+          variants: itemVariants,
+          images: images.filter((image) => image.catalogItemId === item.id),
+          sectionName:
+            menuRows.find((menuItem) => menuItem.catalogItemId === item.id)?.sectionName ??
+            item.categoryName ??
+            'Other',
+        });
+      }),
+    };
   }
 
   async getItemById(itemId: string) {
@@ -84,7 +237,63 @@ export class CatalogService {
     if (!row) {
       throw new NotFoundException('Catalog item not found');
     }
-    return row;
+
+    const [variants, images, inventoryRows] = await Promise.all([
+      db.select().from(productVariants).where(eq(productVariants.catalogItemId, itemId)),
+      db
+        .select()
+        .from(productImages)
+        .where(eq(productImages.catalogItemId, itemId))
+        .orderBy(asc(productImages.sortOrder)),
+      db
+        .select({
+          variantId: inventory.variantId,
+          quantityOnHand: inventory.quantityOnHand,
+          reservedQuantity: inventory.reservedQuantity,
+        })
+        .from(inventory)
+        .where(eq(inventory.catalogItemId, itemId)),
+    ]);
+
+    const stockAvailable =
+      inventoryRows.length > 0
+        ? inventoryRows.reduce(
+            (sum, inventoryRow) =>
+              sum +
+              Math.max(
+                0,
+                Number(inventoryRow.quantityOnHand) - Number(inventoryRow.reservedQuantity ?? 0),
+              ),
+            0,
+          )
+        : null;
+    const itemVariants = variants.map((variant) => {
+      const variantInventory = inventoryRows.filter((inventoryRow) => {
+        return inventoryRow.variantId === variant.id;
+      });
+      if (variantInventory.length === 0) return variant;
+      const variantStock = variantInventory.reduce(
+        (sum, inventoryRow) =>
+          sum +
+          Math.max(
+            0,
+            Number(inventoryRow.quantityOnHand) - Number(inventoryRow.reservedQuantity ?? 0),
+          ),
+        0,
+      );
+      return Object.assign({}, variant, {
+        isAvailable: variant.isAvailable && variantStock > 0,
+      });
+    });
+
+    return {
+      ...row,
+      stockAvailable,
+      isAvailable: row.isAvailable && (stockAvailable === null || stockAvailable > 0),
+      imageUrl: images[0]?.url ?? null,
+      images,
+      variants: itemVariants,
+    };
   }
 
   async createItem(identity: AuthenticatedIdentity, body: z.infer<typeof createCatalogItemSchema>) {
@@ -503,6 +712,9 @@ export class CatalogService {
     const [offer] = await db.select().from(offers).where(eq(offers.id, offerId)).limit(1);
     if (!offer) {
       throw new NotFoundException('Offer not found');
+    }
+    if (!offer.storeId) {
+      throw new NotFoundException('Store not found');
     }
     const [store] = await db.select().from(stores).where(eq(stores.id, offer.storeId)).limit(1);
     if (!store) {

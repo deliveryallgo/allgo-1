@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "MobileMerchant",
+    "name": "AllGo",
     "slug": "mobile-merchant",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -17,7 +17,8 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#ffffff"
-      }
+      },
+      "package": "com.allgodeliverysteam.mobilemerchant"
     },
     "web": {
       "bundler": "metro",
@@ -37,6 +38,16 @@
       "expo-status-bar",
       "expo-secure-store",
       "expo-font"
-    ]
+    ],
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "da9fcc00-701a-459b-8404-2a46689a1933"
+      }
+    }
   }
 }

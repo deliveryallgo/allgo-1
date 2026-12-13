@@ -5,9 +5,13 @@ export default function AuthLayout() {
   const stackScreenOptions = useMobileStackScreenOptions();
 
   return (
-    <Stack screenOptions={stackScreenOptions}>
+    <Stack screenOptions={{ ...stackScreenOptions, animation: 'fade' }}>
       <Stack.Screen name="login" />
-      <Stack.Screen name="register" />
+      <Stack.Screen name="signup" options={{ title: 'Create account' }} />
+      <Stack.Screen
+        name="verify-otp"
+        options={{ title: 'Verify your number' }}
+      />
     </Stack>
   );
 }

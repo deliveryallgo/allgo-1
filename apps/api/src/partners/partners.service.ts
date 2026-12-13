@@ -261,44 +261,46 @@ export class PartnersService {
         .where(eq(deliveryJobs.partnerId, partnerId))
         .limit(10);
 
-      for (const job of activeJobs) {
-        if (
-          job.status === DELIVERY_JOB_STATUSES.ACCEPTED ||
-          job.status === DELIVERY_JOB_STATUSES.ARRIVED_AT_MERCHANT ||
-          job.status === DELIVERY_JOB_STATUSES.PICKED_UP ||
-          job.status === DELIVERY_JOB_STATUSES.ARRIVED_AT_CUSTOMER
-        ) {
-          const payload = {
-            deliveryJobId: job.id,
-            status: job.status,
-            ...coords,
-            updatedAt: new Date().toISOString(),
-          };
-          if (job.orderId) {
-            await this.realtime.notifyOrderParties({
-              orderId: job.orderId,
-              eventType: 'driver.location_updated',
-              customerTitle: 'Driver Location Updated',
-              customerBody: 'Live location updated',
-              merchantTitle: 'Driver Location Updated',
-              merchantBody: 'Live location updated',
-              payload,
-              persist: false,
-            });
-          } else if (job.bundleId) {
-            await this.realtime.notifyBundleParties({
-              bundleId: job.bundleId,
-              eventType: 'driver.location_updated',
-              customerTitle: 'Driver Location Updated',
-              customerBody: 'Live location updated',
-              merchantTitle: 'Driver Location Updated',
-              merchantBody: 'Live location updated',
-              payload,
-              persist: false,
-            });
+      await Promise.all(
+        activeJobs.map(async (job) => {
+          if (
+            job.status === DELIVERY_JOB_STATUSES.ACCEPTED ||
+            job.status === DELIVERY_JOB_STATUSES.ARRIVED_AT_MERCHANT ||
+            job.status === DELIVERY_JOB_STATUSES.PICKED_UP ||
+            job.status === DELIVERY_JOB_STATUSES.ARRIVED_AT_CUSTOMER
+          ) {
+            const payload = {
+              deliveryJobId: job.id,
+              status: job.status,
+              ...coords,
+              updatedAt: new Date().toISOString(),
+            };
+            if (job.orderId) {
+              await this.realtime.notifyOrderParties({
+                orderId: job.orderId,
+                eventType: 'driver.location_updated',
+                customerTitle: 'Driver Location Updated',
+                customerBody: 'Live location updated',
+                merchantTitle: 'Driver Location Updated',
+                merchantBody: 'Live location updated',
+                payload,
+                persist: false,
+              });
+            } else if (job.bundleId) {
+              await this.realtime.notifyBundleParties({
+                bundleId: job.bundleId,
+                eventType: 'driver.location_updated',
+                customerTitle: 'Driver Location Updated',
+                customerBody: 'Live location updated',
+                merchantTitle: 'Driver Location Updated',
+                merchantBody: 'Live location updated',
+                payload,
+                persist: false,
+              });
+            }
           }
-        }
-      }
+        }),
+      );
 
       const activeTrips = await db
         .select({
@@ -949,12 +951,13 @@ export class PartnersService {
       .where(eq(deliveryStops.deliveryJobId, job.id))
       .orderBy(asc(deliveryStops.sequence));
 
-    return rows.map(({ stop, storeName }) => ({
-      ...stop,
-      stopSequence: stop.sequence,
-      storeName: storeName ?? stop.addressLabel,
-      orderType: stop.stopType,
-    }));
+    return rows.map(({ stop, storeName }) =>
+      Object.assign({}, stop, {
+        stopSequence: stop.sequence,
+        storeName: storeName ?? stop.addressLabel,
+        orderType: stop.stopType,
+      }),
+    );
   }
 
   async completeDeliveryStop(identity: AuthenticatedIdentity, jobId: string, stopId: string) {

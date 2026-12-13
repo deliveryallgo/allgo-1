@@ -1,18 +1,19 @@
 import '../../global.css';
 import { Stack } from 'expo-router';
-import { MobileProviders, ToastHost, useMobileStackScreenOptions } from '@org/ui-mobile';
-import { SessionProvider } from '../store/session';
+import { MobileProviders, useMobileStackScreenOptions } from '@org/ui-mobile';
+import { SessionProvider, useSession } from '../store/session';
 
 function MerchantNavigator() {
   const stackScreenOptions = useMobileStackScreenOptions();
+  const { identity } = useSession();
 
   return (
     <Stack screenOptions={stackScreenOptions}>
-      <Stack.Screen name="index" />
-      <Stack.Screen name="(tabs)" />
-      <Stack.Screen name="(auth)" />
-      <Stack.Screen name="analytics/index" options={{ headerShown: true, title: 'Analytics' }} />
-      <Stack.Screen name="inventory/index" options={{ headerShown: true, title: 'Inventory' }} />
+      <Stack.Screen name="(public)" />
+      <Stack.Screen name="(auth)" options={{ animation: 'fade' }} />
+      <Stack.Protected guard={Boolean(identity)}>
+        <Stack.Screen name="(protected)" />
+      </Stack.Protected>
     </Stack>
   );
 }
@@ -20,11 +21,9 @@ function MerchantNavigator() {
 export default function RootLayout() {
   return (
     <MobileProviders>
-      <ToastHost>
-        <SessionProvider>
-          <MerchantNavigator />
-        </SessionProvider>
-      </ToastHost>
+      <SessionProvider>
+        <MerchantNavigator />
+      </SessionProvider>
     </MobileProviders>
   );
 }

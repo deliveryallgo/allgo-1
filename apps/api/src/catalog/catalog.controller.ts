@@ -43,6 +43,11 @@ export class CatalogController {
     return this.service.listStoreItems(storeId);
   }
 
+  @Get('stores/:storeId/customer-menu')
+  async getCustomerMenu(@Param('storeId', ParseUUIDPipe) storeId: string) {
+    return this.service.getCustomerMenu(storeId);
+  }
+
   @Get('items/:itemId')
   async getItemById(@Param('itemId', ParseUUIDPipe) itemId: string) {
     return this.service.getItemById(itemId);

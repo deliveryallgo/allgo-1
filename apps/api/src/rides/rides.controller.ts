@@ -194,6 +194,17 @@ export class RidesController {
     return this.service.reportSafetyEvent(identity, tripId, body);
   }
 
+  @Get('requests/:requestId')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async getRideRequest(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('requestId', ParseUUIDPipe) requestId: string,
+  ) {
+    return this.service.getRideRequest(identity, requestId);
+  }
+
   @Get('trips/:tripId')
   @UseGuards(AuthGuard)
   @ApiBearerAuth()

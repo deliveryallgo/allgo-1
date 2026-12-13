@@ -136,7 +136,8 @@ export async function processUserOutbox(
   let succeeded = 0;
   let failed = 0;
 
-  for (const row of rows) {
+  await rows.reduce<Promise<void>>(async (chain, row) => {
+    await chain;
     try {
       await executor(row);
       await removeOutboxItem(db, userId, row.id);
@@ -145,7 +146,7 @@ export async function processUserOutbox(
       await markOutboxFailure(db, userId, row.id, row.attempts);
       failed += 1;
     }
-  }
+  }, Promise.resolve());
 
   return { succeeded, failed };
 }

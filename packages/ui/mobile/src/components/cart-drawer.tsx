@@ -1,8 +1,9 @@
-import { Modal, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import type { CartDrawerProps } from '@org/app-core';
 import { Button } from 'heroui-native/button';
 import { AppEmptyState } from './app-empty-state';
 import { CartLineItem } from './cart-line-item';
+import { BottomSheet } from './primitives/bottom-sheet';
 import { PriceSummary } from './price-summary';
 
 /**
@@ -19,9 +20,8 @@ export function CartDrawer({
   isCheckingOut = false,
 }: CartDrawerProps) {
   return (
-    <Modal visible={isOpen} animationType="slide" transparent onRequestClose={onClose}>
-      <View className="flex-1 justify-end bg-black/50">
-        <View className="max-h-[85%] rounded-t-3xl bg-background p-5">
+    <BottomSheet visible={isOpen} onClose={onClose}>
+        <View className="max-h-[85%]">
           <View className="mb-3 items-center">
             <View className="h-1.5 w-12 rounded-full bg-border" />
           </View>
@@ -58,7 +58,6 @@ export function CartDrawer({
             </ScrollView>
           )}
         </View>
-      </View>
-    </Modal>
+    </BottomSheet>
   );
 }

@@ -1,16 +1,29 @@
 {
   "build": {
     "production": {
+      "env": {
+        "EXPO_PUBLIC_APP_NAME": "AllGo",
+        "EXPO_PUBLIC_API_URL": "https://allgo-25o1.onrender.com",
+        "EXPO_PUBLIC_WS_URL": "wss://allgo-25o1.onrender.com/delivery"
+      },
       "android": {
         "buildType": "app-bundle"
       }
     },
     "development": {
       "developmentClient": true,
-      "distribution": "internal"
+      "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_APP_NAME": "AllGo"
+      }
     },
     "preview": {
       "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_APP_NAME": "AllGo",
+        "EXPO_PUBLIC_API_URL": "https://allgo-25o1.onrender.com",
+        "EXPO_PUBLIC_WS_URL": "wss://allgo-25o1.onrender.com/delivery"
+      },
       "ios": {
         "simulator": true
       },

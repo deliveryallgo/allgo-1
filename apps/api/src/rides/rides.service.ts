@@ -152,51 +152,50 @@ export class RidesService {
     const durationMin = estimateTravelMinutes(distanceKm, 28);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
-    const quotes: RideQuoteSummary[] = [];
-    for (const cat of categories) {
-      const fare = calculateRideFare(
-        {
+    return Promise.all(
+      categories.map(async (cat) => {
+        const fare = calculateRideFare(
+          {
+            categoryId: cat.id,
+            categoryName: cat.name,
+            vehicleType: cat.vehicleType,
+            baseFare: Number.parseFloat(cat.baseFare),
+            perKmRate: Number.parseFloat(cat.perKmRate),
+            perMinuteRate: Number.parseFloat(cat.perMinuteRate),
+            minimumFare: Number.parseFloat(cat.minimumFare),
+            platformCommissionPercent: Number.parseFloat(cat.platformCommissionPercent),
+            waitingChargePerMinute: Number.parseFloat(cat.waitingChargePerMinute),
+            currency: cat.currency,
+          },
+          distanceKm,
+          durationMin,
+        );
+
+        const [inserted] = await db
+          .insert(rideQuotes)
+          .values({
+            customerId: identity.customerProfile?.id ?? null,
+            categoryId: cat.id,
+            distanceKm,
+            estimatedDurationMin: durationMin,
+            totalFare: toMoneyString(fare.totalFare),
+            expiresAt,
+          })
+          .returning();
+
+        return {
+          id: inserted.id,
           categoryId: cat.id,
           categoryName: cat.name,
           vehicleType: cat.vehicleType,
-          baseFare: Number.parseFloat(cat.baseFare),
-          perKmRate: Number.parseFloat(cat.perKmRate),
-          perMinuteRate: Number.parseFloat(cat.perMinuteRate),
-          minimumFare: Number.parseFloat(cat.minimumFare),
-          platformCommissionPercent: Number.parseFloat(cat.platformCommissionPercent),
-          waitingChargePerMinute: Number.parseFloat(cat.waitingChargePerMinute),
-          currency: cat.currency,
-        },
-        distanceKm,
-        durationMin,
-      );
-
-      const [inserted] = await db
-        .insert(rideQuotes)
-        .values({
-          customerId: identity.customerProfile?.id ?? null,
-          categoryId: cat.id,
           distanceKm,
           estimatedDurationMin: durationMin,
-          totalFare: toMoneyString(fare.totalFare),
-          expiresAt,
-        })
-        .returning();
-
-      quotes.push({
-        id: inserted.id,
-        categoryId: cat.id,
-        categoryName: cat.name,
-        vehicleType: cat.vehicleType,
-        distanceKm,
-        estimatedDurationMin: durationMin,
-        totalFare: inserted.totalFare,
-        currency: fare.currency,
-        expiresAt: inserted.expiresAt.toISOString(),
-      });
-    }
-
-    return quotes;
+          totalFare: inserted.totalFare,
+          currency: fare.currency,
+          expiresAt: inserted.expiresAt.toISOString(),
+        };
+      }),
+    );
   }
 
   async requestRide(
@@ -1366,6 +1365,57 @@ export class RidesService {
       .where(eq(rideRequests.id, trip.rideRequestId))
       .limit(1);
 
+    const terminalStatuses = [
+      RIDE_STATUSES.COMPLETED,
+      RIDE_STATUSES.CANCELLED_BY_CUSTOMER,
+      RIDE_STATUSES.CANCELLED_BY_PARTNER,
+      RIDE_STATUSES.CANCELLED_BY_SYSTEM,
+    ];
+    const isTerminal =
+      terminalStatuses.includes(trip.status as (typeof terminalStatuses)[number]) ||
+      Boolean(
+        reqRow && terminalStatuses.includes(reqRow.status as (typeof terminalStatuses)[number]),
+      );
+
+    let partner: RideTripSummary['partner'] = null;
+    if (trip.partnerId) {
+      const [[profile], [vehicle]] = await Promise.all([
+        db
+          .select({
+            name: mobilityPartnerProfiles.fullName,
+            phone: user.phoneNumber,
+            latitude: partnerAvailability.currentLatitude,
+            longitude: partnerAvailability.currentLongitude,
+          })
+          .from(mobilityPartnerProfiles)
+          .innerJoin(user, eq(mobilityPartnerProfiles.userId, user.id))
+          .leftJoin(
+            partnerAvailability,
+            eq(partnerAvailability.partnerId, mobilityPartnerProfiles.id),
+          )
+          .where(eq(mobilityPartnerProfiles.id, trip.partnerId))
+          .limit(1),
+        db
+          .select({
+            vehicleType: partnerVehicles.vehicleType,
+            vehicleNumber: partnerVehicles.registrationNumber,
+          })
+          .from(partnerVehicles)
+          .where(eq(partnerVehicles.partnerId, trip.partnerId))
+          .limit(1),
+      ]);
+      if (profile) {
+        partner = {
+          name: profile.name,
+          phone: profile.phone ?? null,
+          vehicleType: vehicle?.vehicleType ?? null,
+          vehicleNumber: vehicle?.vehicleNumber ?? null,
+          latitude: isTerminal ? null : (profile.latitude ?? null),
+          longitude: isTerminal ? null : (profile.longitude ?? null),
+        };
+      }
+    }
+
     return {
       id: trip.id,
       rideRequestId: trip.rideRequestId,
@@ -1375,10 +1425,133 @@ export class RidesService {
       status: trip.status as RideStatus,
       pickupAddress: reqRow?.pickupAddress ?? '',
       dropoffAddress: reqRow?.dropoffAddress ?? '',
+      pickupLatitude: reqRow?.pickupLatitude ?? 0,
+      pickupLongitude: reqRow?.pickupLongitude ?? 0,
+      dropoffLatitude: reqRow?.dropoffLatitude ?? 0,
+      dropoffLongitude: reqRow?.dropoffLongitude ?? 0,
+      partner,
       estimatedFare: reqRow?.estimatedFare ?? '0.00',
       finalFare: trip.finalFare,
       currency: trip.currency,
       createdAt: trip.createdAt.toISOString(),
+    };
+  }
+
+  async getRideRequest(identity: AuthenticatedIdentity, requestId: string) {
+    const db = getDb();
+    const [request] = await db
+      .select()
+      .from(rideRequests)
+      .where(eq(rideRequests.id, requestId))
+      .limit(1);
+    if (!request) {
+      throw new NotFoundException('Ride request not found');
+    }
+
+    const [trip] = await db
+      .select()
+      .from(rideTrips)
+      .where(eq(rideTrips.rideRequestId, request.id))
+      .limit(1);
+    const isCustomer = identity.customerProfile?.id === request.customerId;
+    const isPartner = Boolean(trip?.partnerId && identity.mobilityPartner?.id === trip.partnerId);
+    if (!isCustomer && !isPartner) {
+      throw new ForbiddenException('You are not a participant of this ride request');
+    }
+
+    const terminalStatuses = [
+      RIDE_STATUSES.COMPLETED,
+      RIDE_STATUSES.CANCELLED_BY_CUSTOMER,
+      RIDE_STATUSES.CANCELLED_BY_PARTNER,
+      RIDE_STATUSES.CANCELLED_BY_SYSTEM,
+    ];
+    const isTerminal =
+      terminalStatuses.includes(request.status as (typeof terminalStatuses)[number]) ||
+      Boolean(trip && terminalStatuses.includes(trip.status as (typeof terminalStatuses)[number]));
+
+    let driver: {
+      id: string;
+      name: string;
+      phone: string | null;
+      vehicleType: string | null;
+      vehicleNumber: string | null;
+      latitude: number | null;
+      longitude: number | null;
+    } | null = null;
+
+    if (trip?.partnerId) {
+      const [[profile], [vehicle]] = await Promise.all([
+        db
+          .select({
+            id: mobilityPartnerProfiles.id,
+            name: mobilityPartnerProfiles.fullName,
+            phone: user.phoneNumber,
+            latitude: partnerAvailability.currentLatitude,
+            longitude: partnerAvailability.currentLongitude,
+          })
+          .from(mobilityPartnerProfiles)
+          .innerJoin(user, eq(mobilityPartnerProfiles.userId, user.id))
+          .leftJoin(
+            partnerAvailability,
+            eq(partnerAvailability.partnerId, mobilityPartnerProfiles.id),
+          )
+          .where(eq(mobilityPartnerProfiles.id, trip.partnerId))
+          .limit(1),
+        db
+          .select({
+            vehicleType: partnerVehicles.vehicleType,
+            vehicleNumber: partnerVehicles.registrationNumber,
+          })
+          .from(partnerVehicles)
+          .where(eq(partnerVehicles.partnerId, trip.partnerId))
+          .limit(1),
+      ]);
+      if (profile) {
+        driver = {
+          id: profile.id,
+          name: profile.name,
+          phone: profile.phone ?? null,
+          vehicleType: vehicle?.vehicleType ?? null,
+          vehicleNumber: vehicle?.vehicleNumber ?? null,
+          latitude: isTerminal ? null : (profile.latitude ?? null),
+          longitude: isTerminal ? null : (profile.longitude ?? null),
+        };
+      }
+    }
+
+    const safetyEvents = trip
+      ? await db
+          .select()
+          .from(rideSafetyEvents)
+          .where(eq(rideSafetyEvents.rideTripId, trip.id))
+          .orderBy(desc(rideSafetyEvents.createdAt))
+      : [];
+
+    return {
+      id: trip?.id ?? request.id,
+      rideRequestId: request.id,
+      tripId: trip?.id ?? null,
+      customerId: request.customerId,
+      partnerId: trip?.partnerId ?? null,
+      categoryId: request.categoryId,
+      status: (trip?.status ?? request.status) as RideStatus,
+      pickupAddress: request.pickupAddress,
+      dropoffAddress: request.dropoffAddress,
+      pickupLatitude: request.pickupLatitude,
+      pickupLongitude: request.pickupLongitude,
+      dropoffLatitude: request.dropoffLatitude,
+      dropoffLongitude: request.dropoffLongitude,
+      estimatedDistanceKm: request.estimatedDistanceKm,
+      estimatedDurationMin: request.estimatedDurationMin,
+      estimatedFare: request.estimatedFare,
+      finalFare: trip?.finalFare ?? null,
+      currency: trip?.currency ?? 'INR',
+      createdAt: request.createdAt.toISOString(),
+      rideRequest: request,
+      trip: trip ?? null,
+      driver,
+      partner: driver,
+      safetyEvents,
     };
   }
 
@@ -1447,13 +1620,12 @@ export class RidesService {
           }
         }
 
-        return {
-          ...reqRow,
+        return Object.assign({}, reqRow, {
           tripId: trip?.id ?? null,
           startPin: trip?.startPin ?? null,
           finalFare: trip?.finalFare ?? null,
           driver,
-        };
+        });
       }),
     );
   }

@@ -1,5 +1,6 @@
+import { PressableFeedback } from 'heroui-native';
 import type { ReactNode } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 
 export interface ListRowProps {
   title: string;
@@ -24,8 +25,8 @@ export function ListRow({ title, subtitle, leading, trailing, onPress }: ListRow
   if (!onPress) return content;
 
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={title}>
+    <PressableFeedback onPress={onPress} accessibilityRole="button" accessibilityLabel={title}>
       {content}
-    </Pressable>
+    </PressableFeedback>
   );
 }

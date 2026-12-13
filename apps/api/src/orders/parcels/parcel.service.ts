@@ -23,6 +23,8 @@ import {
   isNull,
   mobilityPartnerProfiles,
   partnerAvailability,
+  partnerVehicles,
+  user,
 } from '@org/database';
 import { canTransitionDeliveryJob } from '@org/domain';
 import { getServerEnv } from '@org/env';
@@ -32,6 +34,7 @@ import { haversineDistanceKm, roundMoney, toMoneyString } from '@org/utils';
 import { z } from 'zod';
 import { RealtimeService } from '../../notifications/realtime.service';
 import { scopeIdempotencyKey } from '../idempotency.util';
+import { WalletService } from '../../wallet/wallet.service';
 import { createParcelSchema, parcelEstimateSchema } from './parcel.schema';
 
 const MAX_PARCEL_DISTANCE_KM = 50;
@@ -62,7 +65,10 @@ function computeParcelFee(
 }
 @Injectable()
 export class ParcelService {
-  constructor(private readonly realtime: RealtimeService) {}
+  constructor(
+    private readonly realtime: RealtimeService,
+    private readonly walletService: WalletService = new WalletService(),
+  ) {}
 
   async estimateParcel(body: z.infer<typeof parcelEstimateSchema>) {
     const distKm = haversineDistanceKm(
@@ -131,7 +137,9 @@ export class ParcelService {
 
     const quote = computeParcelFee(distKm, body.packageSize);
     const paymentResult =
-      body.paymentMethod === 'cod'
+      body.paymentMethod === 'wallet'
+        ? this.createWalletPaymentResult(body.idempotencyKey, scopedKey, quote.fee)
+        : body.paymentMethod === 'cod'
         ? {
             provider: 'cod',
             providerTransactionId: `cod_pcl_${customerId.slice(0, 6)}_${Date.now()}`,
@@ -150,6 +158,19 @@ export class ParcelService {
     }
 
     const created = await db.transaction(async (tx) => {
+      if (body.paymentMethod === 'wallet') {
+        await this.walletService.debitUser(
+          {
+            userId: identity.userId,
+            amountPaise: Math.round(quote.fee * 100),
+            idempotencyKey: `debit:parcel:${customerId}:${body.idempotencyKey}`,
+            description: 'Payment for parcel delivery',
+            referenceType: 'parcel',
+            referenceId: scopedKey,
+          },
+          tx,
+        );
+      }
       const [job] = await tx
         .insert(deliveryJobs)
         .values({
@@ -290,8 +311,8 @@ export class ParcelService {
         if (partner) {
           driver = {
             name: partner.name,
-            latitude: partner.latitude ?? null,
-            longitude: partner.longitude ?? null,
+            latitude: isTerminalParcelStatus(job.status) ? null : partner.latitude ?? null,
+            longitude: isTerminalParcelStatus(job.status) ? null : partner.longitude ?? null,
           };
         }
       }
@@ -342,6 +363,58 @@ export class ParcelService {
       .select()
       .from(deliveryStops)
       .where(eq(deliveryStops.deliveryJobId, job.id));
+    const trackingEvents = await db
+      .select()
+      .from(deliveryTrackingEvents)
+      .where(eq(deliveryTrackingEvents.deliveryJobId, job.id))
+      .orderBy(desc(deliveryTrackingEvents.createdAt));
+
+    let driver: {
+      id: string;
+      name: string;
+      phone: string | null;
+      vehicleType: string | null;
+      vehicleNumber: string | null;
+      latitude: number | null;
+      longitude: number | null;
+    } | null = null;
+    if (job.partnerId) {
+      const [partner] = await db
+        .select({
+          id: mobilityPartnerProfiles.id,
+          name: mobilityPartnerProfiles.fullName,
+          phone: user.phoneNumber,
+          latitude: partnerAvailability.currentLatitude,
+          longitude: partnerAvailability.currentLongitude,
+        })
+        .from(mobilityPartnerProfiles)
+        .innerJoin(user, eq(mobilityPartnerProfiles.userId, user.id))
+        .leftJoin(
+          partnerAvailability,
+          eq(partnerAvailability.partnerId, mobilityPartnerProfiles.id),
+        )
+        .where(eq(mobilityPartnerProfiles.id, job.partnerId))
+        .limit(1);
+      if (partner) {
+        const [vehicle] = await db
+          .select({
+            vehicleType: partnerVehicles.vehicleType,
+            registrationNumber: partnerVehicles.registrationNumber,
+          })
+          .from(partnerVehicles)
+          .where(eq(partnerVehicles.partnerId, job.partnerId))
+          .limit(1);
+        driver = {
+          id: partner.id,
+          name: partner.name,
+          phone: partner.phone ?? null,
+          vehicleType: vehicle?.vehicleType ?? null,
+          vehicleNumber: vehicle?.registrationNumber ?? null,
+          latitude: isTerminalParcelStatus(job.status) ? null : partner.latitude ?? null,
+          longitude: isTerminalParcelStatus(job.status) ? null : partner.longitude ?? null,
+        };
+      }
+    }
 
     return {
       ...job,
@@ -349,6 +422,8 @@ export class ParcelService {
         stops.find((s) => s.stopType === DELIVERY_STOP_TYPES.PICKUP)?.addressLabel ?? '',
       dropoffAddress:
         stops.find((s) => s.stopType === DELIVERY_STOP_TYPES.DROPOFF)?.addressLabel ?? '',
+      driver,
+      trackingEvents,
     };
   }
 
@@ -377,12 +452,32 @@ export class ParcelService {
       throw new BadRequestException(`Parcel cannot be cancelled from status "${job.status}"`);
     }
 
+    const walletPayment = job.paymentMethod === 'wallet' && job.paymentStatus === 'captured';
+    const refundPending = job.paymentMethod !== 'wallet' && job.paymentStatus === 'captured';
     const [cancelled] = await db.transaction(async (tx) => {
+      if (walletPayment) {
+        await this.walletService.creditUser(
+          {
+            userId: identity.userId,
+            amountPaise: Math.round(Number.parseFloat(job.feeAmount ?? '0') * 100),
+            type: 'credit_refund',
+            idempotencyKey: `refund:parcel:${job.id}`,
+            description: 'Refund for cancelled parcel delivery',
+            referenceType: 'parcel',
+            referenceId: job.id,
+          },
+          tx,
+        );
+      }
       const [updated] = await tx
         .update(deliveryJobs)
         .set({
           status: DELIVERY_JOB_STATUSES.CANCELLED,
-          ...(job.paymentStatus === 'captured' ? { paymentStatus: 'refunded' } : {}),
+          ...(walletPayment
+            ? { paymentStatus: 'wallet_credited' }
+            : refundPending
+              ? { paymentStatus: 'refund_pending' }
+              : {}),
         })
         .where(and(eq(deliveryJobs.id, job.id), eq(deliveryJobs.status, job.status)))
         .returning();
@@ -396,9 +491,10 @@ export class ParcelService {
         status: DELIVERY_JOB_STATUSES.CANCELLED,
         latitude: job.pickupLatitude,
         longitude: job.pickupLongitude,
-        note:
-          job.paymentStatus === 'captured'
-            ? 'Cancelled by customer (payment marked refunded)'
+        note: walletPayment
+          ? 'Cancelled by customer (wallet refund credited)'
+          : refundPending
+            ? 'Cancelled by customer (refund pending)'
             : 'Cancelled by customer',
       });
 
@@ -429,4 +525,27 @@ export class ParcelService {
 
     return cancelled;
   }
+
+  private createWalletPaymentResult(
+    idempotencyKey: string | undefined,
+    scopedKey: string | undefined,
+    amount: number,
+  ) {
+    if (!idempotencyKey || !scopedKey) {
+      throw new BadRequestException('An idempotency key is required for wallet payments');
+    }
+    return {
+      provider: 'wallet',
+      providerTransactionId: `wallet_${scopedKey}`,
+      status: 'captured' as const,
+      amount,
+      currency: 'INR',
+    };
+  }
+}
+
+function isTerminalParcelStatus(status: string) {
+  return (
+    status === DELIVERY_JOB_STATUSES.DELIVERED || status === DELIVERY_JOB_STATUSES.CANCELLED
+  );
 }

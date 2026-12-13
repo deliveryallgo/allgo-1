@@ -1,4 +1,4 @@
-import { Text, View } from 'react-native';
+import { Chip } from 'heroui-native';
 
 export type BadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
 
@@ -7,23 +7,24 @@ export interface AppBadgeProps {
   tone?: BadgeTone;
 }
 
-const TONE_CLASSES: Record<BadgeTone, { container: string; text: string }> = {
-  neutral: { container: 'bg-surface border-border', text: 'text-muted' },
-  info: { container: 'bg-accent/10 border-accent/30', text: 'text-accent' },
-  success: { container: 'bg-success/10 border-success/30', text: 'text-success' },
-  warning: { container: 'bg-warning/10 border-warning/30', text: 'text-warning' },
-  danger: { container: 'bg-danger/10 border-danger/30', text: 'text-danger' },
+const TONE_COLORS: Record<BadgeTone, 'default' | 'accent' | 'success' | 'warning' | 'danger'> = {
+  neutral: 'default',
+  info: 'accent',
+  success: 'success',
+  warning: 'warning',
+  danger: 'danger',
 };
 
 export function AppBadge({ label, tone = 'neutral' }: AppBadgeProps) {
-  const styles = TONE_CLASSES[tone];
   return (
-    <View
+    <Chip
+      variant="soft"
+      color={TONE_COLORS[tone]}
       accessibilityRole="text"
       accessibilityLabel={label}
-      className={`self-start rounded-full border px-2.5 py-0.5 ${styles.container}`}
+      className="self-start"
     >
-      <Text className={`text-xs font-medium ${styles.text}`}>{label}</Text>
-    </View>
+      <Chip.Label>{label}</Chip.Label>
+    </Chip>
   );
 }

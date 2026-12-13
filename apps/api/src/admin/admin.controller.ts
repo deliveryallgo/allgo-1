@@ -17,14 +17,30 @@ import type { AuthenticatedIdentity } from '@org/types';
 import {
   acceptInvitationSchema,
   adminInviteSchema,
+  createCashbackCreditSchema,
+  createContentPageSchema,
+  createFaqSchema,
+  createPlatformBannerSchema,
+  createPlatformCouponSchema,
+  createPlatformServiceSchema,
+  createSupportMessageSchema,
   paginationQuerySchema,
   processPayoutSchema,
+  updateContentPageSchema,
+  updateFaqSchema,
+  updatePlatformBannerSchema,
+  updatePlatformCouponSchema,
+  updatePlatformServiceSchema,
+  updateSupportTicketSchema,
+  upsertAppConfigSchema,
+  upsertPricingRuleSchema,
 } from '@org/validation';
 import type { Request as ExpressRequest } from 'express';
 import { z } from 'zod';
 import { AuthGuard, CurrentIdentity, RequirePlatformPermission } from '../common/auth.guard';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { AdminService } from './admin.service';
+import { PlatformDataService } from './platform-data.service';
 
 const verifyEntitySchema = z.object({
   status: z.enum(['approved', 'rejected', 'suspended']),
@@ -85,7 +101,10 @@ export type UpdateSafetyEventPayload = z.infer<typeof updateSafetyEventSchema>;
 @Controller('admin')
 @UseGuards(AuthGuard)
 export class AdminController {
-  constructor(private readonly service: AdminService) {}
+  constructor(
+    private readonly service: AdminService,
+    private readonly platformDataService: PlatformDataService,
+  ) {}
 
   @Get('dashboard')
   @RequirePlatformPermission('admin:dashboard:read')
@@ -256,6 +275,259 @@ export class AdminController {
   @RequirePlatformPermission('subscriptions:read')
   async listPlans() {
     return this.service.listPlans();
+  }
+
+  @Get('services')
+  @RequirePlatformPermission('settings:read')
+  async listPlatformServices() {
+    return this.platformDataService.listServices();
+  }
+
+  @Post('services')
+  @RequirePlatformPermission('settings:manage')
+  async createPlatformService(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(createPlatformServiceSchema))
+    body: z.infer<typeof createPlatformServiceSchema>,
+  ) {
+    return this.platformDataService.createService(identity, body);
+  }
+
+  @Patch('services/:id')
+  @RequirePlatformPermission('settings:manage')
+  async updatePlatformService(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(updatePlatformServiceSchema))
+    body: z.infer<typeof updatePlatformServiceSchema>,
+  ) {
+    return this.platformDataService.updateService(identity, id, body);
+  }
+
+  @Delete('services/:id')
+  @RequirePlatformPermission('settings:manage')
+  async disablePlatformService(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.platformDataService.disableService(identity, id);
+  }
+
+  @Get('banners')
+  @RequirePlatformPermission('settings:read')
+  async listPlatformBanners() {
+    return this.platformDataService.listBanners();
+  }
+
+  @Post('banners')
+  @RequirePlatformPermission('settings:manage')
+  async createPlatformBanner(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(createPlatformBannerSchema))
+    body: z.infer<typeof createPlatformBannerSchema>,
+  ) {
+    return this.platformDataService.createBanner(identity, body);
+  }
+
+  @Patch('banners/:id')
+  @RequirePlatformPermission('settings:manage')
+  async updatePlatformBanner(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(updatePlatformBannerSchema))
+    body: z.infer<typeof updatePlatformBannerSchema>,
+  ) {
+    return this.platformDataService.updateBanner(identity, id, body);
+  }
+
+  @Delete('banners/:id')
+  @RequirePlatformPermission('settings:manage')
+  async deactivatePlatformBanner(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.platformDataService.deactivateBanner(identity, id);
+  }
+
+  @Get('app-config')
+  @RequirePlatformPermission('settings:read')
+  async listAppConfig() {
+    return this.platformDataService.listAppConfig();
+  }
+
+  @Put('app-config/:key')
+  @RequirePlatformPermission('settings:manage')
+  async upsertAppConfig(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('key') key: string,
+    @Body(new ZodValidationPipe(upsertAppConfigSchema))
+    body: z.infer<typeof upsertAppConfigSchema>,
+  ) {
+    return this.platformDataService.upsertAppConfig(identity, key, body);
+  }
+
+  @Get('pricing-rules')
+  @RequirePlatformPermission('settings:read')
+  async listPricingRules() {
+    return this.platformDataService.listPricingRules();
+  }
+
+  @Put('pricing-rules/:serviceType')
+  @RequirePlatformPermission('settings:manage')
+  async upsertPricingRule(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('serviceType') serviceType: string,
+    @Body(new ZodValidationPipe(upsertPricingRuleSchema))
+    body: z.infer<typeof upsertPricingRuleSchema>,
+  ) {
+    return this.platformDataService.upsertPricingRule(identity, serviceType, body);
+  }
+
+  @Post('wallets/:userId/cashback')
+  @RequirePlatformPermission('finance:manage')
+  async creditCustomerCashback(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('userId') userId: string,
+    @Body(new ZodValidationPipe(createCashbackCreditSchema))
+    body: z.infer<typeof createCashbackCreditSchema>,
+  ) {
+    return this.platformDataService.creditCustomerCashback(identity, userId, body);
+  }
+
+  @Get('coupons')
+  @RequirePlatformPermission('settings:read')
+  async listPlatformCoupons() {
+    return this.platformDataService.listCoupons();
+  }
+
+  @Post('coupons')
+  @RequirePlatformPermission('settings:manage')
+  async createPlatformCoupon(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(createPlatformCouponSchema))
+    body: z.infer<typeof createPlatformCouponSchema>,
+  ) {
+    return this.platformDataService.createCoupon(identity, body);
+  }
+
+  @Patch('coupons/:id')
+  @RequirePlatformPermission('settings:manage')
+  async updatePlatformCoupon(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(updatePlatformCouponSchema))
+    body: z.infer<typeof updatePlatformCouponSchema>,
+  ) {
+    return this.platformDataService.updateCoupon(identity, id, body);
+  }
+
+  @Delete('coupons/:id')
+  @RequirePlatformPermission('settings:manage')
+  async deactivatePlatformCoupon(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.platformDataService.deactivateCoupon(identity, id);
+  }
+
+  @Get('faqs')
+  @RequirePlatformPermission('content:moderate')
+  async listFaqs() {
+    return this.platformDataService.listFaqs();
+  }
+
+  @Post('faqs')
+  @RequirePlatformPermission('content:moderate')
+  async createFaq(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(createFaqSchema))
+    body: z.infer<typeof createFaqSchema>,
+  ) {
+    return this.platformDataService.createFaq(identity, body);
+  }
+
+  @Patch('faqs/:id')
+  @RequirePlatformPermission('content:moderate')
+  async updateFaq(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(updateFaqSchema))
+    body: z.infer<typeof updateFaqSchema>,
+  ) {
+    return this.platformDataService.updateFaq(identity, id, body);
+  }
+
+  @Delete('faqs/:id')
+  @RequirePlatformPermission('content:moderate')
+  async deleteFaq(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.platformDataService.deleteFaq(identity, id);
+  }
+
+  @Get('content-pages')
+  @RequirePlatformPermission('content:moderate')
+  async listContentPages() {
+    return this.platformDataService.listContentPages();
+  }
+
+  @Post('content-pages')
+  @RequirePlatformPermission('content:moderate')
+  async createContentPage(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(createContentPageSchema))
+    body: z.infer<typeof createContentPageSchema>,
+  ) {
+    return this.platformDataService.createContentPage(identity, body);
+  }
+
+  @Patch('content-pages/:id')
+  @RequirePlatformPermission('content:moderate')
+  async updateContentPage(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(updateContentPageSchema))
+    body: z.infer<typeof updateContentPageSchema>,
+  ) {
+    return this.platformDataService.updateContentPage(identity, id, body);
+  }
+
+  @Delete('content-pages/:id')
+  @RequirePlatformPermission('content:moderate')
+  async deleteContentPage(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.platformDataService.deleteContentPage(identity, id);
+  }
+
+  @Get('support/tickets')
+  @RequirePlatformPermission('orders:read')
+  async listSupportTickets() {
+    return this.platformDataService.listSupportTickets();
+  }
+
+  @Patch('support/tickets/:id')
+  @RequirePlatformPermission('orders:manage')
+  async updateSupportTicket(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(updateSupportTicketSchema))
+    body: z.infer<typeof updateSupportTicketSchema>,
+  ) {
+    return this.platformDataService.updateSupportTicket(identity, id, body);
+  }
+
+  @Post('support/tickets/:id/messages')
+  @RequirePlatformPermission('orders:manage')
+  async replyToSupportTicket(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(createSupportMessageSchema))
+    body: z.infer<typeof createSupportMessageSchema>,
+  ) {
+    return this.platformDataService.replyToSupportTicket(identity, id, body);
   }
 
   @Get('settings')

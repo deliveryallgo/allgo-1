@@ -13,6 +13,7 @@ import {
   ListBox,
   Radio,
   RadioGroup,
+  REGEXP_ONLY_DIGITS,
   Select,
   Switch,
   TextField,
@@ -242,7 +243,9 @@ export interface OtpInputProps {
   label?: string;
   value: string;
   onChange: (value: string) => void;
+  onComplete?: (value: string) => void;
   length?: number;
+  autoFocus?: boolean;
   error?: string | null;
   isDisabled?: boolean;
   className?: string;
@@ -252,7 +255,9 @@ export function OtpInput({
   label = 'Verification Code',
   value,
   onChange,
+  onComplete,
   length = 6,
+  autoFocus = false,
   error,
   isDisabled,
   className,
@@ -265,7 +270,12 @@ export function OtpInput({
       <InputOTP
         maxLength={length}
         value={value}
-        onChange={onChange}
+        onChange={(next) => onChange(next.replace(/\D/g, '').slice(0, length))}
+        onComplete={onComplete}
+        pattern={REGEXP_ONLY_DIGITS}
+        inputMode="numeric"
+        autoComplete="one-time-code"
+        autoFocus={autoFocus}
         isDisabled={isDisabled}
         isInvalid={Boolean(error)}
       >

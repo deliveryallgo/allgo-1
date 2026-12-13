@@ -42,9 +42,7 @@ export function RideHandoffBanner({
 
   useEffect(() => {
     const update = () => {
-      setRemainingSec(
-        Math.max(0, Math.floor((new Date(expiresAt).getTime() - Date.now()) / 1000)),
-      );
+      setRemainingSec(Math.max(0, Math.floor((new Date(expiresAt).getTime() - Date.now()) / 1000)));
     };
     update();
     const timer = setInterval(update, 1000);
@@ -65,10 +63,7 @@ export function RideHandoffBanner({
             label={isDriver ? '3-MIN RIDE HANDOFF OFFER' : 'SAME-PARTNER RIDE READY'}
             tone="warning"
           />
-          <View
-            className="rounded-full px-3 py-1"
-            style={{ backgroundColor: '#FFF1E8' }}
-          >
+          <View className="rounded-full px-3 py-1" style={{ backgroundColor: '#FFF1E8' }}>
             <Text className="text-xs font-extrabold" style={{ color: '#EA580C' }}>
               {formatRemaining(remainingSec)}
             </Text>
@@ -78,7 +73,11 @@ export function RideHandoffBanner({
         <View className="gap-1">
           <Text className="text-base font-bold text-foreground">
             {isDriver
-              ? `Instant Ride Handoff${estimatedFare != null ? ` • ₹${estimatedFare}` : ''}`
+              ? `Instant Ride Handoff${
+                  estimatedFare !== null && estimatedFare !== undefined
+                    ? ` • ₹${estimatedFare}`
+                    : ''
+                }`
               : `${partnerName ? `Partner ${partnerName}` : 'Your delivery partner'} is right outside`}
           </Text>
           <Text className="text-xs text-muted">

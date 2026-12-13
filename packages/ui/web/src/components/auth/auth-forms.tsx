@@ -586,9 +586,9 @@ export function OTPVerificationForm({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    const trimmed = code.trim();
+  async function submitCode(rawCode: string) {
+    if (loading) return;
+    const trimmed = rawCode.trim();
     if (trimmed.length !== 6) {
       setError('Enter the complete 6-digit verification code.');
       return;
@@ -604,6 +604,11 @@ export function OTPVerificationForm({
     }
   }
 
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    await submitCode(code);
+  }
+
   return (
     <Form onSubmit={handleSubmit} className="flex w-full flex-col gap-5">
       <AuthErrorMessage message={error} />
@@ -612,7 +617,13 @@ export function OTPVerificationForm({
         <span className="font-semibold text-foreground tabular-nums">{phoneNumber}</span>
       </div>
       <div className="flex justify-center">
-        <OtpInput value={code} onChange={setCode} isDisabled={loading} />
+        <OtpInput
+          value={code}
+          onChange={setCode}
+          onComplete={(val) => void submitCode(val)}
+          autoFocus
+          isDisabled={loading}
+        />
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         {onChangeNumber ? (

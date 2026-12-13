@@ -1,5 +1,5 @@
-import { Modal, Text, View } from 'react-native';
-import { Button } from 'heroui-native/button';
+import { Text, View } from 'react-native';
+import { Button, Dialog } from 'heroui-native';
 
 export interface ConfirmDialogProps {
   visible: boolean;
@@ -23,11 +23,19 @@ export function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
-      <View className="flex-1 items-center justify-center bg-black/50 p-6">
-        <View className="border-border w-full max-w-sm gap-4 rounded-2xl border bg-background p-5">
+    <Dialog
+      isOpen={visible}
+      onOpenChange={(isOpen) => {
+        if (!isOpen) onCancel();
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay className="bg-black/50" />
+        <Dialog.Content className="w-full max-w-sm gap-4 rounded-2xl border border-border bg-background p-5">
           <View className="gap-1">
-            <Text className="text-base font-semibold text-foreground">{title}</Text>
+            <Dialog.Title className="text-base font-semibold text-foreground">
+              {title}
+            </Dialog.Title>
             {description ? <Text className="text-sm text-muted">{description}</Text> : null}
           </View>
           <View className="flex-row justify-end gap-2">
@@ -42,8 +50,8 @@ export function ConfirmDialog({
               {confirmLabel}
             </Button>
           </View>
-        </View>
-      </View>
-    </Modal>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog>
   );
 }

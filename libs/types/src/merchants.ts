@@ -12,14 +12,20 @@ export interface NearbyStoreResult {
   businessType: MerchantBusinessType;
   brandId: string | null;
   brandName: string | null;
+  coverImageUrl?: string | null;
+  city?: string;
+  publicArea?: string;
   latitude: number;
   longitude: number;
   distanceKm: number;
   serviceRadiusKm: number;
+  isServiceable?: boolean;
   isOpen: boolean;
   isSubscribed: boolean;
   ratingAverage: number;
   ratingCount: number;
+  estimatedDeliveryMinutes?: number;
+  activeOfferTitle?: string | null;
 }
 
 export interface SubscriptionPlanSummary {

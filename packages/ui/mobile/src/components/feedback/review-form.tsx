@@ -1,5 +1,6 @@
+import { Input } from 'heroui-native';
 import { useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { Button } from 'heroui-native/button';
 import { RatingStars } from '../primitives/rating-stars';
 
@@ -16,7 +17,7 @@ export function ReviewForm({ onSubmit, isSubmitting = false }: ReviewFormProps) 
     <View className="border-border gap-3 rounded-3xl border bg-surface shadow-sm p-4">
       <Text className="text-sm font-semibold text-foreground">Rate your experience</Text>
       <RatingStars value={rating} onChange={setRating} />
-      <TextInput
+      <Input
         value={comment}
         onChangeText={setComment}
         placeholder="Share optional feedback..."

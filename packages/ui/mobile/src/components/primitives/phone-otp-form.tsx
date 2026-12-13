@@ -1,5 +1,6 @@
+import { LinkButton } from 'heroui-native';
 import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { Button } from 'heroui-native/button';
 import { OtpInput } from './otp-input';
 import { PhoneField } from './phone-field';
@@ -10,6 +11,9 @@ export interface PhoneOtpFormProps {
   isSubmitting?: boolean;
 }
 
+/**
+ * @deprecated Use `PhoneLoginScreen` from `@org/ui-mobile` instead.
+ */
 export function PhoneOtpForm({ onSendOtp, onVerifyOtp, isSubmitting = false }: PhoneOtpFormProps) {
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
@@ -56,18 +60,22 @@ export function PhoneOtpForm({ onSendOtp, onVerifyOtp, isSubmitting = false }: P
         <View className="gap-2">
           <OtpInput value={code} onChangeText={setCode} />
           <View className="flex-row items-center justify-between pt-1">
-            <Pressable
-              disabled={isSubmitting}
+            <LinkButton
+              isDisabled={isSubmitting}
               onPress={() => {
                 setOtpSent(false);
                 setCode('');
               }}
             >
-              <Text className="text-xs font-semibold text-accent">Change number</Text>
-            </Pressable>
-            <Pressable disabled={isSubmitting} onPress={() => void handleSendOtp()}>
-              <Text className="text-xs font-semibold text-accent">Resend OTP</Text>
-            </Pressable>
+              <LinkButton.Label className="text-xs font-semibold text-accent">
+                Change number
+              </LinkButton.Label>
+            </LinkButton>
+            <LinkButton isDisabled={isSubmitting} onPress={() => void handleSendOtp()}>
+              <LinkButton.Label className="text-xs font-semibold text-accent">
+                Resend OTP
+              </LinkButton.Label>
+            </LinkButton>
           </View>
         </View>
       ) : null}

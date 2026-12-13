@@ -1,5 +1,6 @@
+import { Input } from 'heroui-native';
 import { useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { MERCHANT_BUSINESS_TYPES, type MerchantBusinessType } from '@org/constants';
 import { Button } from 'heroui-native/button';
 import { SelectField } from '../primitives/select-field';
@@ -27,7 +28,7 @@ export function BusinessForm({ initialValues, onSubmit, isSubmitting = false }: 
     <View className="gap-3">
       <View className="gap-1">
         <Text className="text-xs font-medium text-muted">Owner Name</Text>
-        <TextInput
+        <Input
           value={ownerName}
           onChangeText={setOwnerName}
           placeholder="Owner full name"
@@ -36,7 +37,7 @@ export function BusinessForm({ initialValues, onSubmit, isSubmitting = false }: 
       </View>
       <View className="gap-1">
         <Text className="text-xs font-medium text-muted">Business Name</Text>
-        <TextInput
+        <Input
           value={businessName}
           onChangeText={setBusinessName}
           placeholder="Business name"

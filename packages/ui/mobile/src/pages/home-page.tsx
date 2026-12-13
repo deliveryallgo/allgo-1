@@ -2,6 +2,7 @@ import { ScrollView, Text, View } from 'react-native';
 import { Button } from 'heroui-native/button';
 import { AppEmptyState } from '../components/app-empty-state';
 import { MobileThemeSwitch } from '../components/theme-switch';
+import { mobileAppName } from '../lib/app-name';
 
 export interface MobileHomeQuickAction {
   id: string;
@@ -24,7 +25,7 @@ export interface MobileHomePageProps {
  * Shared mobile home shell composed from reusable @org/ui-mobile building blocks.
  */
 export function MobileHomePage({
-  title = 'AllGo',
+  title = mobileAppName,
   subtitle,
   actionLabel = 'Get Started',
   onAction,

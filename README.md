@@ -58,6 +58,16 @@ pnpm e2e                  # Run Playwright E2E suites (tools/e2e/*)
 pnpm build                # Build API and all web apps
 ```
 
+### Mobile API connection
+
+The mobile apps append `/api` to `EXPO_PUBLIC_API_URL`, so configure the API
+origin only (for example, `http://localhost:3000`), without `/api` or `/v1`.
+Start the API with `pnpm dev:api` in a separate terminal. For a physical phone,
+use the computer's LAN IP instead of `localhost`; Android emulators can use
+`http://10.0.2.2:3000`, while iOS simulators can use `http://localhost:3000`.
+The configured backend must be running and reachable. A hosted `503 Service
+Suspended` response must be resolved by resuming or redeploying that service.
+
 ## Documentation Index
 
 - **[Architecture & Workspace Map](docs/architecture.md)** — Nx project graph, shared libraries (`libs/*`, `packages/*`), environment config, and domain engines.

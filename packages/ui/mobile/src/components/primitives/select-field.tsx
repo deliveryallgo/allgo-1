@@ -1,5 +1,7 @@
+import { PressableFeedback } from 'heroui-native';
 import { useState } from 'react';
-import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
+import { BottomSheet } from './bottom-sheet';
 
 export interface SelectOption<T extends string = string> {
   label: string;
@@ -27,7 +29,7 @@ export function SelectField<T extends string = string>({
   return (
     <View className="gap-1.5">
       <Text className="text-xs font-medium text-muted">{label}</Text>
-      <Pressable
+      <PressableFeedback
         onPress={() => setOpen(true)}
         accessibilityRole="button"
         accessibilityLabel={label}
@@ -36,40 +38,34 @@ export function SelectField<T extends string = string>({
         <Text className={`text-sm ${selected ? 'text-foreground' : 'text-muted'}`}>
           {selected ? selected.label : placeholder}
         </Text>
-      </Pressable>
+      </PressableFeedback>
 
-      <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
-        <Pressable
-          onPress={() => setOpen(false)}
-          className="flex-1 justify-end bg-black/50"
-        >
-          <View className="border-border max-h-96 rounded-t-3xl border-t bg-background p-4">
-            <Text className="mb-3 text-base font-semibold text-foreground">{label}</Text>
-            <ScrollView>
-              <View className="gap-2">
-                {options.map((option) => (
-                  <Pressable
-                    key={option.value}
-                    onPress={() => {
-                      onChange(option.value);
-                      setOpen(false);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={option.label}
-                    className={`min-h-11 justify-center rounded-xl border px-3 py-2.5 ${
-                      option.value === value
-                        ? 'border-accent bg-accent/10'
-                        : 'border-border bg-surface'
-                    }`}
-                  >
-                    <Text className="text-sm font-medium text-foreground">{option.label}</Text>
-                  </Pressable>
-                ))}
-              </View>
-            </ScrollView>
-          </View>
-        </Pressable>
-      </Modal>
+      <BottomSheet visible={open} title={label} onClose={() => setOpen(false)}>
+        <View className="max-h-96">
+          <ScrollView>
+            <View className="gap-2">
+              {options.map((option) => (
+                <PressableFeedback
+                  key={option.value}
+                  onPress={() => {
+                    onChange(option.value);
+                    setOpen(false);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={option.label}
+                  className={`min-h-11 justify-center rounded-xl border px-3 py-2.5 ${
+                    option.value === value
+                      ? 'border-accent bg-accent/10'
+                      : 'border-border bg-surface'
+                  }`}
+                >
+                  <Text className="text-sm font-medium text-foreground">{option.label}</Text>
+                </PressableFeedback>
+              ))}
+            </View>
+          </ScrollView>
+        </View>
+      </BottomSheet>
     </View>
   );
 }

@@ -1,4 +1,5 @@
-import { Pressable, Text, View } from 'react-native';
+import { PressableFeedback } from 'heroui-native';
+import { Text, View } from 'react-native';
 
 export interface NotificationItemData {
   id: string;
@@ -15,7 +16,7 @@ export interface NotificationItemProps {
 
 export function NotificationItem({ item, onPress }: NotificationItemProps) {
   return (
-    <Pressable
+    <PressableFeedback
       onPress={() => onPress?.(item.id)}
       accessibilityRole="button"
       accessibilityLabel={item.title}
@@ -28,6 +29,6 @@ export function NotificationItem({ item, onPress }: NotificationItemProps) {
         {!item.isRead ? <View className="h-2 w-2 rounded-full bg-accent" /> : null}
       </View>
       <Text className="text-xs text-muted">{item.body}</Text>
-    </Pressable>
+    </PressableFeedback>
   );
 }

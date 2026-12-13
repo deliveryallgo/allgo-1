@@ -1,4 +1,5 @@
-import { Pressable, Text, View } from 'react-native';
+import { PressableFeedback } from 'heroui-native';
+import { Text, View } from 'react-native';
 import type { AddressPickerProps } from '@org/app-core';
 import { Button } from 'heroui-native/button';
 import { AppEmptyState } from './app-empty-state';
@@ -26,7 +27,7 @@ export function AddressPicker({ addresses, selectedId, onSelect, onAddNew }: Add
           {addresses.map((address) => {
             const isSelected = address.id === selectedId;
             return (
-              <Pressable
+              <PressableFeedback
                 key={address.id}
                 onPress={() => onSelect(address.id)}
                 className={`rounded-xl border p-3.5 ${
@@ -42,7 +43,7 @@ export function AddressPicker({ addresses, selectedId, onSelect, onAddNew }: Add
                 <Text className="mt-1 text-xs text-muted">
                   {address.addressLine1}, {address.city}
                 </Text>
-              </Pressable>
+              </PressableFeedback>
             );
           })}
           {onAddNew ? (

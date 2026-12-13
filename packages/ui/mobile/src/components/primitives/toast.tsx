@@ -1,66 +1,109 @@
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react-native';
+import {
+  Alert02Icon,
+  AlertCircleIcon,
+  CheckmarkCircle02Icon,
+  InformationCircleIcon,
+} from '@hugeicons/core-free-icons';
+import { Toast, useThemeColor, useToast as useHeroUIToast } from 'heroui-native';
+import { useCallback, useMemo, type ReactNode } from 'react';
+
+export { Toast };
 
 export type ToastTone = 'info' | 'success' | 'warning' | 'danger';
+export type ToastVariant = 'default' | 'accent' | 'success' | 'warning' | 'danger';
 
 export interface ToastMessage {
   id: string;
   title: string;
   description?: string;
   tone?: ToastTone;
+  icon?: ReactNode | null;
+  duration?: number | 'persistent';
+  placement?: 'top' | 'bottom';
+  actionLabel?: string;
+  onActionPress?: Parameters<ReturnType<typeof useHeroUIToast>['toast']['show']>[0] extends infer T
+    ? T extends { onActionPress?: infer F }
+      ? F
+      : never
+    : never;
 }
 
-interface ToastContextValue {
-  showToast: (toast: Omit<ToastMessage, 'id'>) => void;
+const TONE_TO_VARIANT: Record<ToastTone, ToastVariant> = {
+  info: 'default',
+  success: 'success',
+  warning: 'warning',
+  danger: 'danger',
+};
+
+const TONE_ICON: Record<ToastTone, IconSvgElement> = {
+  info: InformationCircleIcon,
+  success: CheckmarkCircle02Icon,
+  warning: Alert02Icon,
+  danger: AlertCircleIcon,
+};
+
+function ToastToneIcon({ tone }: { tone: ToastTone }) {
+  const [accent, success, warning, danger] = useThemeColor([
+    'accent',
+    'success',
+    'warning',
+    'danger',
+  ]);
+
+  const colorMap: Record<ToastTone, string> = {
+    info: accent,
+    success,
+    warning,
+    danger,
+  };
+
+  return <HugeiconsIcon icon={TONE_ICON[tone]} size={20} color={colorMap[tone]} />;
 }
 
-const ToastContext = createContext<ToastContextValue>({
-  showToast: () => undefined,
-});
-
+/**
+ * @deprecated HeroUINativeProvider inside MobileProviders already provides ToastProvider.
+ * Kept as a pass-through for backwards compatibility.
+ */
 export function ToastHost({ children }: { children: ReactNode }) {
-  const [toasts, setToasts] = useState<ToastMessage[]>([]);
-
-  const showToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setToasts((prev) => [...prev, { ...toast, id }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3500);
-  }, []);
-
-  return (
-    <ToastContext.Provider value={{ showToast }}>
-      <View className="flex-1">
-        {children}
-        {toasts.length > 0 ? (
-          <View pointerEvents="box-none" className="absolute right-4 bottom-8 left-4 gap-2">
-            {toasts.map((t) => (
-              <Pressable
-                key={t.id}
-                onPress={() => setToasts((prev) => prev.filter((item) => item.id !== t.id))}
-                accessibilityRole="alert"
-                className={`rounded-2xl border p-3.5 shadow-sm ${
-                  t.tone === 'danger'
-                    ? 'border-danger/40 bg-danger/10'
-                    : t.tone === 'success'
-                      ? 'border-success/40 bg-success/10'
-                      : 'border-border bg-surface'
-                }`}
-              >
-                <Text className="text-sm font-semibold text-foreground">{t.title}</Text>
-                {t.description ? (
-                  <Text className="mt-0.5 text-xs text-muted">{t.description}</Text>
-                ) : null}
-              </Pressable>
-            ))}
-          </View>
-        ) : null}
-      </View>
-    </ToastContext.Provider>
-  );
+  return <>{children}</>;
 }
 
+/**
+ * Wrapper around HeroUI Native `useToast` that preserves `showToast` for existing
+ * mobile callers while exposing `toast` and `isToastVisible` directly.
+ */
 export function useToast() {
-  return useContext(ToastContext);
+  const { toast, isToastVisible } = useHeroUIToast();
+
+  const showToast = useCallback(
+    (message: Omit<ToastMessage, 'id'>) => {
+      const tone: ToastTone = message.tone ?? 'info';
+      const icon =
+        message.icon === null
+          ? undefined
+          : (message.icon ?? <ToastToneIcon tone={tone} />);
+
+      return toast.show({
+        variant: TONE_TO_VARIANT[tone],
+        label: message.title,
+        description: message.description,
+        icon,
+        duration: message.duration,
+        placement: message.placement,
+        actionLabel: message.actionLabel,
+        onActionPress: message.onActionPress,
+      });
+    },
+    [toast],
+  );
+
+  return useMemo(
+    () => ({
+      toast,
+      isToastVisible,
+      showToast,
+    }),
+    [toast, isToastVisible, showToast],
+  );
 }

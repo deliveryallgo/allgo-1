@@ -1,4 +1,5 @@
-import { Pressable, Text, View } from 'react-native';
+import { PressableFeedback } from 'heroui-native';
+import { Text, View } from 'react-native';
 
 export interface SegmentedOption<T extends string> {
   value: T;
@@ -21,7 +22,7 @@ export function SegmentedControl<T extends string>({
       {options.map((option) => {
         const selected = option.value === value;
         return (
-          <Pressable
+          <PressableFeedback
             key={option.value}
             onPress={() => onChange(option.value)}
             accessibilityRole="button"
@@ -36,7 +37,7 @@ export function SegmentedControl<T extends string>({
             >
               {option.label}
             </Text>
-          </Pressable>
+          </PressableFeedback>
         );
       })}
     </View>

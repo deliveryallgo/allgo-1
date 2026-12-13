@@ -1,5 +1,6 @@
+import { Input } from 'heroui-native';
 import { useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { Button } from 'heroui-native/button';
 
 export interface StockAdjusterProps {
@@ -49,7 +50,7 @@ export function StockAdjuster({
         >
           +1
         </Button>
-        <TextInput
+        <Input
           value={reason}
           onChangeText={setReason}
           placeholder="Reason"

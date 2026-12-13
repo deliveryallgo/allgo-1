@@ -1,5 +1,6 @@
+import { Input } from 'heroui-native';
 import { useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { Button } from 'heroui-native/button';
 import { SelectField } from '../primitives/select-field';
 
@@ -30,7 +31,7 @@ export function ItemForm({ initialValues, onSubmit, isSubmitting = false }: Item
     <View className="gap-3">
       <View className="gap-1">
         <Text className="text-xs font-medium text-muted">Item Name</Text>
-        <TextInput
+        <Input
           value={name}
           onChangeText={setName}
           placeholder="Masala Dosa"
@@ -38,14 +39,14 @@ export function ItemForm({ initialValues, onSubmit, isSubmitting = false }: Item
         />
       </View>
       <View className="flex-row gap-2">
-        <TextInput
+        <Input
           value={price}
           onChangeText={setPrice}
           keyboardType="numeric"
           placeholder="Price (INR)"
           className="border-border min-h-11 flex-1 rounded-xl border bg-surface px-3 text-sm text-foreground"
         />
-        <TextInput
+        <Input
           value={stockQuantity}
           onChangeText={setStockQuantity}
           keyboardType="numeric"
@@ -64,7 +65,7 @@ export function ItemForm({ initialValues, onSubmit, isSubmitting = false }: Item
           { label: 'Product', value: 'product' },
         ]}
       />
-      <TextInput
+      <Input
         value={description}
         onChangeText={setDescription}
         placeholder="Description (optional)"

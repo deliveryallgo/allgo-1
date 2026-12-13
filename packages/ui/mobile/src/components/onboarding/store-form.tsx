@@ -1,5 +1,6 @@
+import { Input } from 'heroui-native';
 import { useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { Text, View } from 'react-native';
 import {
   detectCurrentLocation,
   resolveCoordinatesFromAddress,
@@ -99,7 +100,7 @@ export function StoreForm({ initialValues, onSubmit, isSubmitting = false }: Sto
     <View className="gap-3">
       <View className="gap-1">
         <Text className="text-xs font-medium text-muted">Store Name</Text>
-        <TextInput
+        <Input
           value={storeName}
           onChangeText={setStoreName}
           placeholder="Store branch name"
@@ -116,7 +117,7 @@ export function StoreForm({ initialValues, onSubmit, isSubmitting = false }: Sto
 
       <View className="gap-1">
         <Text className="text-xs font-medium text-muted">Address</Text>
-        <TextInput
+        <Input
           value={addressLine1}
           onChangeText={(val) => {
             setAddressLine1(val);
@@ -127,7 +128,7 @@ export function StoreForm({ initialValues, onSubmit, isSubmitting = false }: Sto
         />
       </View>
       <View className="flex-row gap-2">
-        <TextInput
+        <Input
           value={city}
           onChangeText={(val) => {
             setCity(val);
@@ -136,7 +137,7 @@ export function StoreForm({ initialValues, onSubmit, isSubmitting = false }: Sto
           placeholder="City"
           className="border-border min-h-11 flex-1 rounded-xl border bg-surface px-3 text-sm text-foreground"
         />
-        <TextInput
+        <Input
           value={stateName}
           onChangeText={(val) => {
             setStateName(val);
@@ -147,13 +148,13 @@ export function StoreForm({ initialValues, onSubmit, isSubmitting = false }: Sto
         />
       </View>
       <View className="flex-row gap-2">
-        <TextInput
+        <Input
           value={postalCode}
           onChangeText={setPostalCode}
           placeholder="Postal code"
           className="border-border min-h-11 flex-1 rounded-xl border bg-surface px-3 text-sm text-foreground"
         />
-        <TextInput
+        <Input
           value={serviceRadiusKm}
           onChangeText={setServiceRadiusKm}
           placeholder="Radius (km)"

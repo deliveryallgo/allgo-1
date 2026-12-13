@@ -1,4 +1,5 @@
-import { Pressable, Text, View } from 'react-native';
+import { PressableFeedback } from 'heroui-native';
+import { Text, View } from 'react-native';
 import type { CartLineItemProps } from '@org/app-core';
 import { formatCurrency } from '@org/utils';
 
@@ -24,34 +25,34 @@ export function CartLineItem({ item, onUpdateQuantity, onRemove }: CartLineItemP
 
       <View className="flex-row items-center gap-2">
         <View className="flex-row items-center gap-1 rounded-full border border-accent/25 bg-accent/10 p-1">
-          <Pressable
+          <PressableFeedback
             accessibilityRole="button"
             accessibilityLabel={`Decrease ${item.name} quantity`}
             onPress={() => onUpdateQuantity(Math.max(1, item.quantity - 1))}
             className="h-6 w-6 items-center justify-center rounded-full bg-surface"
           >
             <Text className="text-sm font-bold text-accent">−</Text>
-          </Pressable>
+          </PressableFeedback>
           <Text className="min-w-6 text-center text-xs font-extrabold text-foreground">
             {item.quantity}
           </Text>
-          <Pressable
+          <PressableFeedback
             accessibilityRole="button"
             accessibilityLabel={`Increase ${item.name} quantity`}
             onPress={() => onUpdateQuantity(item.quantity + 1)}
             className="h-6 w-6 items-center justify-center rounded-full bg-accent"
           >
             <Text className="text-sm font-bold text-white">+</Text>
-          </Pressable>
+          </PressableFeedback>
         </View>
-        <Pressable
+        <PressableFeedback
           accessibilityRole="button"
           accessibilityLabel={`Remove ${item.name}`}
           onPress={onRemove}
           className="rounded-full bg-danger/10 px-2.5 py-1"
         >
           <Text className="text-[11px] font-semibold text-danger">Remove</Text>
-        </Pressable>
+        </PressableFeedback>
       </View>
     </View>
   );
