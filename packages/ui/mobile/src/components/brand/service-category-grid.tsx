@@ -1,9 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useThemeColor, Typography } from 'heroui-native';
+import { Button, Card, useThemeColor } from 'heroui-native';
 import type { ComponentProps } from 'react';
 import { View } from 'react-native';
-import { Card } from 'heroui-native';
-import { Button } from 'heroui-native/button';
 
 type IconName = ComponentProps<typeof MaterialCommunityIcons>['name'];
 
