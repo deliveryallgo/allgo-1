@@ -27,7 +27,7 @@ interface ParcelDetail {
   driver?: { name: string; latitude: number | null; longitude: number | null } | null;
 }
 
-const CANCELLABLE_PARCEL_STATUSES = ['pending_assignment', 'offered', 'accepted'];
+const CANCELLABLE_PARCEL_STATUSES = new Set(['pending_assignment', 'offered', 'accepted']);
 
 export default function ParcelTrackingScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -165,7 +165,7 @@ export default function ParcelTrackingScreen() {
               {parcel.currency} {parcel.feeAmount ?? '—'}
             </Text>
           </View>
-          {CANCELLABLE_PARCEL_STATUSES.includes(parcel.status) ? (
+          {CANCELLABLE_PARCEL_STATUSES.has(parcel.status) ? (
             <Button
               variant="danger"
               className="rounded-full"

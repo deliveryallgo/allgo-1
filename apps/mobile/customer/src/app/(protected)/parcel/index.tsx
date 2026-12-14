@@ -101,13 +101,14 @@ export default function CustomerParcelScreen() {
     }
     let active = true;
     const timer = setTimeout(() => {
-      void searchCustomerAddresses(trimmed)
-        .then((items) => {
+      void (async () => {
+        try {
+          const items = await searchCustomerAddresses(trimmed);
           if (active) setPickupSuggestions(items.slice(0, 4));
-        })
-        .catch(() => {
+        } catch {
           if (active) setPickupSuggestions([]);
-        });
+        }
+      })();
     }, 350);
     return () => {
       active = false;
@@ -123,13 +124,14 @@ export default function CustomerParcelScreen() {
     }
     let active = true;
     const timer = setTimeout(() => {
-      void searchCustomerAddresses(trimmed)
-        .then((items) => {
+      void (async () => {
+        try {
+          const items = await searchCustomerAddresses(trimmed);
           if (active) setDropoffSuggestions(items.slice(0, 4));
-        })
-        .catch(() => {
+        } catch {
           if (active) setDropoffSuggestions([]);
-        });
+        }
+      })();
     }, 350);
     return () => {
       active = false;
