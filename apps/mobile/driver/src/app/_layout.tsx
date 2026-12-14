@@ -1,10 +1,11 @@
 import '../../global.css';
 import { useEffect } from 'react';
-import { Text, View } from 'react-native';
+import { ActivityIndicator, Text, View } from 'react-native';
 import { router, SplashScreen, Stack } from 'expo-router';
 import { Button } from 'heroui-native';
-import { MobileProviders, useMobileStackScreenOptions } from '@org/ui-mobile';
+import { MobileProviders, mobileAppName, useMobileStackScreenOptions } from '@org/ui-mobile';
 import { SessionProvider, useSession } from '../store/session';
+import SessionExpiredScreen from './(auth)/session-expired';
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
@@ -22,8 +23,15 @@ function SplashScreenController() {
 
 function DriverNavigator() {
   const stackScreenOptions = useMobileStackScreenOptions();
-  const { identity, isLoading, bootError, bootstrap, crashRecoveryRoute, clearCrashRecoveryRoute } =
-    useSession();
+  const {
+    identity,
+    isLoading,
+    bootError,
+    sessionExpired,
+    bootstrap,
+    crashRecoveryRoute,
+    clearCrashRecoveryRoute,
+  } = useSession();
 
   useEffect(() => {
     if (!isLoading && identity && crashRecoveryRoute) {
@@ -32,6 +40,19 @@ function DriverNavigator() {
       router.push(target as never);
     }
   }, [clearCrashRecoveryRoute, crashRecoveryRoute, identity, isLoading]);
+
+  if (isLoading) {
+    return (
+      <View className="flex-1 items-center justify-center gap-3 bg-background p-6">
+        <ActivityIndicator size="large" />
+        <Text className="text-sm font-medium text-muted">{mobileAppName}</Text>
+      </View>
+    );
+  }
+
+  if (sessionExpired && !identity) {
+    return <SessionExpiredScreen />;
+  }
 
   if (!isLoading && bootError && !identity) {
     return (
