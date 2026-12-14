@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import { Button, Chip } from 'heroui-native';
 import { AppEmptyState, BrandHeader, NotificationList, useLivePolling, useToast } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../lib/auth';
@@ -10,24 +11,38 @@ interface NotificationRecord {
   body: string;
   createdAt: string;
   isRead: boolean;
+  type?: string;
+  orderId?: string;
+  data?: {
+    orderId?: string;
+    productId?: string;
+    itemId?: string;
+    ticketId?: string;
+    type?: string;
+  };
 }
 
 export default function MerchantNotificationsScreen() {
+  const router = useRouter();
   const { showToast } = useToast();
   const [items, setItems] = useState<NotificationRecord[]>([]);
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
   const [markingAll, setMarkingAll] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadNotifications = useCallback(async () => {
     try {
+      setLoadError(null);
       const list = await mobileMerchantApi.request<NotificationRecord[]>('/notifications');
       setItems(list);
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load notifications';
+      setLoadError(msg);
       showToast({
         title: 'Notifications unavailable',
-        description: err instanceof Error ? err.message : 'Unable to load notifications',
+        description: msg,
         tone: 'danger',
       });
     }
@@ -121,7 +136,24 @@ export default function MerchantNotificationsScreen() {
           </Button>
         ) : null}
       </View>
-      {items.length === 0 ? (
+      {loadError ? (
+        <AppEmptyState
+          title="Could not load notifications"
+          description={loadError}
+          action={
+            <Button
+              size="sm"
+              variant="secondary"
+              onPress={() => {
+                setLoading(true);
+                void loadNotifications().finally(() => setLoading(false));
+              }}
+            >
+              <Button.Label>Retry</Button.Label>
+            </Button>
+          }
+        />
+      ) : items.length === 0 ? (
         <AppEmptyState
           title="All caught up"
           description="Order alerts, payout updates, and store notifications will appear here."
@@ -140,12 +172,37 @@ export default function MerchantNotificationsScreen() {
         <NotificationList
           items={filteredItems as never}
           onPressItem={(id: string) => {
+            const target = items.find((n) => n.id === id);
+            const data = target?.data;
+            const orderId = data?.orderId ?? target?.orderId;
+            const productId = data?.productId ?? data?.itemId;
+            const ticketId = data?.ticketId;
+            const notifType = (data?.type ?? target?.type ?? '').toLowerCase();
+
             void (async () => {
               try {
                 await mobileMerchantApi.request(`/notifications/${id}/read`, { method: 'PATCH' });
                 setItems((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
               } catch {
                 // ignore transient read-mark errors
+              }
+
+              if (orderId) {
+                router.push(`/orders/${orderId}`);
+              } else if (productId) {
+                router.push(`/products/${productId}`);
+              } else if (ticketId) {
+                router.push(`/support/tickets/${ticketId}`);
+              } else if (notifType.includes('payment') || notifType.includes('earnings')) {
+                router.push('/earnings');
+              } else if (notifType.includes('inventory') || notifType.includes('low_stock')) {
+                router.push('/inventory');
+              } else if (notifType.includes('verification') || notifType.includes('store')) {
+                router.push('/(protected)/(tabs)/store');
+              } else if (notifType.includes('offer') || notifType.includes('promo')) {
+                router.push('/offers');
+              } else if (notifType.includes('support')) {
+                router.push('/support');
               }
             })();
           }}

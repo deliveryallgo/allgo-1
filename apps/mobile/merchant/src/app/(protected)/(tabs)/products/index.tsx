@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { Button } from 'heroui-native';
 import { AppEmptyState, ItemForm, MerchantItemRow, SearchBar, useToast } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../../lib/auth';
 import { useSession } from '../../../../store/session';
@@ -28,9 +29,11 @@ export default function MerchantProductsScreen() {
     'all',
   );
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadItems = useCallback(async () => {
     try {
+      setLoadError(null);
       let sid = storeId;
       if (!sid) {
         const me = identity ?? (await refreshIdentity());
@@ -58,9 +61,11 @@ export default function MerchantProductsScreen() {
       );
       setItems(list);
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to fetch items';
+      setLoadError(msg);
       showToast({
         title: 'Failed to load catalog',
-        description: err instanceof Error ? err.message : 'Unable to fetch items',
+        description: msg,
         tone: 'danger',
       });
     }
@@ -146,7 +151,24 @@ export default function MerchantProductsScreen() {
         })}
       </View>
 
-      {filteredItems.length === 0 ? (
+      {loadError ? (
+        <AppEmptyState
+          title="Could not load catalog"
+          description={loadError}
+          action={
+            <Button
+              size="sm"
+              variant="secondary"
+              onPress={() => {
+                setLoading(true);
+                void loadItems().finally(() => setLoading(false));
+              }}
+            >
+              <Button.Label>Retry</Button.Label>
+            </Button>
+          }
+        />
+      ) : filteredItems.length === 0 ? (
         <AppEmptyState
           title={items.length === 0 ? 'No items yet' : 'No matching items'}
           description={

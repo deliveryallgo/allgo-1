@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, ScrollView, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Button, Card, Input, Switch } from 'heroui-native';
 import { AppEmptyState, BrandHeader, MoneyText, useToast } from '@org/ui-mobile';
@@ -12,6 +12,12 @@ interface ProductVariant {
   price?: string | number | null;
 }
 
+interface ProductImage {
+  id?: string;
+  url: string;
+  altText?: string | null;
+}
+
 interface ProductDetail {
   id: string;
   name: string;
@@ -19,7 +25,19 @@ interface ProductDetail {
   basePrice?: string | number | null;
   pricePaise?: number | null;
   isAvailable?: boolean;
+  images?: ProductImage[];
   variants?: ProductVariant[];
+}
+
+function isValidHttpsUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed.startsWith('https://')) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
 }
 
 export default function MerchantProductDetailScreen() {
@@ -38,6 +56,10 @@ export default function MerchantProductDetailScreen() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [addingVariant, setAddingVariant] = useState(false);
+  const [imageUrl, setImageUrl] = useState('');
+  const [imageAltText, setImageAltText] = useState('');
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [imageError, setImageError] = useState<string | null>(null);
 
   const loadProduct = useCallback(async () => {
     if (!productId) return;
@@ -153,6 +175,47 @@ export default function MerchantProductDetailScreen() {
     }
   };
 
+  // Native gallery picking requires `expo-image-picker`, which is not installed in this app.
+  const handleAddImage = async () => {
+    if (!productId) return;
+    const trimmedUrl = imageUrl.trim();
+    if (!isValidHttpsUrl(trimmedUrl)) {
+      setImageError('Please enter a valid https:// image URL.');
+      return;
+    }
+    setImageError(null);
+    setUploadingImage(true);
+    try {
+      const created = await mobileMerchantApi.request<ProductImage>(
+        `/catalog/items/${productId}/images`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            url: trimmedUrl,
+            altText: imageAltText.trim() || item?.name || undefined,
+          }),
+        },
+      );
+      setItem((prev) =>
+        prev ? { ...prev, images: [...(prev.images ?? []), created] } : prev,
+      );
+      setImageUrl('');
+      setImageAltText('');
+      await loadProduct();
+      showToast({ title: 'Product image added', tone: 'success' });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to add image';
+      setImageError(message);
+      showToast({
+        title: 'Image upload failed',
+        description: message,
+        tone: 'danger',
+      });
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
   if (loading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
@@ -221,6 +284,66 @@ export default function MerchantProductDetailScreen() {
               <Button.Label>Delete</Button.Label>
             </Button>
           </View>
+        </View>
+      </Card>
+
+      <Card className="rounded-3xl border border-border bg-surface p-4">
+        <View className="gap-3">
+          <Text className="text-base font-bold text-foreground">Product Images</Text>
+          {(item.images ?? []).length > 0 ? (
+            <View className="flex-row flex-wrap gap-2">
+              {(item.images ?? []).map((img, idx) => (
+                <Image
+                  key={img.id ?? `${img.url}-${idx}`}
+                  source={{ uri: img.url }}
+                  accessibilityLabel={img.altText ?? item.name}
+                  className="h-20 w-20 rounded-2xl border border-border bg-background"
+                  resizeMode="cover"
+                />
+              ))}
+            </View>
+          ) : (
+            <Text className="text-xs text-muted">No product images yet.</Text>
+          )}
+          <Input
+            value={imageUrl}
+            onChangeText={(text) => {
+              setImageUrl(text);
+              if (imageError) setImageError(null);
+            }}
+            placeholder="https://example.com/product.jpg"
+            autoCapitalize="none"
+            keyboardType="url"
+          />
+          <Input
+            value={imageAltText}
+            onChangeText={setImageAltText}
+            placeholder="Alt text (optional)"
+          />
+          {isValidHttpsUrl(imageUrl) ? (
+            <Image
+              source={{ uri: imageUrl.trim() }}
+              accessibilityLabel={imageAltText.trim() || 'New product image preview'}
+              className="h-36 w-full rounded-2xl border border-border bg-background"
+              resizeMode="cover"
+            />
+          ) : null}
+          {imageError ? (
+            <View className="flex-row items-center justify-between gap-2 rounded-2xl border border-danger/40 bg-danger/10 px-3 py-2">
+              <Text className="flex-1 text-xs text-danger">{imageError}</Text>
+              <Button size="sm" variant="secondary" onPress={handleAddImage} isDisabled={uploadingImage}>
+                <Button.Label>Retry</Button.Label>
+              </Button>
+            </View>
+          ) : null}
+          <Button
+            size="sm"
+            className="rounded-full"
+            isDisabled={uploadingImage || !imageUrl.trim()}
+            onPress={handleAddImage}
+          >
+            <Button.Label>{uploadingImage ? 'Adding...' : 'Add Image'}</Button.Label>
+          </Button>
         </View>
       </Card>
 
