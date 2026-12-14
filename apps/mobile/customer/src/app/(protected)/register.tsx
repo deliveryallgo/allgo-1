@@ -1,13 +1,18 @@
-import { Input } from 'heroui-native';
-import { useEffect, useState } from 'react';
+import { Input, PressableFeedback } from 'heroui-native';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { ApiClientError } from '@org/api-client';
+import { getCurrentDevicePosition, isValidGeoPoint } from '@org/app-core';
 import { resolveIdentityRoute, type IdentityRouteState } from '@org/auth/client';
 import { useToast, VerificationStatusBanner } from '@org/ui-mobile';
 import { Button } from 'heroui-native/button';
 import { mobileCustomerApi } from '../../lib/auth';
-import { searchCustomerAddresses } from '../../lib/geocoder';
+import {
+  reverseCustomerAddress,
+  searchCustomerAddresses,
+  type CustomerGeocodedLocation,
+} from '../../lib/geocoder';
 import { useSession } from '../../store/session';
 
 export default function CustomerRegisterScreen() {
@@ -25,6 +30,15 @@ export default function CustomerRegisterScreen() {
   const [city, setCity] = useState('');
   const [stateName, setStateName] = useState('');
   const [postalCode, setPostalCode] = useState('');
+  const [selectedCoords, setSelectedCoords] = useState<{
+    latitude: number;
+    longitude: number;
+  } | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [suggestions, setSuggestions] = useState<CustomerGeocodedLocation[]>([]);
+  const [searchingSuggestions, setSearchingSuggestions] = useState(false);
+  const [suggestionError, setSuggestionError] = useState<string | null>(null);
+  const skipNextSearchRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -63,6 +77,107 @@ export default function CustomerRegisterScreen() {
       active = false;
     };
   }, [router]);
+
+  useEffect(() => {
+    if (skipNextSearchRef.current) {
+      skipNextSearchRef.current = false;
+      return;
+    }
+    const trimmed = addressLine1.trim();
+    if (trimmed.length < 2) {
+      setSuggestions([]);
+      setSuggestionError(null);
+      return;
+    }
+
+    let active = true;
+    const timer = setTimeout(() => {
+      void (async () => {
+        setSearchingSuggestions(true);
+        try {
+          const items = await searchCustomerAddresses(trimmed);
+          if (active) {
+            setSuggestions(items);
+            setSuggestionError(null);
+          }
+        } catch (err: unknown) {
+          if (active) {
+            setSuggestions([]);
+            setSuggestionError(
+              err instanceof Error ? err.message : 'Address search is currently unavailable.',
+            );
+          }
+        } finally {
+          if (active) setSearchingSuggestions(false);
+        }
+      })();
+    }, 350);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [addressLine1]);
+
+  const handleUseCurrentLocation = async () => {
+    setLocating(true);
+    setSuggestionError(null);
+    try {
+      const point = await getCurrentDevicePosition();
+      if (!point) {
+        showToast({
+          title: 'Location unavailable',
+          description: 'Allow location permission or search your address manually.',
+          tone: 'warning',
+        });
+        return;
+      }
+      const reversed = await reverseCustomerAddress(point.latitude, point.longitude);
+      if (reversed) {
+        skipNextSearchRef.current = true;
+        setAddressLine1(reversed.displayName);
+        setCity(reversed.city || '');
+        setStateName(reversed.state || '');
+        setPostalCode(reversed.postalCode || '');
+        setSelectedCoords(
+          isValidGeoPoint(reversed.latitude, reversed.longitude)
+            ? { latitude: reversed.latitude, longitude: reversed.longitude }
+            : { latitude: point.latitude, longitude: point.longitude },
+        );
+        setSuggestions([]);
+      } else {
+        setSelectedCoords({ latitude: point.latitude, longitude: point.longitude });
+        showToast({
+          title: 'Address not resolved',
+          description: 'Found your GPS coordinates. Please enter street, city, and postal code.',
+          tone: 'warning',
+        });
+      }
+    } catch (err) {
+      showToast({
+        title: 'Current location failed',
+        description: err instanceof Error ? err.message : 'Unable to detect current location',
+        tone: 'danger',
+      });
+    } finally {
+      setLocating(false);
+    }
+  };
+
+  const handleSelectSuggestion = (suggestion: CustomerGeocodedLocation) => {
+    skipNextSearchRef.current = true;
+    setAddressLine1(suggestion.displayName);
+    setCity(suggestion.city || '');
+    setStateName(suggestion.state || '');
+    setPostalCode(suggestion.postalCode || '');
+    setSelectedCoords(
+      isValidGeoPoint(suggestion.latitude, suggestion.longitude)
+        ? { latitude: suggestion.latitude, longitude: suggestion.longitude }
+        : null,
+    );
+    setSuggestions([]);
+    setSuggestionError(null);
+  };
 
   const handleSignOut = async () => {
     try {
@@ -121,32 +236,34 @@ export default function CustomerRegisterScreen() {
           setIsSubmitting(false);
           return;
         }
-        let lat = 0;
-        let lng = 0;
-        try {
-          const q = `${trimmedAddress}, ${city.trim()}, ${stateName.trim()}, ${postalCode.trim()}`;
-          const matches = await searchCustomerAddresses(q);
-          const first = matches[0];
-          if (
-            first &&
-            Number.isFinite(first.latitude) &&
-            Number.isFinite(first.longitude) &&
-            (first.latitude !== 0 || first.longitude !== 0)
-          ) {
-            lat = first.latitude;
-            lng = first.longitude;
+        let lat = selectedCoords?.latitude ?? 0;
+        let lng = selectedCoords?.longitude ?? 0;
+        if (lat === 0 && lng === 0) {
+          try {
+            const q = `${trimmedAddress}, ${city.trim()}, ${stateName.trim()}, ${postalCode.trim()}`;
+            const matches = await searchCustomerAddresses(q);
+            const first = matches[0];
+            if (
+              first &&
+              Number.isFinite(first.latitude) &&
+              Number.isFinite(first.longitude) &&
+              (first.latitude !== 0 || first.longitude !== 0)
+            ) {
+              lat = first.latitude;
+              lng = first.longitude;
+            }
+          } catch (geoErr) {
+            showToast({
+              title: 'Location Search Unavailable',
+              description:
+                geoErr instanceof Error
+                  ? geoErr.message
+                  : 'Licensed address lookup is unavailable. Please try again.',
+              tone: 'danger',
+            });
+            setIsSubmitting(false);
+            return;
           }
-        } catch (geoErr) {
-          showToast({
-            title: 'Location Search Unavailable',
-            description:
-              geoErr instanceof Error
-                ? geoErr.message
-                : 'Licensed address lookup is unavailable. Please try again.',
-            tone: 'danger',
-          });
-          setIsSubmitting(false);
-          return;
         }
         if (lat === 0 && lng === 0) {
           showToast({
@@ -260,15 +377,44 @@ export default function CustomerRegisterScreen() {
           />
         </View>
 
-        <View className="mt-2 gap-1">
-          <Text className="text-sm font-medium text-foreground">Default Address (Optional)</Text>
+        <View className="mt-2 gap-2">
+          <View className="flex-row items-center justify-between gap-2">
+            <Text className="text-sm font-medium text-foreground">Default Address (Optional)</Text>
+            <Button
+              size="sm"
+              variant="secondary"
+              onPress={() => void handleUseCurrentLocation()}
+              isDisabled={isSubmitting || locating}
+            >
+              <Button.Label>{locating ? 'Locating...' : 'Use Current Location'}</Button.Label>
+            </Button>
+          </View>
           <Input
             className="rounded-lg border border-border bg-surface px-3 py-2.5 text-foreground"
             placeholder="Street address"
             value={addressLine1}
-            onChangeText={setAddressLine1}
+            onChangeText={(value) => {
+              setAddressLine1(value);
+              setSelectedCoords(null);
+            }}
             editable={!isSubmitting}
           />
+          {searchingSuggestions ? (
+            <View className="flex-row items-center gap-2">
+              <ActivityIndicator size="small" />
+              <Text className="text-xs text-muted">Searching addresses...</Text>
+            </View>
+          ) : null}
+          {suggestionError ? <Text className="text-xs text-warning">{suggestionError}</Text> : null}
+          {suggestions.slice(0, 5).map((suggestion) => (
+            <PressableFeedback
+              key={suggestion.id}
+              onPress={() => handleSelectSuggestion(suggestion)}
+              className="rounded-xl border border-border bg-surface p-3"
+            >
+              <Text className="text-xs font-medium text-foreground">{suggestion.displayName}</Text>
+            </PressableFeedback>
+          ))}
         </View>
 
         {addressLine1.trim().length > 0 && (

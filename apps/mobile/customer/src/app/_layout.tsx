@@ -1,12 +1,13 @@
 import '../../global.css';
 import { useCallback, useEffect, useState } from 'react';
-import { Image, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Text, View } from 'react-native';
 import { router, SplashScreen, Stack } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { Button, PressableFeedback } from 'heroui-native';
 import { MobileProviders, mobileAppName, useMobileStackScreenOptions } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../lib/auth';
 import { SessionProvider, useSession } from '../store/session';
+import SessionExpiredScreen from './(auth)/session-expired';
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
@@ -30,8 +31,15 @@ function SplashScreenController() {
 
 function CustomerNavigator() {
   const stackScreenOptions = useMobileStackScreenOptions();
-  const { identity, isLoading, bootError, bootstrap, crashRecoveryRoute, clearCrashRecoveryRoute } =
-    useSession();
+  const {
+    identity,
+    isLoading,
+    sessionExpired,
+    bootError,
+    bootstrap,
+    crashRecoveryRoute,
+    clearCrashRecoveryRoute,
+  } = useSession();
   const [slides, setSlides] = useState<OnboardingSlide[]>([]);
   const [slideIndex, setSlideIndex] = useState(0);
   const [showingOnboarding, setShowingOnboarding] = useState(false);
@@ -137,7 +145,16 @@ function CustomerNavigator() {
     );
   }
 
-  if (!isLoading && bootError && !identity) {
+  if (isLoading) {
+    return (
+      <View className="flex-1 items-center justify-center gap-3 bg-background p-6">
+        <ActivityIndicator size="large" />
+        <Text className="text-sm font-medium text-muted">Loading {mobileAppName}...</Text>
+      </View>
+    );
+  }
+
+  if (bootError && !identity) {
     return (
       <View className="flex-1 items-center justify-center gap-3 bg-background p-6">
         <Text className="text-center text-base font-semibold text-foreground">
@@ -149,6 +166,10 @@ function CustomerNavigator() {
         </Button>
       </View>
     );
+  }
+
+  if (sessionExpired && !identity) {
+    return <SessionExpiredScreen />;
   }
 
   return (

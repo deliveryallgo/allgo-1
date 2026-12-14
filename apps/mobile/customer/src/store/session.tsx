@@ -40,6 +40,8 @@ interface SessionContextValue {
   identityJwt: string | null;
   refreshIdentityJwt: () => Promise<string | null>;
   isLoading: boolean;
+  sessionExpired: boolean;
+  clearSessionExpired: () => void;
   bootError: string | null;
   crashRecoveryRoute: string | null;
   clearCrashRecoveryRoute: () => void;
@@ -96,6 +98,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [identity, setIdentity] = useState<AuthenticatedIdentity | null>(null);
   const [identityJwt, setIdentityJwt] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
   const [crashRecoveryRoute, setCrashRecoveryRoute] = useState<string | null>(null);
   const refreshIdentityJwt = useCallback(async (): Promise<string | null> => {
@@ -136,6 +139,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setCrashRecoveryRoute(null);
   }, []);
 
+  const clearSessionExpired = useCallback(() => {
+    setSessionExpired(false);
+  }, []);
+
   const bootstrap = useCallback(async (): Promise<BootRouteResult> => {
     setIsLoading(true);
     setBootError(null);
@@ -162,22 +169,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       } else {
         setIdentity(result.identity);
         if (!result.identity) setIdentityJwt(null);
-        if (result.identity) void refreshIdentityJwt();
+        if (result.identity) {
+          setSessionExpired(false);
+          void refreshIdentityJwt();
+        }
         setCrashRecoveryRoute(result.crashRecoveryRoute);
         if (result.identity?.customerProfile) {
-          const installationId =
-            mobileCustomerAuthClient.getDeviceId() ?? `customer-${result.identity.userId}`;
-          void mobileCustomerApi
-            .request('/devices/push-token', {
-              method: 'POST',
-              body: JSON.stringify({
-                installationId,
-                appId: APP_IDS.CUSTOMER,
-                platform: 'expo',
-                token: `expo_customer_${result.identity.userId}`,
-              }),
-            })
-            .catch(() => undefined);
+          // Push token registration is skipped until expo-notifications is installed
+          // and a real device push token can be obtained (CUS-004).
           void cartController.loadAllCarts().catch(() => undefined);
         }
       }
@@ -200,6 +199,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return subscribeCustomerUnauthorized(() => {
       setIdentity(null);
       setIdentityJwt(null);
+      setSessionExpired(true);
       setAppliedOfferByStore({});
       cartController.clearAllCachedCarts();
     });
@@ -209,6 +209,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       const me = await mobileCustomerApi.getMe();
       setIdentity(me);
+      setSessionExpired(false);
       setBootError(null);
       return me;
     } catch (err) {
@@ -290,6 +291,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     });
     setIdentity(null);
     setIdentityJwt(null);
+    setSessionExpired(false);
     setAppliedOfferByStore({});
     cartController.clearAllCachedCarts();
   }, [cartController, identity?.userId]);
@@ -305,6 +307,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         identityJwt,
         refreshIdentityJwt,
         isLoading,
+        sessionExpired,
+        clearSessionExpired,
         bootError,
         crashRecoveryRoute,
         clearCrashRecoveryRoute,
