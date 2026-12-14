@@ -9,6 +9,34 @@ export interface AuthStorage {
   removeItem(key: string): Promise<void> | void;
 }
 
+/** Keeps post-auth navigation on the current app origin. */
+export function getSafeAppRedirectPath(
+  candidate: string | null | undefined,
+  fallback: string,
+): string {
+  if (
+    !candidate ||
+    !candidate.startsWith('/') ||
+    candidate.startsWith('//') ||
+    candidate.includes('\\') ||
+    [...candidate].some((character) => {
+      const code = character.charCodeAt(0);
+      return code < 0x20 || code === 0x7f;
+    })
+  ) {
+    return fallback;
+  }
+
+  try {
+    const resolved = new URL(candidate, 'https://allgo.invalid');
+    return resolved.origin === 'https://allgo.invalid'
+      ? `${resolved.pathname}${resolved.search}${resolved.hash}`
+      : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export function createMemoryAuthStorage(): AuthStorage {
   const memory = new Map<string, string>();
   return {
@@ -40,6 +68,9 @@ export interface CreateAppAuthClientOptions {
   appId: AppId;
   appVersion?: string;
   platform?: 'ios' | 'android' | 'web';
+  deviceName?: string;
+  deviceType?: string;
+  deviceOs?: string;
   getAttestationToken?: () => Promise<string | null> | string | null;
   storage?: AuthStorage;
 }
@@ -171,6 +202,10 @@ export function createAppAuthClient(options: CreateAppAuthClientOptions) {
       }
       if (options.appVersion) headers['x-app-version'] = options.appVersion;
       if (options.platform) headers['x-app-platform'] = options.platform;
+      const resolvedDeviceType = options.deviceType?.trim() || options.platform;
+      if (resolvedDeviceType) headers['x-device-type'] = resolvedDeviceType;
+      if (options.deviceName?.trim()) headers['x-device-name'] = options.deviceName.trim();
+      if (options.deviceOs?.trim()) headers['x-device-os'] = options.deviceOs.trim();
       if (attestationToken) headers['x-app-attestation'] = attestationToken;
       if (deviceId) headers['x-device-id'] = deviceId;
       if (!isBrowserRuntime && token) headers['Authorization'] = `Bearer ${token}`;
@@ -275,6 +310,12 @@ export function createAppAuthClient(options: CreateAppAuthClientOptions) {
       headers: {
         'x-app-id': options.appId,
         ...(options.appVersion ? { 'x-app-version': options.appVersion } : {}),
+        ...(options.platform ? { 'x-app-platform': options.platform } : {}),
+        ...(options.deviceType?.trim() || options.platform
+          ? { 'x-device-type': options.deviceType?.trim() || options.platform! }
+          : {}),
+        ...(options.deviceName?.trim() ? { 'x-device-name': options.deviceName.trim() } : {}),
+        ...(options.deviceOs?.trim() ? { 'x-device-os': options.deviceOs.trim() } : {}),
         ...(getDeviceId() ? { 'x-device-id': getDeviceId()! } : {}),
       },
       auth: {

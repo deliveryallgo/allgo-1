@@ -37,6 +37,9 @@ export function MobileProviders({ children, defaultTheme = 'light' }: MobileProv
 
   const heroConfig = useMemo(
     () => ({
+      devInfo: {
+        stylingPrinciples: false,
+      },
       toast: {
         contentWrapper: toastContentWrapper,
       },

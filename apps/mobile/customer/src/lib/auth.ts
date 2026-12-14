@@ -1,3 +1,4 @@
+import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { createApiClient } from '@org/api-client';
@@ -10,6 +11,22 @@ if (!API_BASE && process.env['NODE_ENV'] === 'production') {
 }
 
 const platform = Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'web';
+const platformConstants = Platform.constants as
+  | { Brand?: string; Model?: string; Release?: string; osVersion?: string }
+  | undefined;
+const androidModel = [platformConstants?.Brand, platformConstants?.Model]
+  .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+  .join(' ')
+  .trim();
+const deviceName =
+  Constants.deviceName?.trim() ||
+  (platform === 'android' && androidModel ? androidModel : undefined);
+const deviceOs =
+  platform === 'ios'
+    ? `iOS ${platformConstants?.osVersion || Platform.Version}`
+    : platform === 'android'
+      ? `Android ${platformConstants?.Release || Platform.Version}`
+      : undefined;
 
 export const mobileCustomerAuthClient = createExpoAppAuthClient({
   baseURL: API_BASE,
@@ -17,6 +34,9 @@ export const mobileCustomerAuthClient = createExpoAppAuthClient({
   scheme: 'allgo-customer',
   appVersion: '1.0.0',
   platform,
+  deviceName,
+  deviceType: platform,
+  deviceOs,
   storage: SecureStore,
 });
 

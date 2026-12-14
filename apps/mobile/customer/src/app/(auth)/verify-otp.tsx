@@ -7,11 +7,12 @@ import { useSession } from '../../store/session';
 export default function CustomerVerifyOtpScreen() {
   const { phone: phoneParam } = useLocalSearchParams<{ phone?: string | string[] }>();
   const phone = Array.isArray(phoneParam) ? (phoneParam[0] ?? '') : (phoneParam ?? '');
-  const { refreshIdentity } = useSession();
+  const { refreshIdentity, refreshIdentityJwt } = useSession();
   const { showToast } = useToast();
 
   const handleAuthenticated = async () => {
     const identity = await refreshIdentity();
+    await refreshIdentityJwt();
     const target = identity ? resolveIdentityRoute(identity, 'customer') : 'login';
     if (target === 'login') {
       throw new Error('Unable to establish a customer session.');

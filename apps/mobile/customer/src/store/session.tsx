@@ -37,6 +37,8 @@ export type { CanonicalCartLineItem, CanonicalStoreCart, CartOrderType };
 
 interface SessionContextValue {
   identity: AuthenticatedIdentity | null;
+  identityJwt: string | null;
+  refreshIdentityJwt: () => Promise<string | null>;
   isLoading: boolean;
   bootError: string | null;
   crashRecoveryRoute: string | null;
@@ -92,9 +94,20 @@ const SessionContext = createContext<SessionContextValue | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [identity, setIdentity] = useState<AuthenticatedIdentity | null>(null);
+  const [identityJwt, setIdentityJwt] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
   const [crashRecoveryRoute, setCrashRecoveryRoute] = useState<string | null>(null);
+  const refreshIdentityJwt = useCallback(async (): Promise<string | null> => {
+    try {
+      const token = await mobileCustomerAuthClient.getIdentityToken();
+      setIdentityJwt(token);
+      return token;
+    } catch {
+      setIdentityJwt(null);
+      return null;
+    }
+  }, []);
   const identityRef = useRef<AuthenticatedIdentity | null>(null);
   identityRef.current = identity;
   const [cartState, setCartState] = useState<CanonicalCartState>(createInitialCanonicalCartState);
@@ -148,6 +161,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setBootError('Your session could not be checked. Try again when you are online.');
       } else {
         setIdentity(result.identity);
+        if (!result.identity) setIdentityJwt(null);
+        if (result.identity) void refreshIdentityJwt();
         setCrashRecoveryRoute(result.crashRecoveryRoute);
         if (result.identity?.customerProfile) {
           const installationId =
@@ -175,7 +190,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     } finally {
       setIsLoading(false);
     }
-  }, [cartController]);
+  }, [cartController, refreshIdentityJwt]);
 
   useEffect(() => {
     void bootstrap();
@@ -184,6 +199,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     return subscribeCustomerUnauthorized(() => {
       setIdentity(null);
+      setIdentityJwt(null);
       setAppliedOfferByStore({});
       cartController.clearAllCachedCarts();
     });
@@ -199,6 +215,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (isUnauthorizedAuthError(err)) {
         await mobileCustomerAuthClient.clearToken();
         setIdentity(null);
+        setIdentityJwt(null);
         return null;
       }
       return identityRef.current;
@@ -272,6 +289,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       userId: identity?.userId ?? null,
     });
     setIdentity(null);
+    setIdentityJwt(null);
     setAppliedOfferByStore({});
     cartController.clearAllCachedCarts();
   }, [cartController, identity?.userId]);
@@ -284,6 +302,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     <SessionContext.Provider
       value={{
         identity,
+        identityJwt,
+        refreshIdentityJwt,
         isLoading,
         bootError,
         crashRecoveryRoute,

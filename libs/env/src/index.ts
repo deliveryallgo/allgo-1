@@ -194,6 +194,7 @@ export function buildCorsConfig(env: ServerEnv): CorsConfig {
       'X-Device-Id',
       'X-Device-Name',
       'X-Device-Type',
+      'X-Device-Os',
       'X-Idempotency-Key',
       'X-Request-Id',
     ],

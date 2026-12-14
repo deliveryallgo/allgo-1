@@ -78,6 +78,13 @@
       "when": 1797085272674,
       "tag": "0010_platform_coupons",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797239102000,
+      "tag": "0011_auth_jwks",
+      "breakpoints": true
     }
   ]
 }

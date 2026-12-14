@@ -1,3 +1,4 @@
+import { getSafeAppRedirectPath } from '@org/auth/client';
 import { NextResponse, type NextRequest } from 'next/server';
 
 const PROTECTED_PREFIXES = [
@@ -16,7 +17,7 @@ function hasBetterAuthSessionCookie(request: NextRequest): boolean {
 }
 
 function isSafeRelativePath(path: string | null): path is string {
-  return Boolean(path && path.startsWith('/') && !path.startsWith('//'));
+  return getSafeAppRedirectPath(path, '') !== '';
 }
 
 export function proxy(request: NextRequest) {

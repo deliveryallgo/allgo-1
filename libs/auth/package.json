@@ -46,6 +46,7 @@
   },
   "dependencies": {
     "@better-auth/expo": "1.7.29",
+    "better-auth": "^1.7.29",
     "@org/constants": "workspace:*",
     "@org/database": "workspace:*",
     "@org/env": "workspace:*",

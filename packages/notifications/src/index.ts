@@ -26,8 +26,21 @@ export async function sendOtpSms(
 ): Promise<NotificationDeliveryResult> {
   const env = getServerEnv();
 
+  if (env.SMS_PROVIDER === 'console') {
+    if (env.NODE_ENV === 'production') {
+      throw new Error('Console SMS delivery is only available outside production.');
+    }
+
+    console.info(`[SMS:console] OTP for ${maskPhone(phoneNumber)}: ${code}`);
+    return {
+      channel: NOTIFICATION_CHANNELS.SMS,
+      delivered: false,
+      provider: 'console',
+    };
+  }
+
   if (env.SMS_PROVIDER !== 'twilio') {
-    throw new Error('SMS delivery is disabled. Configure SMS_PROVIDER=twilio to send OTPs.');
+    throw new Error('Unsupported SMS provider. Configure SMS_PROVIDER=console or twilio.');
   }
   if (!env.TWILIO_ACCOUNT_SID || !env.TWILIO_AUTH_TOKEN) {
     throw new Error('Twilio SMS credentials are not configured.');

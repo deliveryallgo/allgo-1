@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createMobileSecureStorage } from '../mobile-storage.js';
 import { createAppAuthClient, resolveIdentityRoute } from '../client.js';
 import { verifyMobileAttestation } from '../attestation.js';
+import { resolveSessionDeviceMetadata } from '../device-metadata.js';
 import { isUnauthorizedAuthError, performSafeSignOut } from '../mobile-gate.js';
 import { ACCOUNT_STATUSES, APP_IDS, VERIFICATION_STATUSES } from '@org/constants';
 import type { AuthenticatedIdentity } from '@org/types';
@@ -179,4 +180,61 @@ test('verifyMobileAttestation enforces token when required and allows disabled m
     },
   );
   assert.equal(validIos.ok, true);
+});
+
+test('resolveSessionDeviceMetadata identifies mobile iOS and Android sessions instead of Browser Session', () => {
+  const ios = resolveSessionDeviceMetadata(
+    new Headers({
+      'x-app-id': 'customer',
+      'x-app-platform': 'ios',
+      'x-device-id': 'ios-dev-1',
+      'x-device-name': 'iPhone 15 Pro',
+      'x-device-type': 'ios',
+      'x-device-os': 'iOS 18.1',
+      'x-app-version': '1.0.0',
+    }),
+    'AllGo/1 CFNetwork/1568.200.51 Darwin/24.1.0',
+    'sess-ios',
+  );
+  assert.equal(ios.installationId, 'ios-dev-1');
+  assert.equal(ios.deviceName, 'iPhone 15 Pro');
+  assert.equal(ios.deviceType, 'ios');
+  assert.equal(ios.os, 'iOS 18.1');
+  assert.equal(ios.appVersion, '1.0.0');
+
+  const androidFallback = resolveSessionDeviceMetadata(
+    new Headers({
+      'x-app-id': 'driver',
+      'x-app-platform': 'android',
+      'x-device-id': 'and-dev-1',
+    }),
+    'okhttp/4.12.0',
+    'sess-and',
+  );
+  assert.equal(androidFallback.deviceName, 'Android Device');
+  assert.equal(androidFallback.deviceType, 'android');
+  assert.equal(androidFallback.os, 'Android');
+
+  const uaOnlyAndroid = resolveSessionDeviceMetadata(
+    new Headers({ 'x-app-id': 'merchant' }),
+    'okhttp/4.12.0',
+    'sess-ua-and',
+  );
+  assert.equal(uaOnlyAndroid.deviceName, 'Android Device');
+  assert.equal(uaOnlyAndroid.deviceType, 'android');
+  assert.equal(uaOnlyAndroid.installationId, 'android-sess-ua-and');
+
+  const webBrowser = resolveSessionDeviceMetadata(
+    new Headers({ 'x-app-id': 'admin' }),
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    'sess-web',
+  );
+  assert.equal(webBrowser.deviceType, 'web');
+  assert.equal(webBrowser.os, 'macOS');
+  assert.equal(webBrowser.deviceName, 'Chrome on macOS');
+
+  const unknownWeb = resolveSessionDeviceMetadata(undefined, null, 'sess-empty');
+  assert.equal(unknownWeb.deviceType, 'web');
+  assert.equal(unknownWeb.deviceName, 'Browser Session');
+  assert.equal(unknownWeb.installationId, 'web-sess-empty');
 });

@@ -14,6 +14,7 @@ import {
   count,
   customerProfiles,
   desc,
+  deviceSessions,
   eq,
   getDb,
   ilike,
@@ -37,6 +38,7 @@ import {
   stores,
   user,
   userAppAccess,
+  userDevices,
 } from '@org/database';
 import { dispatchNotification } from '@org/notifications';
 import type { AuthenticatedIdentity } from '@org/types';
@@ -253,8 +255,16 @@ export class AdminService {
           ipAddress: session.ipAddress,
           userAgent: session.userAgent,
           createdAt: session.createdAt,
+          deviceName: userDevices.deviceName,
+          deviceType: userDevices.deviceType,
+          os: userDevices.os,
+          appId: userDevices.appId,
+          appVersion: userDevices.appVersion,
+          lastActiveAt: userDevices.lastActiveAt,
         })
         .from(session)
+        .leftJoin(deviceSessions, eq(deviceSessions.sessionId, session.id))
+        .leftJoin(userDevices, eq(userDevices.id, deviceSessions.deviceId))
         .where(eq(session.userId, userId))
         .orderBy(desc(session.createdAt)),
       db

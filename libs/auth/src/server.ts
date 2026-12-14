@@ -1,12 +1,15 @@
-import { betterAuth } from 'better-auth';
+import { betterAuth, type BetterAuthOptions, type Session, type User } from 'better-auth';
 import { expo } from '@better-auth/expo';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { admin } from 'better-auth/plugins/admin';
 import { adminAc, userAc } from 'better-auth/plugins/admin/access';
 import { bearer } from 'better-auth/plugins/bearer';
+import { jwt } from 'better-auth/plugins/jwt';
 import { organization } from 'better-auth/plugins/organization';
 import { phoneNumber } from 'better-auth/plugins/phone-number';
+import type { PhoneNumberOptions } from 'better-auth/plugins/phone-number';
+import type { JwtOptions } from 'better-auth/plugins/jwt';
 import {
   ALL_PLATFORM_ROLES,
   APP_IDS,
@@ -28,9 +31,31 @@ import { getBetterAuthTrustedOrigins, getServerEnv } from '@org/env';
 import { dispatchNotification, sendOtpSms } from '@org/notifications';
 import { generatePlaceholderEmail, normalizePhoneNumber } from '@org/utils';
 import { verifyMobileAttestation } from './attestation.js';
+import { resolveSessionDeviceMetadata } from './device-metadata.js';
 import { findAuthorizedPlatformAdminPhone } from './platform-admin-phone.js';
 
 const VALID_APP_IDS = new Set<string>(Object.values(APP_IDS));
+
+type ResetPasswordInput = Parameters<
+  NonNullable<NonNullable<BetterAuthOptions['emailAndPassword']>['sendResetPassword']>
+>[0];
+type SessionCreateAfterContext = Parameters<
+  NonNullable<NonNullable<
+    NonNullable<NonNullable<BetterAuthOptions['databaseHooks']>['session']>['create']
+  >['after']>
+>[1];
+type SessionDeleteBefore = NonNullable<
+  NonNullable<
+    NonNullable<NonNullable<BetterAuthOptions['databaseHooks']>['session']>['delete']
+  >['before']
+>;
+type JwtPayloadInput = Parameters<
+  NonNullable<NonNullable<JwtOptions['jwt']>['definePayload']>
+>[0];
+type PhoneOtpInput = Parameters<PhoneNumberOptions['sendOTP']>[0];
+type PhoneValidatorInput = Parameters<
+  NonNullable<PhoneNumberOptions['phoneNumberValidator']>
+>[0];
 
 const STRICT_APP_ID_PATHS = new Set([
   '/phone-number/send-otp',
@@ -94,6 +119,19 @@ async function isAuthorizedPlatformAdminEmail(email: string): Promise<boolean> {
   return isAuthorizedPlatformAdminByColumn(user.email, email.trim().toLowerCase());
 }
 
+async function sendPhoneOtp(phoneNumber: string, code: string): Promise<void> {
+  try {
+    await sendOtpSms(phoneNumber, code);
+  } catch (error) {
+    // Keep provider details in server logs while returning a stable, safe auth error to clients.
+    console.error('[Auth] OTP SMS delivery failed', error);
+    throw new APIError('SERVICE_UNAVAILABLE', {
+      code: 'SMS_DELIVERY_UNAVAILABLE',
+      message: 'We could not send your verification code. Please try again later.',
+    });
+  }
+}
+
 export function createAuthServer() {
   const env = getServerEnv();
   const db = getDb();
@@ -117,7 +155,7 @@ export function createAuthServer() {
     emailAndPassword: {
       enabled: true,
       disableSignUp: true,
-      sendResetPassword: async ({ user: targetUser, url }) => {
+      sendResetPassword: async ({ user: targetUser, url }: ResetPasswordInput) => {
         // Silently skip dispatch for non-admin accounts so password reset never leaks account existence
         const allowed = await isAuthorizedPlatformAdminEmail(targetUser.email);
         if (!allowed) {
@@ -279,15 +317,26 @@ export function createAuthServer() {
     databaseHooks: {
       session: {
         create: {
-          after: async (createdSession, context) => {
+          after: async (
+            createdSession: Session & Record<string, unknown>,
+            context: SessionCreateAfterContext,
+          ) => {
             try {
               const reqHeaders = context?.request?.headers;
               const appId = reqHeaders?.get('x-app-id') || APP_IDS.CUSTOMER;
-              const installationId = reqHeaders?.get('x-device-id') || `web-${createdSession.id}`;
-              const deviceName = reqHeaders?.get('x-device-name') || 'Browser Session';
-              const deviceType = reqHeaders?.get('x-device-type') || 'web';
-              const appVersion = reqHeaders?.get('x-app-version') || null;
-              const userAgent = createdSession.userAgent || reqHeaders?.get('user-agent') || null;
+              const {
+                installationId,
+                deviceName,
+                deviceType,
+                os,
+                browser,
+                appVersion,
+                userAgent,
+              } = resolveSessionDeviceMetadata(
+                reqHeaders,
+                createdSession.userAgent,
+                createdSession.id,
+              );
               const ipAddress =
                 createdSession.ipAddress || reqHeaders?.get('x-forwarded-for') || null;
 
@@ -298,7 +347,8 @@ export function createAuthServer() {
                   installationId,
                   deviceName,
                   deviceType,
-                  browser: userAgent ? userAgent.slice(0, 120) : null,
+                  os,
+                  browser,
                   appId,
                   appVersion,
                   isTrusted: false,
@@ -308,6 +358,10 @@ export function createAuthServer() {
                   target: [userDevices.userId, userDevices.installationId, userDevices.appId],
                   set: {
                     deviceName,
+                    deviceType,
+                    os,
+                    browser,
+                    appVersion,
                     lastActiveAt: new Date(),
                   },
                 })
@@ -340,7 +394,10 @@ export function createAuthServer() {
           },
         },
         delete: {
-          before: async (deletedSession) => {
+          before: async (
+            deletedSession: Session & Record<string, unknown>,
+            _context: Parameters<SessionDeleteBefore>[1],
+          ) => {
             try {
               await db.insert(deviceSecurityEvents).values({
                 userId: deletedSession.userId,
@@ -362,22 +419,24 @@ export function createAuthServer() {
         otpLength: OTP_LENGTH,
         expiresIn: OTP_EXPIRY_SECONDS,
         allowedAttempts: OTP_MAX_ATTEMPTS,
-        phoneNumberValidator: (phone) => /^\d{10}$/.test(normalizePhoneNumber(phone)),
-        sendOTP: async ({ phoneNumber: rawPhone, code }) => {
+        phoneNumberValidator: (phone: PhoneValidatorInput) =>
+          /^\d{10}$/.test(normalizePhoneNumber(phone)),
+        sendOTP: async ({ phoneNumber: rawPhone, code }: PhoneOtpInput) => {
           const normalized = normalizePhoneNumber(rawPhone);
-          await sendOtpSms(normalized, code);
+          await sendPhoneOtp(normalized, code);
         },
-        sendPasswordResetOTP: async ({ phoneNumber: rawPhone, code }) => {
+        sendPasswordResetOTP: async ({ phoneNumber: rawPhone, code }: PhoneOtpInput) => {
           const normalized = normalizePhoneNumber(rawPhone);
           const authorizedPhone = await findAuthorizedPlatformAdminPhone(normalized);
           if (!authorizedPhone) {
             return;
           }
-          await sendOtpSms(normalized, code);
+          await sendPhoneOtp(normalized, code);
         },
         signUpOnVerification: {
-          getTempEmail: (phone) => generatePlaceholderEmail(normalizePhoneNumber(phone)),
-          getTempName: (phone) => normalizePhoneNumber(phone),
+          getTempEmail: (phone: string) =>
+            generatePlaceholderEmail(normalizePhoneNumber(phone)),
+          getTempName: (phone: string) => normalizePhoneNumber(phone),
         },
       }),
       admin({
@@ -390,6 +449,38 @@ export function createAuthServer() {
       }),
       organization(),
       bearer(),
+      jwt({
+        jwt: {
+          definePayload: async ({
+            user: authUser,
+            session: authSession,
+          }: JwtPayloadInput) => {
+            const [deviceSession] = await db
+              .select({ appId: deviceSessions.appId })
+              .from(deviceSessions)
+              .where(eq(deviceSessions.sessionId, authSession.id))
+              .limit(1);
+            const userClaims = authUser as User & {
+              phoneNumber?: string | null;
+              phoneNumberVerified?: boolean | null;
+              role?: string | null;
+              banned?: boolean | null;
+            };
+
+            return {
+              sub: authUser.id,
+              name: authUser.name,
+              email: authUser.email,
+              phoneNumber: userClaims.phoneNumber ?? null,
+              phoneNumberVerified: Boolean(userClaims.phoneNumberVerified),
+              role: userClaims.role ?? null,
+              banned: Boolean(userClaims.banned),
+              appId: deviceSession?.appId ?? null,
+              sessionId: authSession.id,
+            };
+          },
+        },
+      }),
     ],
   });
 }

@@ -17,6 +17,9 @@ export interface CreateExpoAppAuthClientOptions {
   scheme: string;
   appVersion?: string;
   platform?: 'ios' | 'android' | 'web';
+  deviceName?: string;
+  deviceType?: string;
+  deviceOs?: string;
   storage: ExpoSecureStorageLike;
   getAttestationToken?: () => Promise<string | null> | string | null;
 }
@@ -120,6 +123,15 @@ function createSafeExpoStorage(os: 'ios' | 'android' | 'web', raw: ExpoSecureSto
 
 export function createExpoAppAuthClient(options: CreateExpoAppAuthClientOptions) {
   const platform = options.platform ?? 'ios';
+  const deviceType = options.deviceType?.trim() || platform;
+  const deviceName =
+    options.deviceName?.trim() ||
+    (platform === 'ios'
+      ? 'iOS Device'
+      : platform === 'android'
+        ? 'Android Device'
+        : 'Browser Session');
+  const deviceOs = options.deviceOs?.trim() || null;
   const safeStorage = createSafeExpoStorage(platform, options.storage);
   const storagePrefix = `allgo-${options.appId}`;
   const deviceIdKey = `allgo_device_id_${options.appId}`;
@@ -179,6 +191,11 @@ export function createExpoAppAuthClient(options: CreateExpoAppAuthClientOptions)
         ]);
         ctx.headers.set('x-app-id', options.appId);
         ctx.headers.set('x-app-platform', platform);
+        ctx.headers.set('x-device-type', deviceType);
+        ctx.headers.set('x-device-name', deviceName);
+        if (deviceOs) {
+          ctx.headers.set('x-device-os', deviceOs);
+        }
         if (options.appVersion) {
           ctx.headers.set('x-app-version', options.appVersion);
         }
@@ -210,6 +227,72 @@ export function createExpoAppAuthClient(options: CreateExpoAppAuthClientOptions)
     return cookie && cookie.trim().length > 0 ? cookie : null;
   }
 
+  async function getIdentityToken(): Promise<string> {
+    const sessionToken = platform === 'web' ? null : await getToken();
+    if (platform !== 'web' && !sessionToken) {
+      throw new Error('An authenticated mobile session is required to request an identity token.');
+    }
+
+    const headers = new Headers({
+      'x-app-id': options.appId,
+      'x-app-platform': platform,
+      'x-device-type': deviceType,
+      'x-device-name': deviceName,
+    });
+    if (deviceOs) {
+      headers.set('x-device-os', deviceOs);
+    }
+    if (sessionToken) {
+      headers.set('Authorization', `Bearer ${sessionToken}`);
+    }
+    if (options.appVersion) {
+      headers.set('x-app-version', options.appVersion);
+    }
+    const deviceId = await getDeviceIdAsync();
+    if (deviceId) {
+      headers.set('x-device-id', deviceId);
+    }
+    const attestationToken = options.getAttestationToken
+      ? await options.getAttestationToken()
+      : null;
+    if (attestationToken) {
+      headers.set('x-app-attestation', attestationToken);
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15_000);
+    let response: Response;
+    try {
+      response = await fetch(`${options.baseURL.replace(/\/+$/, '')}/api/auth/token`, {
+        method: 'GET',
+        headers,
+        credentials: platform === 'web' ? 'include' : 'omit',
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      const message =
+        typeof body === 'object' && body !== null && 'message' in body &&
+        typeof body.message === 'string'
+          ? body.message
+          : 'Unable to issue an identity token.';
+      throw new Error(message);
+    }
+    if (
+      typeof body !== 'object' ||
+      body === null ||
+      !('token' in body) ||
+      typeof body.token !== 'string' ||
+      !body.token.trim()
+    ) {
+      throw new Error('The identity token response was invalid.');
+    }
+    return body.token;
+  }
+
   async function clearToken(): Promise<void> {
     await Promise.all([
       safeStorage.deleteItemAsync(`${storagePrefix}_cookie`),
@@ -219,6 +302,7 @@ export function createExpoAppAuthClient(options: CreateExpoAppAuthClientOptions)
 
   return Object.assign(client, {
     getToken,
+    getIdentityToken,
     clearToken,
     getDeviceId,
     getDeviceIdAsync,

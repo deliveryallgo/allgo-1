@@ -1,3 +1,4 @@
+import { getSafeAppRedirectPath } from '@org/auth/client';
 import { NextResponse, type NextRequest } from 'next/server';
 import { APP_IDS } from '@org/constants';
 import type { AuthenticatedIdentity } from '@org/types';
@@ -13,7 +14,7 @@ function hasBetterAuthSessionCookie(request: NextRequest): boolean {
 }
 
 function isSafeRelativePath(path: string | null): path is string {
-  return Boolean(path && path.startsWith('/') && !path.startsWith('//'));
+  return getSafeAppRedirectPath(path, '') !== '';
 }
 
 function withSecurityHeaders(response: NextResponse): NextResponse {

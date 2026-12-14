@@ -1,5 +1,7 @@
 'use client';
 
+import { getSafeAppRedirectPath } from '@org/auth/client';
+
 import { Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Card, Link } from '@heroui/react';
@@ -17,9 +19,7 @@ import { driverAuthClient } from '../../../lib/auth';
 function DriverLoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const nextPath = searchParams.get('next');
-  const safeNext =
-    nextPath && nextPath.startsWith('/') && !nextPath.startsWith('//') ? nextPath : '/dashboard';
+  const safeNext = getSafeAppRedirectPath(searchParams.get('next'), '/dashboard');
 
   return (
     <AuthCard>

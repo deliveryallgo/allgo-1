@@ -28,6 +28,8 @@ export class DevicesService {
         deviceId: userDevices.id,
         deviceName: userDevices.deviceName,
         deviceType: userDevices.deviceType,
+        os: userDevices.os,
+        browser: userDevices.browser,
         appId: userDevices.appId,
         appVersion: userDevices.appVersion,
         isTrusted: userDevices.isTrusted,

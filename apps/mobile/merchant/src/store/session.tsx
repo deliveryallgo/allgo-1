@@ -23,6 +23,8 @@ import {
 
 interface SessionContextValue {
   identity: AuthenticatedIdentity | null;
+  identityJwt: string | null;
+  refreshIdentityJwt: () => Promise<string | null>;
   isLoading: boolean;
   bootError: string | null;
   bootstrap: () => Promise<BootRouteResult>;
@@ -34,8 +36,19 @@ const SessionContext = createContext<SessionContextValue | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [identity, setIdentity] = useState<AuthenticatedIdentity | null>(null);
+  const [identityJwt, setIdentityJwt] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
+  const refreshIdentityJwt = useCallback(async (): Promise<string | null> => {
+    try {
+      const token = await mobileMerchantAuthClient.getIdentityToken();
+      setIdentityJwt(token);
+      return token;
+    } catch {
+      setIdentityJwt(null);
+      return null;
+    }
+  }, []);
   const identityRef = useRef<AuthenticatedIdentity | null>(null);
   identityRef.current = identity;
 
@@ -52,6 +65,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setBootError('Your session could not be checked. Check your connection and retry.');
       } else {
         setIdentity(result.identity);
+        if (!result.identity) setIdentityJwt(null);
+        if (result.identity) void refreshIdentityJwt();
       }
       return result;
     } catch (error) {
@@ -62,7 +77,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [refreshIdentityJwt]);
 
   useEffect(() => {
     void bootstrap();
@@ -71,6 +86,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     return subscribeMerchantUnauthorized(() => {
       setIdentity(null);
+      setIdentityJwt(null);
     });
   }, []);
 
@@ -84,6 +100,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (isUnauthorizedAuthError(err)) {
         await mobileMerchantAuthClient.clearToken();
         setIdentity(null);
+        setIdentityJwt(null);
         return null;
       }
       return identityRef.current;
@@ -96,12 +113,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       userId: identity?.userId ?? null,
     });
     setIdentity(null);
+    setIdentityJwt(null);
   }, [identity?.userId]);
 
   return (
     <SessionContext.Provider
       value={{
         identity,
+        identityJwt,
+        refreshIdentityJwt,
         isLoading,
         bootError,
         bootstrap,

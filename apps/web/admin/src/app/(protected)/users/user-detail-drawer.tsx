@@ -612,11 +612,23 @@ export function UserDetailDrawer({
                                   >
                                     <div className="min-w-0">
                                       <p className="truncate text-xs font-medium text-foreground">
-                                        {s.userAgent || 'Unknown Device'}
+                                        {s.deviceName || s.userAgent || 'Unknown Device'}
                                       </p>
                                       <p className="text-[11px] text-muted">
-                                        IP: {s.ipAddress || 'Unknown'} · Expires{' '}
-                                        {formatDateTime(s.expiresAt)}
+                                        {[
+                                          s.os ||
+                                            (s.deviceType === 'ios'
+                                              ? 'iOS'
+                                              : s.deviceType === 'android'
+                                                ? 'Android'
+                                                : s.deviceType),
+                                          s.appId ? s.appId.toUpperCase() : null,
+                                          s.appVersion ? `v${s.appVersion}` : null,
+                                          `IP: ${s.ipAddress || 'Unknown'}`,
+                                          `Expires ${formatDateTime(s.expiresAt)}`,
+                                        ]
+                                          .filter(Boolean)
+                                          .join(' · ')}
                                       </p>
                                     </div>
                                     <Button

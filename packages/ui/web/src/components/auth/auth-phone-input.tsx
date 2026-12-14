@@ -151,7 +151,7 @@ type HeroLinkRender = NonNullable<ComponentProps<typeof Link>['render']>;
  */
 export function renderNextLink(href: string): HeroLinkRender {
   return (props) => {
-    const { ref: _ref, ...rest } = props as ComponentProps<'a'>;
-    return <NextLink {...rest} href={href} />;
+    const { ref, ...rest } = props as ComponentProps<'a'>;
+    return <NextLink {...rest} href={href} ref={ref} />;
   };
 }

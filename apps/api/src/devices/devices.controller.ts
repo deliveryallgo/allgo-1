@@ -35,6 +35,8 @@ export class DevicesController {
       deviceId: row.deviceId,
       deviceName: row.deviceName,
       deviceType: row.deviceType,
+      os: row.os,
+      browser: row.browser,
       appId: row.appId,
       appVersion: row.appVersion,
       isTrusted: row.isTrusted,

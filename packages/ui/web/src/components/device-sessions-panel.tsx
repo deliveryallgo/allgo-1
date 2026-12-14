@@ -10,6 +10,8 @@ export interface SessionRow {
   sessionId: string;
   deviceName: string | null;
   deviceType: string | null;
+  os?: string | null;
+  appVersion?: string | null;
   appId: string | null;
   ipAddress: string | null;
   isCurrent: boolean;
@@ -24,6 +26,34 @@ export interface DeviceSessionsPanelProps {
 }
 
 const MOBILE_TYPES = new Set(['mobile', 'ios', 'android', 'phone', 'tablet']);
+
+function resolveDeviceTitle(s: SessionRow): string {
+  if (s.deviceName?.trim()) return s.deviceName;
+  const normalized = s.deviceType?.trim().toLowerCase() ?? '';
+  if (normalized === 'ios') return 'iOS Device';
+  if (normalized === 'android') return 'Android Device';
+  if (MOBILE_TYPES.has(normalized)) return 'Mobile Device';
+  return 'Browser Session';
+}
+
+function formatDeviceSubtitle(s: SessionRow): string {
+  const normalized = s.deviceType?.trim().toLowerCase() ?? '';
+  const typeLabel =
+    normalized === 'ios'
+      ? 'iOS'
+      : normalized === 'android'
+        ? 'Android'
+        : normalized === 'mobile'
+          ? 'Mobile'
+          : normalized === 'tablet'
+            ? 'Tablet'
+            : s.deviceType?.trim() || 'Web browser';
+  const parts: string[] = [s.os?.trim() || typeLabel];
+  if (s.appVersion?.trim()) {
+    parts.push(`v${s.appVersion.trim()}`);
+  }
+  return parts.join(' · ');
+}
 
 function toTime(value: string | null): number {
   if (!value) return 0;
@@ -64,7 +94,7 @@ export function DeviceSessionsPanel({
     const term = search.trim().toLowerCase();
     if (!term) return sessions;
     return sessions.filter((s) =>
-      [s.deviceName || 'Browser Session', s.deviceType || '', s.appId || '', s.ipAddress || '']
+      [resolveDeviceTitle(s), s.deviceType || '', s.os || '', s.appId || '', s.ipAddress || '']
         .join(' ')
         .toLowerCase()
         .includes(term),
@@ -79,9 +109,10 @@ export function DeviceSessionsPanel({
         id: 'device',
         header: 'Device',
         allowsSorting: true,
-        sortValue: (s) => (s.deviceName || 'Browser Session').toLowerCase(),
+        sortValue: (s) => resolveDeviceTitle(s).toLowerCase(),
         cell: (s) => {
           const isMobile = MOBILE_TYPES.has(s.deviceType?.toLowerCase() ?? '');
+          const title = resolveDeviceTitle(s);
 
           return (
             <div className="flex items-center gap-3">
@@ -102,18 +133,14 @@ export function DeviceSessionsPanel({
               </span>
               <div className="flex min-w-0 flex-col">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="truncate text-sm font-medium text-foreground">
-                    {s.deviceName || 'Browser Session'}
-                  </span>
+                  <span className="truncate text-sm font-medium text-foreground">{title}</span>
                   {s.isCurrent ? (
                     <Chip size="sm" variant="soft" color="success">
                       <Chip.Label>This device</Chip.Label>
                     </Chip>
                   ) : null}
                 </div>
-                <span className="text-xs text-muted capitalize">
-                  {s.deviceType || 'Web browser'}
-                </span>
+                <span className="text-xs text-muted">{formatDeviceSubtitle(s)}</span>
               </div>
             </div>
           );

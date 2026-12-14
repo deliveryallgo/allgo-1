@@ -7,11 +7,12 @@ import { useSession } from '../../store/session';
 export default function MerchantVerifyOtpScreen() {
   const { phone: phoneParam } = useLocalSearchParams<{ phone?: string | string[] }>();
   const phone = Array.isArray(phoneParam) ? (phoneParam[0] ?? '') : (phoneParam ?? '');
-  const { refreshIdentity } = useSession();
+  const { refreshIdentity, refreshIdentityJwt } = useSession();
   const { showToast } = useToast();
 
   const handleAuthenticated = async () => {
     const identity = await refreshIdentity();
+    await refreshIdentityJwt();
     const routeState = resolveIdentityRoute(identity, 'merchant');
     if (routeState === 'login') {
       throw new Error('Unable to establish a session for this account.');

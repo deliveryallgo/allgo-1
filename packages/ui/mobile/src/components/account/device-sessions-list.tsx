@@ -10,6 +10,35 @@ export interface DeviceSessionsListProps {
   onRevokeOthers?: () => void;
 }
 
+function formatDeviceTypeLabel(deviceType: string | null | undefined): string {
+  const normalized = deviceType?.trim().toLowerCase();
+  if (normalized === 'ios') return 'iOS';
+  if (normalized === 'android') return 'Android';
+  if (normalized === 'mobile') return 'Mobile';
+  if (normalized === 'tablet') return 'Tablet';
+  if (normalized === 'web') return 'Web';
+  return deviceType?.trim() || 'Device';
+}
+
+function formatDeviceTitle(s: DeviceSessionSummary): string {
+  if (s.deviceName?.trim()) return s.deviceName;
+  const normalized = s.deviceType?.trim().toLowerCase();
+  if (normalized === 'ios') return 'iOS Device';
+  if (normalized === 'android') return 'Android Device';
+  if (normalized === 'mobile') return 'Mobile Device';
+  return 'Browser Session';
+}
+
+function formatSessionDetails(s: DeviceSessionSummary): string {
+  const typeLabel = formatDeviceTypeLabel(s.deviceType);
+  const parts: string[] = [s.os?.trim() || typeLabel];
+  if (s.appVersion?.trim()) {
+    parts.push(`v${s.appVersion.trim()}`);
+  }
+  parts.push(s.ipAddress ?? 'Unknown IP');
+  return parts.join(' • ');
+}
+
 export function DeviceSessionsList({
   sessions,
   onRevoke,
@@ -38,12 +67,10 @@ export function DeviceSessionsList({
         >
           <View className="flex-1 gap-1">
             <View className="flex-row items-center gap-2">
-              <Text className="text-sm font-semibold text-foreground">{s.deviceName}</Text>
+              <Text className="text-sm font-semibold text-foreground">{formatDeviceTitle(s)}</Text>
               {s.isCurrent ? <AppBadge label="Current" tone="success" /> : null}
             </View>
-            <Text className="text-xs text-muted">
-              {s.deviceType} • {s.ipAddress ?? 'Unknown IP'}
-            </Text>
+            <Text className="text-xs text-muted">{formatSessionDetails(s)}</Text>
           </View>
           {!s.isCurrent ? (
             <Button size="sm" variant="danger" onPress={() => onRevoke(s.sessionId)}>

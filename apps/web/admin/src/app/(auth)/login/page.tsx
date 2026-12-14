@@ -1,5 +1,7 @@
 'use client';
 
+import { getSafeAppRedirectPath } from '@org/auth/client';
+
 import { Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import type { AuthenticatedIdentity } from '@org/types';
@@ -9,9 +11,7 @@ import { adminApi, adminAuthClient } from '../../../lib/auth';
 function AdminLoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const nextPath = searchParams.get('next');
-  const safeNext =
-    nextPath && nextPath.startsWith('/') && !nextPath.startsWith('//') ? nextPath : '/';
+  const safeNext = getSafeAppRedirectPath(searchParams.get('next'), '/dashboard');
 
   async function finalizeAdminSession() {
     const me = await adminApi.get<AuthenticatedIdentity>('/me');

@@ -30,6 +30,12 @@ export interface AdminUserSessionRow {
   ipAddress: string | null;
   userAgent: string | null;
   createdAt: string | Date;
+  deviceName?: string | null;
+  deviceType?: string | null;
+  os?: string | null;
+  appId?: string | null;
+  appVersion?: string | null;
+  lastActiveAt?: string | Date | null;
 }
 
 export interface AdminAuditLogRow {
