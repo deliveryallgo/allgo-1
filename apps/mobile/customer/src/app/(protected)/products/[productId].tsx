@@ -3,7 +3,7 @@ import { ActivityIndicator, Alert, Image, ScrollView, Text, View } from 'react-n
 import { router, useLocalSearchParams } from 'expo-router';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import { CubeIcon } from '@hugeicons/core-free-icons';
-import { Button, PressableFeedback } from 'heroui-native';
+import { Button, Input, PressableFeedback } from 'heroui-native';
 import { useThemeColor } from 'heroui-native/hooks';
 import {
   AppEmptyState,
@@ -57,6 +57,7 @@ export default function ProductDetailsScreen() {
 
   const [item, setItem] = useState<ProductDetailResponse | null>(null);
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
+  const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -140,6 +141,7 @@ export default function ProductDetailsScreen() {
   const isOrderable = item.isAvailable && stockOrderable && variantOrderable;
 
   async function performAdd(product: ProductDetailResponse, variant: ProductVariant | null) {
+    const trimmedNotes = notes.trim();
     try {
       await addItemToCart({
         storeId: product.storeId,
@@ -148,6 +150,7 @@ export default function ProductDetailsScreen() {
         name: variant ? `${product.name} · ${variant.name}` : product.name,
         itemType: normalizeCartOrderType(product.itemType) ?? 'food',
         delta: 1,
+        ...(trimmedNotes ? { notes: trimmedNotes } : {}),
       });
       showToast({ title: 'Added to cart', description: product.name, tone: 'success' });
     } catch (err) {
@@ -357,6 +360,19 @@ export default function ProductDetailsScreen() {
             </View>
           </View>
         ) : null}
+
+        <View className="gap-2 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+          <Text className="text-sm font-bold text-foreground">Special Instructions</Text>
+          <Input
+            value={notes}
+            onChangeText={setNotes}
+            placeholder="Cooking note or special request (optional)"
+            maxLength={300}
+          />
+          <Text className="text-xs text-muted">
+            Optional note sent to the store when adding this item.
+          </Text>
+        </View>
 
         {(storeCart?.items.length ?? 0) > 0 ? (
           <View className="gap-2 rounded-3xl border border-border bg-surface p-4 shadow-sm">

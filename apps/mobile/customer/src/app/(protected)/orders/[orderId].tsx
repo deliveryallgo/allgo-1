@@ -9,10 +9,11 @@ import {
   View,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Button } from 'heroui-native';
+import { Button, Input, PressableFeedback } from 'heroui-native';
 import type { OrderSummary } from '@org/types';
 import {
   AppEmptyState,
+  BottomSheet,
   MapPreview,
   BrandHeader,
   DriverInfoCard,
@@ -65,6 +66,14 @@ const CANCELLABLE_STATUSES = new Set([
   'preparing',
 ]);
 
+const CANCELLATION_REASONS = [
+  'Changed my mind',
+  'Ordered by mistake',
+  'Taking too long',
+  'Found a better option',
+  'Other',
+] as const;
+
 interface RideEligibilityResponse {
   eligible: boolean;
   expiresAt?: string | null;
@@ -82,6 +91,10 @@ export default function OrderDetailScreen() {
   const [actionBusy, setActionBusy] = useState(false);
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [cancelSheetOpen, setCancelSheetOpen] = useState(false);
+  const [selectedCancelReason, setSelectedCancelReason] = useState<string>(CANCELLATION_REASONS[0]);
+  const [customCancelReason, setCustomCancelReason] = useState('');
+  const [receiptSheetOpen, setReceiptSheetOpen] = useState(false);
 
   const loadOrder = useCallback(async () => {
     if (!orderId) return;
@@ -286,40 +299,28 @@ export default function OrderDetailScreen() {
             variant="danger"
             isDisabled={actionBusy}
             onPress={() => {
-              Alert.alert('Cancel Order', 'Are you sure you want to cancel this order?', [
-                { text: 'Keep Order', style: 'cancel' },
-                {
-                  text: 'Cancel Order',
-                  style: 'destructive',
-                  onPress: () => {
-                    void (async () => {
-                      setActionBusy(true);
-                      try {
-                        await mobileCustomerApi.request(`/orders/${order.id}/cancel`, {
-                          method: 'POST',
-                          body: JSON.stringify({ reason: 'Cancelled by customer' }),
-                        });
-                        showToast({ title: 'Order cancelled', tone: 'info' });
-                        await loadOrder();
-                      } catch (err) {
-                        showToast({
-                          title: 'Cancel failed',
-                          description:
-                            err instanceof Error ? err.message : 'Unable to cancel order',
-                          tone: 'danger',
-                        });
-                      } finally {
-                        setActionBusy(false);
-                      }
-                    })();
-                  },
-                },
-              ]);
+              setSelectedCancelReason(CANCELLATION_REASONS[0]);
+              setCustomCancelReason('');
+              setCancelSheetOpen(true);
             }}
           >
             <Button.Label>Cancel Order</Button.Label>
           </Button>
         ) : null}
+
+        <Button
+          variant="secondary"
+          onPress={() => setReceiptSheetOpen(true)}
+        >
+          <Button.Label>View Order Receipt</Button.Label>
+        </Button>
+
+        <Button
+          variant="outline"
+          onPress={() => router.push(`/support?orderId=${order.id}`)}
+        >
+          <Button.Label>Report an Order Problem</Button.Label>
+        </Button>
 
         {order.items && order.items.length > 0 && order.storeId ? (
           <Button
@@ -378,6 +379,175 @@ export default function OrderDetailScreen() {
           </Button>
         ) : null}
       </View>
+
+      <BottomSheet
+        visible={cancelSheetOpen}
+        title="Cancel Order"
+        onClose={() => {
+          if (!actionBusy) setCancelSheetOpen(false);
+        }}
+      >
+        <View className="gap-3">
+          <Text className="text-xs text-muted">
+            Select a reason for cancelling order #{order.orderNumber}.
+          </Text>
+          <View className="gap-2">
+            {CANCELLATION_REASONS.map((reason) => {
+              const selected = selectedCancelReason === reason;
+              return (
+                <PressableFeedback
+                  key={reason}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => setSelectedCancelReason(reason)}
+                  className={`flex-row items-center justify-between rounded-2xl border p-3.5 ${
+                    selected ? 'border-accent bg-accent/10' : 'border-border bg-surface'
+                  }`}
+                >
+                  <Text className="text-sm font-semibold text-foreground">{reason}</Text>
+                  {selected ? (
+                    <Text className="text-xs font-bold text-accent">Selected</Text>
+                  ) : null}
+                </PressableFeedback>
+              );
+            })}
+          </View>
+
+          {selectedCancelReason === 'Other' ? (
+            <Input
+              value={customCancelReason}
+              onChangeText={setCustomCancelReason}
+              placeholder="Tell us why you're cancelling (optional)"
+              maxLength={300}
+            />
+          ) : null}
+
+          <View className="flex-row gap-2.5 pt-1">
+            <Button
+              variant="secondary"
+              className="flex-1 rounded-full"
+              isDisabled={actionBusy}
+              onPress={() => setCancelSheetOpen(false)}
+            >
+              <Button.Label>Keep Order</Button.Label>
+            </Button>
+            <Button
+              variant="danger"
+              className="flex-1 rounded-full"
+              isDisabled={actionBusy}
+              onPress={() => {
+                const reasonToSend =
+                  selectedCancelReason === 'Other'
+                    ? customCancelReason.trim() || 'Other'
+                    : selectedCancelReason;
+                void (async () => {
+                  setActionBusy(true);
+                  try {
+                    await mobileCustomerApi.request(`/orders/${order.id}/cancel`, {
+                      method: 'POST',
+                      body: JSON.stringify({ reason: reasonToSend }),
+                    });
+                    setCancelSheetOpen(false);
+                    showToast({ title: 'Order cancelled', tone: 'info' });
+                    await loadOrder();
+                  } catch (err) {
+                    showToast({
+                      title: 'Cancel failed',
+                      description:
+                        err instanceof Error ? err.message : 'Unable to cancel order',
+                      tone: 'danger',
+                    });
+                  } finally {
+                    setActionBusy(false);
+                  }
+                })();
+              }}
+            >
+              <Button.Label>{actionBusy ? 'Cancelling...' : 'Confirm Cancel'}</Button.Label>
+            </Button>
+          </View>
+        </View>
+      </BottomSheet>
+
+      <BottomSheet
+        visible={receiptSheetOpen}
+        title="Order Receipt"
+        onClose={() => setReceiptSheetOpen(false)}
+      >
+        <View className="gap-3">
+          <View className="gap-1 rounded-2xl border border-border bg-surface p-3.5">
+            <View className="flex-row items-center justify-between">
+              <Text className="text-xs font-medium text-muted">Order Number</Text>
+              <Text className="text-xs font-bold text-foreground">#{order.orderNumber}</Text>
+            </View>
+            <View className="flex-row items-center justify-between">
+              <Text className="text-xs font-medium text-muted">Placed On</Text>
+              <Text className="text-xs text-foreground">
+                {new Date(order.createdAt).toLocaleString()}
+              </Text>
+            </View>
+            <View className="flex-row items-center justify-between">
+              <Text className="text-xs font-medium text-muted">Payment Status</Text>
+              <Text className="text-xs font-semibold text-foreground uppercase">
+                {order.paymentStatus}
+              </Text>
+            </View>
+          </View>
+
+          {order.items && order.items.length > 0 ? (
+            <View className="gap-2 rounded-2xl border border-border bg-surface p-3.5">
+              <Text className="text-xs font-bold text-foreground uppercase">Itemized Breakdown</Text>
+              {order.items.map((item) => {
+                const unitPrice = Number.parseFloat(String(item.unitPrice)) || 0;
+                const lineTotal = unitPrice * (Number(item.quantity) || 1);
+                return (
+                  <View key={item.id} className="flex-row items-center justify-between gap-2">
+                    <Text className="flex-1 text-xs text-foreground" numberOfLines={1}>
+                      {item.quantity} × {item.itemNameSnapshot || item.name || 'Item'}
+                    </Text>
+                    <Text className="text-xs font-semibold text-foreground tabular-nums">
+                      ₹{lineTotal.toFixed(2)}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
+
+          <View className="gap-1.5 rounded-2xl border border-border bg-surface p-3.5">
+            <View className="flex-row items-center justify-between">
+              <Text className="text-xs text-muted">Subtotal</Text>
+              <Text className="text-xs text-foreground tabular-nums">₹{order.subtotal}</Text>
+            </View>
+            <View className="flex-row items-center justify-between">
+              <Text className="text-xs text-muted">Delivery Fee</Text>
+              <Text className="text-xs text-foreground tabular-nums">₹{order.deliveryFee}</Text>
+            </View>
+            <View className="flex-row items-center justify-between">
+              <Text className="text-xs text-muted">Taxes</Text>
+              <Text className="text-xs text-foreground tabular-nums">₹{order.taxAmount}</Text>
+            </View>
+            {Number.parseFloat(order.discountAmount) > 0 ? (
+              <View className="flex-row items-center justify-between">
+                <Text className="text-xs text-success">Discount</Text>
+                <Text className="text-xs font-semibold text-success tabular-nums">
+                  −₹{order.discountAmount}
+                </Text>
+              </View>
+            ) : null}
+            <View className="mt-1 flex-row items-center justify-between border-t border-separator pt-2">
+              <Text className="text-sm font-bold text-foreground">Total</Text>
+              <Text className="text-base font-extrabold text-accent tabular-nums">
+                ₹{order.totalAmount}
+              </Text>
+            </View>
+          </View>
+
+          <Button className="rounded-full" onPress={() => setReceiptSheetOpen(false)}>
+            <Button.Label>Done</Button.Label>
+          </Button>
+        </View>
+      </BottomSheet>
     </ScrollView>
   );
 }

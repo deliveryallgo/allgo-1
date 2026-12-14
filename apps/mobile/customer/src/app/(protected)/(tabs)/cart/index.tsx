@@ -293,43 +293,68 @@ export default function CustomerCartScreen() {
       ) : null}
 
       <View className="gap-3">
-        {cartItems.map((item) => (
-          <CartLineItem
-            key={item.lineItemId}
-            item={{
-              id: item.lineItemId,
-              catalogItemId: item.catalogItemId,
-              name: item.name,
-              unitPrice: paiseToRupees(item.unitPricePaise),
-              quantity: item.quantity,
-            }}
-            onUpdateQuantity={(qty) => {
-              void updateLineQuantity({
-                storeId: item.storeId,
-                lineItemId: item.lineItemId,
-                quantity: qty,
-              }).catch((err) => {
-                showToast({
-                  title: 'Update failed',
-                  description: err instanceof Error ? err.message : 'Unable to update quantity',
-                  tone: 'danger',
+        {cartItems.map((item) => {
+          const confirmRemoveItem = () => {
+            const isLastItem = cartItems.length === 1;
+            Alert.alert(
+              isLastItem ? 'Remove Last Item?' : 'Remove Item',
+              isLastItem
+                ? `Removing ${item.name} will empty your cart from ${activeCart?.storeName ?? 'this store'}.`
+                : `Remove ${item.name} from your cart?`,
+              [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                  text: 'Remove',
+                  style: 'destructive',
+                  onPress: () => {
+                    void removeLineItem({
+                      storeId: item.storeId,
+                      lineItemId: item.lineItemId,
+                    }).catch((err) => {
+                      showToast({
+                        title: 'Remove failed',
+                        description: err instanceof Error ? err.message : 'Unable to remove item',
+                        tone: 'danger',
+                      });
+                    });
+                  },
+                },
+              ],
+            );
+          };
+
+          return (
+            <CartLineItem
+              key={item.lineItemId}
+              item={{
+                id: item.lineItemId,
+                catalogItemId: item.catalogItemId,
+                name: item.name,
+                unitPrice: paiseToRupees(item.unitPricePaise),
+                quantity: item.quantity,
+                notes: item.notes ?? undefined,
+              }}
+              onUpdateQuantity={(qty) => {
+                if (qty <= 0) {
+                  confirmRemoveItem();
+                  return;
+                }
+                void updateLineQuantity({
+                  storeId: item.storeId,
+                  lineItemId: item.lineItemId,
+                  quantity: qty,
+                }).catch((err) => {
+                  showToast({
+                    title: 'Update failed',
+                    description: err instanceof Error ? err.message : 'Unable to update quantity',
+                    tone: 'danger',
+                  });
                 });
-              });
-            }}
-            onRemove={() => {
-              void removeLineItem({
-                storeId: item.storeId,
-                lineItemId: item.lineItemId,
-              }).catch((err) => {
-                showToast({
-                  title: 'Remove failed',
-                  description: err instanceof Error ? err.message : 'Unable to remove item',
-                  tone: 'danger',
-                });
-              });
-            }}
-          />
-        ))}
+              }}
+              onRemove={confirmRemoveItem}
+            />
+          );
+        })}
       </View>
 
       <View className="gap-2 rounded-3xl border border-border bg-surface p-4 shadow-sm">
