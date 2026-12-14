@@ -18,6 +18,7 @@ export default function ProtectedLayout() {
         <Stack.Screen name="checkout/index" options={{ headerShown: true, title: 'Checkout' }} />
         <Stack.Screen name="content/[slug]" options={{ headerShown: true, title: 'Information' }} />
         <Stack.Screen name="notifications/index" />
+        <Stack.Screen name="offers/index" options={{ headerShown: true, title: 'Offers & Coupons' }} />
         <Stack.Screen name="orders/[orderId]" options={{ headerShown: true, title: 'Order Details' }} />
         <Stack.Screen name="parcel/index" />
         <Stack.Screen name="parcel/[id]" options={{ headerShown: true, title: 'Parcel Tracking' }} />
@@ -27,6 +28,7 @@ export default function ProtectedLayout() {
         />
         <Stack.Screen name="rides/index" />
         <Stack.Screen name="rides/[tripId]" options={{ headerShown: true, title: 'Ride Tracking' }} />
+        <Stack.Screen name="search/index" options={{ headerShown: true, title: 'Search' }} />
         <Stack.Screen name="services/index" />
         <Stack.Screen name="stores/index" options={{ headerShown: true, title: 'Nearby Stores' }} />
         <Stack.Screen name="stores/[storeId]" options={{ headerShown: true, title: 'Store' }} />

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Image, RefreshControl, ScrollView, Share, Text, View } from 'react-native';
+import { Alert, Image, RefreshControl, ScrollView, Share, Text, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import {
@@ -92,7 +92,12 @@ interface CustomerSubscriptionRow {
 export default function StoreDetailScreen() {
   const { storeId } = useLocalSearchParams<{ storeId: string }>();
   const { showToast } = useToast();
-  const [accent, foreground, warning] = useThemeColor(['accent', 'foreground', 'warning']);
+  const [accent, foreground, muted, warning] = useThemeColor([
+    'accent',
+    'foreground',
+    'muted',
+    'warning',
+  ]);
   const {
     identity,
     cartsByStore,
@@ -115,6 +120,7 @@ export default function StoreDetailScreen() {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
   const [selectedSection, setSelectedSection] = useState<string>('All');
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
+  const [itemNotes, setItemNotes] = useState('');
   const [subscriptionId, setSubscriptionId] = useState<string | null>(null);
   const [favoriteBusy, setFavoriteBusy] = useState(false);
 
@@ -151,6 +157,7 @@ export default function StoreDetailScreen() {
   const storeCart = storeId ? cartsByStore[storeId] : undefined;
   const storeItems = storeCart?.items ?? [];
   const appliedOfferCode = storeId ? (appliedOfferByStore[storeId] ?? null) : null;
+  const isStoreOpen = Boolean(data?.store.isOpen);
 
   const isGroceryMode = useMemo(() => {
     const bt = data?.store.businessType;
@@ -279,8 +286,8 @@ export default function StoreDetailScreen() {
     }
   };
 
-  const addItem = async (item: MenuItem, variant?: MenuVariant) => {
-    if (!storeId) return;
+  const addItem = async (item: MenuItem, variant?: MenuVariant, notes?: string) => {
+    if (!storeId || !isStoreOpen) return;
     try {
       await addItemToCart({
         storeId,
@@ -290,8 +297,10 @@ export default function StoreDetailScreen() {
         name: variant ? `${item.name} · ${variant.name}` : item.name,
         itemType: normalizeCartOrderType(item.itemType) ?? 'product',
         delta: 1,
+        ...(notes ? { notes } : {}),
       });
       setSelectedItem(null);
+      setItemNotes('');
     } catch (err) {
       showToast({
         title: 'Unable to update cart',
@@ -301,8 +310,11 @@ export default function StoreDetailScreen() {
     }
   };
 
-  const requestAdd = (item: MenuItem, variant?: MenuVariant) => {
-    if (!storeId) return;
+  const requestAdd = (item: MenuItem, variant?: MenuVariant, notes?: string) => {
+    if (!storeId || !isStoreOpen) {
+      showToast({ title: 'Store is currently closed', tone: 'warning' });
+      return;
+    }
     const otherStoreId =
       activeCartStoreId &&
       activeCartStoreId !== storeId &&
@@ -310,7 +322,7 @@ export default function StoreDetailScreen() {
         ? activeCartStoreId
         : null;
     if (!otherStoreId || storeCart) {
-      void addItem(item, variant);
+      void addItem(item, variant, notes);
       return;
     }
     const otherName = cartsByStore[otherStoreId]?.storeName ?? '';
@@ -323,7 +335,7 @@ export default function StoreDetailScreen() {
           text: 'Keep both',
           onPress: () => {
             setActiveCartStore(storeId);
-            void addItem(item, variant);
+            void addItem(item, variant, notes);
           },
         },
         {
@@ -331,7 +343,7 @@ export default function StoreDetailScreen() {
           style: 'destructive',
           onPress: () => {
             void clearStoreCart(otherStoreId)
-              .then(() => addItem(item, variant))
+              .then(() => addItem(item, variant, notes))
               .catch((err) =>
                 showToast({
                   title: 'Unable to clear previous cart',
@@ -432,11 +444,17 @@ export default function StoreDetailScreen() {
               <Text className="text-[11px] font-semibold text-danger">Out of stock</Text>
             </View>
           ) : totalQuantity > 0 && !item.variants.length ? (
-            <View className="flex-row items-center gap-1 rounded-full border border-accent/25 bg-accent/10 p-1">
+            <View
+              className={`flex-row items-center gap-1 rounded-full border border-accent/25 bg-accent/10 p-1 ${
+                isStoreOpen ? '' : 'opacity-50'
+              }`}
+            >
               <PressableFeedback
+                isDisabled={!isStoreOpen}
                 accessibilityRole="button"
                 accessibilityLabel={`Decrease ${item.name} quantity`}
                 onPress={() => {
+                  if (!isStoreOpen) return;
                   const line = matchingLines.at(-1);
                   if (line) {
                     void updateLineQuantity({
@@ -460,6 +478,7 @@ export default function StoreDetailScreen() {
                 {totalQuantity}
               </Text>
               <PressableFeedback
+                isDisabled={!isStoreOpen}
                 accessibilityRole="button"
                 accessibilityLabel={`Increase ${item.name} quantity`}
                 onPress={() => requestAdd(item)}
@@ -471,8 +490,16 @@ export default function StoreDetailScreen() {
           ) : (
             <Button
               size="sm"
+              isDisabled={!isStoreOpen}
               className="min-w-20 rounded-full"
-              onPress={() => (item.variants.length ? setSelectedItem(item) : requestAdd(item))}
+              onPress={() => {
+                if (item.variants.length) {
+                  setItemNotes('');
+                  setSelectedItem(item);
+                } else {
+                  requestAdd(item);
+                }
+              }}
             >
               <Button.Label>
                 {item.variants.length
@@ -499,42 +526,58 @@ export default function StoreDetailScreen() {
       : undefined;
 
     return (
-      <CatalogItemCard
-        key={item.id}
-        item={{
-          id: item.id,
-          storeId: storeId ?? '',
-          name: item.name,
-          description: item.description,
-          itemType: item.itemType,
-          basePrice: paiseToRupees(displayPricePaise),
-          isAvailable: item.isAvailable,
-          imageUrl: item.images[0]?.url ?? null,
-        }}
-        compareAtPrice={compareAtPaise ? paiseToRupees(compareAtPaise) : null}
-        unitLabel={item.unitLabel ?? item.categoryName}
-        isVegetarian={item.isVegetarian}
-        hasVariants={item.variants.length > 0}
-        pricePrefix={item.variants.length > 0 ? 'From' : undefined}
-        quantityInCart={item.variants.length > 0 ? 0 : totalQuantity}
-        onPress={() => router.push(`/products/${item.id}`)}
-        onAdd={() => (item.variants.length ? setSelectedItem(item) : requestAdd(item))}
-        onUpdateQuantity={(_itemId, nextQty) => {
-          const line = matchingLines.at(-1);
-          if (!line) return;
-          void updateLineQuantity({
-            storeId: line.storeId,
-            lineItemId: line.lineItemId,
-            quantity: nextQty,
-          }).catch((err) =>
-            showToast({
-              title: 'Unable to update quantity',
-              description: err instanceof Error ? err.message : 'Please try again',
-              tone: 'danger',
-            }),
-          );
-        }}
-      />
+      <View key={item.id} className={isStoreOpen ? undefined : 'opacity-70'}>
+        <CatalogItemCard
+          item={{
+            id: item.id,
+            storeId: storeId ?? '',
+            name: item.name,
+            description: item.description,
+            itemType: item.itemType,
+            basePrice: paiseToRupees(displayPricePaise),
+            isAvailable: item.isAvailable,
+            imageUrl: item.images[0]?.url ?? null,
+          }}
+          compareAtPrice={compareAtPaise ? paiseToRupees(compareAtPaise) : null}
+          unitLabel={item.unitLabel ?? item.categoryName}
+          isVegetarian={item.isVegetarian}
+          hasVariants={item.variants.length > 0}
+          pricePrefix={item.variants.length > 0 ? 'From' : undefined}
+          quantityInCart={item.variants.length > 0 ? 0 : totalQuantity}
+          onPress={() => router.push(`/products/${item.id}`)}
+          onAdd={() => {
+            if (!isStoreOpen) {
+              showToast({ title: 'Store is currently closed', tone: 'warning' });
+              return;
+            }
+            if (item.variants.length) {
+              setItemNotes('');
+              setSelectedItem(item);
+            } else {
+              requestAdd(item);
+            }
+          }}
+          onUpdateQuantity={
+            isStoreOpen
+              ? (_itemId, nextQty) => {
+                  const line = matchingLines.at(-1);
+                  if (!line) return;
+                  void updateLineQuantity({
+                    storeId: line.storeId,
+                    lineItemId: line.lineItemId,
+                    quantity: nextQty,
+                  }).catch((err) =>
+                    showToast({
+                      title: 'Unable to update quantity',
+                      description: err instanceof Error ? err.message : 'Please try again',
+                      tone: 'danger',
+                    }),
+                  );
+                }
+              : undefined
+          }
+        />
+      </View>
     );
   };
 
@@ -686,6 +729,18 @@ export default function StoreDetailScreen() {
             </View>
           </View>
 
+          {data?.store && !isStoreOpen ? (
+            <View
+              className="rounded-2xl border border-danger/30 bg-danger/10 px-4 py-3"
+              accessibilityRole="alert"
+            >
+              <Text className="text-sm font-bold text-danger">Store is currently closed</Text>
+              <Text className="mt-0.5 text-xs text-danger/90">
+                Ordering is unavailable right now. You can still browse the menu.
+              </Text>
+            </View>
+          ) : null}
+
           {data?.offers.length ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               <View className="flex-row gap-2">
@@ -822,16 +877,40 @@ export default function StoreDetailScreen() {
       <BottomSheet
         visible={Boolean(selectedItem)}
         title={selectedItem?.name}
-        onClose={() => setSelectedItem(null)}
+        onClose={() => {
+          setSelectedItem(null);
+          setItemNotes('');
+        }}
       >
         <View className="gap-3 pb-6">
+          <View className="gap-1.5">
+            <Text className="text-xs font-semibold text-muted">
+              Special Instructions / Cooking Note (optional)
+            </Text>
+            <TextInput
+              value={itemNotes}
+              onChangeText={setItemNotes}
+              placeholder="e.g. Less spicy, no onions, extra sauce..."
+              placeholderTextColor={muted}
+              multiline
+              maxLength={200}
+              className="min-h-16 rounded-2xl border border-border bg-field px-3.5 py-2.5 text-sm text-foreground"
+              accessibilityLabel="Special Instructions or Cooking Note"
+            />
+          </View>
+
           {selectedItem?.variants
             .filter((variant) => variant.isAvailable)
             .map((variant) => (
               <PressableFeedback
                 key={variant.id}
-                onPress={() => requestAdd(selectedItem, variant)}
-                className="flex-row items-center justify-between rounded-2xl border border-border bg-surface p-4 active:opacity-85"
+                isDisabled={!isStoreOpen}
+                onPress={() =>
+                  requestAdd(selectedItem, variant, itemNotes.trim() ? itemNotes.trim() : undefined)
+                }
+                className={`flex-row items-center justify-between rounded-2xl border border-border bg-surface p-4 active:opacity-85 ${
+                  isStoreOpen ? '' : 'opacity-50'
+                }`}
               >
                 <View className="flex-1 pr-3">
                   <Text className="text-sm font-bold text-foreground">{variant.name}</Text>

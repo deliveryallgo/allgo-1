@@ -2,14 +2,21 @@ import { useCallback, useEffect, useState } from 'react';
 import { Image, RefreshControl, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { HugeiconsIcon } from '@hugeicons/react-native';
-import { ArrowDown01Icon, Location01Icon, Notification01Icon } from '@hugeicons/core-free-icons';
+import {
+  ArrowDown01Icon,
+  Clock01Icon,
+  Location01Icon,
+  Notification01Icon,
+  Search01Icon,
+  Tag01Icon,
+} from '@hugeicons/core-free-icons';
 import { useThemeColor } from 'heroui-native/hooks';
-import { Button, Card, Typography } from 'heroui-native';
-import type { NearbyStoreResult } from '@org/types';
+import { Button, Card, PressableFeedback, Typography } from 'heroui-native';
+import type { NearbyStoreResult, OrderSummary } from '@org/types';
 import {
   AppEmptyState,
   CartFloatingBar,
-  SearchBar,
+  OrderCard,
   SkeletonCard,
   ServiceCategoryGrid,
   type ServiceCategoryItem,
@@ -42,12 +49,12 @@ interface ApiBanner {
 
 export default function CustomerHomeScreen() {
   const { showToast } = useToast();
-  const [accent, foreground] = useThemeColor(['accent', 'foreground']);
+  const [accent, foreground, muted] = useThemeColor(['accent', 'foreground', 'muted']);
   const { identity, cartsByStore } = useSession();
-  const [search, setSearch] = useState('');
   const [services, setServices] = useState<ApiServiceCategory[]>([]);
   const [banners, setBanners] = useState<ApiBanner[]>([]);
   const [stores, setStores] = useState<NearbyStoreResult[]>([]);
+  const [recentOrders, setRecentOrders] = useState<OrderSummary[]>([]);
   const [unserviceable, setUnserviceable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -96,12 +103,18 @@ export default function CustomerHomeScreen() {
   const loadHomeData = useCallback(async () => {
     setError(null);
     try {
-      const [servicesRes, bannersRes] = await Promise.all([
+      const [servicesRes, bannersRes, ordersRes] = await Promise.all([
         mobileCustomerApi.request<{ items: ApiServiceCategory[] }>('/services?homeOnly=true'),
         mobileCustomerApi.request<{ items: ApiBanner[] }>('/banners?placement=home_carousel'),
+        identity?.customerProfile
+          ? mobileCustomerApi
+              .request<OrderSummary[]>('/orders/mine?limit=3&offset=0')
+              .catch(() => [] as OrderSummary[])
+          : Promise.resolve([] as OrderSummary[]),
       ]);
       setServices(servicesRes.items ?? []);
       setBanners(bannersRes.items ?? []);
+      setRecentOrders(Array.isArray(ordersRes) ? ordersRes : []);
 
       if (coords) {
         const storeServices = servicesRes.items.filter((service) =>
@@ -111,7 +124,6 @@ export default function CustomerHomeScreen() {
           latitude: String(coords.latitude),
           longitude: String(coords.longitude),
         });
-        if (search.trim()) params.set('search', search.trim());
         const lists = await Promise.all(
           storeServices.map(async (service) => {
             const query = new URLSearchParams(params);
@@ -140,7 +152,7 @@ export default function CustomerHomeScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [coords, search]);
+  }, [coords, identity?.customerProfile]);
 
   useEffect(() => {
     void resolveCustomerLocation();
@@ -222,11 +234,53 @@ export default function CustomerHomeScreen() {
           </Button>
         </View>
 
-        <SearchBar
-          value={search}
-          onChangeText={setSearch}
-          placeholder="Search food, groceries, rides, parcels..."
-        />
+        <PressableFeedback
+          onPress={() => router.push('/search')}
+          accessibilityRole="search"
+          accessibilityLabel="Search food, groceries, rides, parcels"
+          className="min-h-12 flex-row items-center gap-2.5 rounded-xl border border-border bg-surface px-3.5"
+        >
+          <HugeiconsIcon icon={Search01Icon} size={18} color={muted} />
+          <Typography className="flex-1 text-sm font-medium text-muted">
+            Search food, groceries, rides, parcels...
+          </Typography>
+        </PressableFeedback>
+
+        <View className="flex-row gap-3">
+          <PressableFeedback
+            onPress={() => router.push('/offers')}
+            accessibilityRole="button"
+            accessibilityLabel="View Offers and Coupons"
+            className="flex-1 flex-row items-center gap-2.5 rounded-2xl border border-border bg-surface p-3"
+          >
+            <View className="h-9 w-9 items-center justify-center rounded-xl bg-accent/10">
+              <HugeiconsIcon icon={Tag01Icon} size={18} color={accent} />
+            </View>
+            <View className="flex-1">
+              <Typography className="text-xs font-bold text-foreground">Offers</Typography>
+              <Typography className="text-[11px] text-muted" numberOfLines={1}>
+                Deals & coupons
+              </Typography>
+            </View>
+          </PressableFeedback>
+
+          <PressableFeedback
+            onPress={() => router.push('/orders')}
+            accessibilityRole="button"
+            accessibilityLabel="View Recent Orders"
+            className="flex-1 flex-row items-center gap-2.5 rounded-2xl border border-border bg-surface p-3"
+          >
+            <View className="h-9 w-9 items-center justify-center rounded-xl bg-accent/10">
+              <HugeiconsIcon icon={Clock01Icon} size={18} color={accent} />
+            </View>
+            <View className="flex-1">
+              <Typography className="text-xs font-bold text-foreground">Recent Orders</Typography>
+              <Typography className="text-[11px] text-muted" numberOfLines={1}>
+                Track & reorder
+              </Typography>
+            </View>
+          </PressableFeedback>
+        </View>
 
         {banners.length > 0 ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-1">
@@ -312,6 +366,31 @@ export default function CustomerHomeScreen() {
             />
           ) : null}
         </View>
+
+        {recentOrders.length > 0 ? (
+          <View className="gap-2">
+            <View className="flex-row items-center justify-between">
+              <Typography className="text-base font-bold text-foreground">Recent Orders</Typography>
+              <Button
+                variant="ghost"
+                size="sm"
+                onPress={() => router.push('/orders')}
+                className="min-h-11 rounded-xl px-2"
+              >
+                <Button.Label className="text-xs font-semibold text-accent">See all</Button.Label>
+              </Button>
+            </View>
+            <View className="gap-3">
+              {recentOrders.map((order) => (
+                <OrderCard
+                  key={order.id}
+                  order={order}
+                  onPress={() => router.push(`/orders/${order.id}`)}
+                />
+              ))}
+            </View>
+          </View>
+        ) : null}
 
         <View className="gap-2">
           <Typography className="text-base font-bold text-foreground">Popular Near You</Typography>

@@ -11,6 +11,7 @@ import {
   CartFloatingBar,
   formatPaiseAsInr,
   SearchBar,
+  SegmentedControl,
   SkeletonCard,
   StoreCard,
   detectCurrentLocation,
@@ -37,6 +38,7 @@ interface Coordinates {
 }
 
 type QuickFilter = 'all' | 'offers' | 'open' | 'top_rated';
+type SortOption = 'distance' | 'rating';
 
 const PAGE_SIZE = 20;
 
@@ -45,6 +47,11 @@ const QUICK_FILTERS: Array<{ id: QuickFilter; label: string }> = [
   { id: 'offers', label: 'Offers' },
   { id: 'open', label: 'Open Now' },
   { id: 'top_rated', label: 'Rated 4.0+' },
+];
+
+const SORT_OPTIONS: Array<{ value: SortOption; label: string }> = [
+  { value: 'distance', label: 'Distance' },
+  { value: 'rating', label: 'Rating' },
 ];
 
 export default function StoreListingScreen() {
@@ -62,7 +69,9 @@ export default function StoreListingScreen() {
   const [services, setServices] = useState<ServicesResponse['items']>([]);
   const [stores, setStores] = useState<NearbyStoreResult[]>([]);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
+  const [sortBy, setSortBy] = useState<SortOption>('distance');
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [locationSheetOpen, setLocationSheetOpen] = useState(false);
@@ -75,6 +84,13 @@ export default function StoreListingScreen() {
     () => services.find((service) => service.serviceType === serviceType)?.name ?? serviceType,
     [services, serviceType],
   );
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   const resolveCoordinates = useCallback(async () => {
     if (isValidGeoPoint(profileLat, profileLon)) {
@@ -119,7 +135,7 @@ export default function StoreListingScreen() {
           page: String(nextPage),
           limit: String(PAGE_SIZE),
           ...(serviceType ? { serviceType } : {}),
-          ...(search.trim() ? { search: search.trim() } : {}),
+          ...(debouncedSearch ? { search: debouncedSearch } : {}),
         });
         const [serviceResult, discovery] = await Promise.all([
           mobileCustomerApi.request<ServicesResponse>('/services'),
@@ -137,7 +153,7 @@ export default function StoreListingScreen() {
         setLoadingMore(false);
       }
     },
-    [coords, resolveCoordinates, search, serviceType],
+    [coords, debouncedSearch, resolveCoordinates, serviceType],
   );
 
   useEffect(() => {
@@ -176,17 +192,24 @@ export default function StoreListingScreen() {
   );
 
   const filteredStores = useMemo(() => {
-    if (quickFilter === 'offers') {
-      return stores.filter((s) => Boolean(s.activeOfferTitle?.trim()));
-    }
-    if (quickFilter === 'open') {
-      return stores.filter((s) => s.isOpen);
-    }
-    if (quickFilter === 'top_rated') {
-      return stores.filter((s) => s.ratingCount > 0 && s.ratingAverage >= 4);
-    }
-    return stores;
-  }, [quickFilter, stores]);
+    const base =
+      quickFilter === 'offers'
+        ? stores.filter((s) => Boolean(s.activeOfferTitle?.trim()))
+        : quickFilter === 'open'
+          ? stores.filter((s) => s.isOpen)
+          : quickFilter === 'top_rated'
+            ? stores.filter((s) => s.ratingCount > 0 && s.ratingAverage >= 4)
+            : stores;
+
+    // oxlint-disable-next-line unicorn/no-array-sort
+    return base.slice().sort((a, b) => {
+      if (sortBy === 'rating') {
+        if (b.ratingAverage !== a.ratingAverage) return b.ratingAverage - a.ratingAverage;
+        if (b.ratingCount !== a.ratingCount) return b.ratingCount - a.ratingCount;
+      }
+      return a.distanceKm - b.distanceKm;
+    });
+  }, [quickFilter, sortBy, stores]);
 
   const categoryHeading =
     serviceType === 'food'
@@ -289,32 +312,40 @@ export default function StoreListingScreen() {
         ) : null}
 
         {!unsupportedActiveService ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <View className="flex-row gap-2">
-              {QUICK_FILTERS.map((chip) => {
-                const selected = quickFilter === chip.id;
-                return (
-                  <PressableFeedback
-                    key={chip.id}
-                    onPress={() => setQuickFilter(chip.id)}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    className={`rounded-full border px-3.5 py-1.5 ${
-                      selected ? 'border-accent bg-accent/10' : 'border-border bg-surface'
-                    }`}
-                  >
-                    <Text
-                      className={`text-xs font-semibold ${
-                        selected ? 'text-accent' : 'text-foreground'
+          <View className="gap-2.5">
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <View className="flex-row gap-2">
+                {QUICK_FILTERS.map((chip) => {
+                  const selected = quickFilter === chip.id;
+                  return (
+                    <PressableFeedback
+                      key={chip.id}
+                      onPress={() => setQuickFilter(chip.id)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      className={`rounded-full border px-3.5 py-1.5 ${
+                        selected ? 'border-accent bg-accent/10' : 'border-border bg-surface'
                       }`}
                     >
-                      {chip.label}
-                    </Text>
-                  </PressableFeedback>
-                );
-              })}
+                      <Text
+                        className={`text-xs font-semibold ${
+                          selected ? 'text-accent' : 'text-foreground'
+                        }`}
+                      >
+                        {chip.label}
+                      </Text>
+                    </PressableFeedback>
+                  );
+                })}
+              </View>
+            </ScrollView>
+            <View className="flex-row items-center justify-between gap-3">
+              <Text className="text-xs font-semibold text-muted">Sort by</Text>
+              <View className="w-48">
+                <SegmentedControl options={SORT_OPTIONS} value={sortBy} onChange={setSortBy} />
+              </View>
             </View>
-          </ScrollView>
+          </View>
         ) : null}
 
         {unsupportedActiveService ? (
