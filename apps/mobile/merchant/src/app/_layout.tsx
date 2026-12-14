@@ -1,10 +1,11 @@
 import '../../global.css';
 import { useEffect } from 'react';
-import { Text, View } from 'react-native';
+import { ActivityIndicator, Text, View } from 'react-native';
 import { SplashScreen, Stack } from 'expo-router';
 import { Button } from 'heroui-native';
-import { MobileProviders, useMobileStackScreenOptions } from '@org/ui-mobile';
+import { MobileProviders, mobileAppName, useMobileStackScreenOptions } from '@org/ui-mobile';
 import { SessionProvider, useSession } from '../store/session';
+import SessionExpiredScreen from './(auth)/session-expired';
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
@@ -22,9 +23,24 @@ function SplashScreenController() {
 
 function MerchantNavigator() {
   const stackScreenOptions = useMobileStackScreenOptions();
-  const { identity, isLoading, bootError, bootstrap } = useSession();
+  const { identity, isLoading, sessionExpired, bootError, bootstrap } = useSession();
 
-  if (!isLoading && bootError && !identity) {
+  if (isLoading) {
+    return (
+      <View className="flex-1 items-center justify-center gap-3 bg-background p-6">
+        <ActivityIndicator size="large" />
+        <Text className="text-base font-semibold text-foreground">
+          {mobileAppName}
+        </Text>
+      </View>
+    );
+  }
+
+  if (sessionExpired && !identity) {
+    return <SessionExpiredScreen />;
+  }
+
+  if (bootError && !identity) {
     return (
       <View className="flex-1 items-center justify-center gap-3 bg-background p-6">
         <Text className="text-center text-base font-semibold text-foreground">

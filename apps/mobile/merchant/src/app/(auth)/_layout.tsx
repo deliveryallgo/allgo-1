@@ -12,6 +12,10 @@ export default function AuthLayout() {
         name="verify-otp"
         options={{ title: 'Verify your phone' }}
       />
+      <Stack.Screen
+        name="session-expired"
+        options={{ title: 'Session expired' }}
+      />
     </Stack>
   );
 }
