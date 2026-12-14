@@ -1,9 +1,30 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { router } from 'expo-router';
 import type { OrderSummary } from '@org/types';
-import { AppEmptyState, BrandHeader, OrderActionBar, OrderCard, useLivePolling, useToast } from '@org/ui-mobile';
+import {
+  AppEmptyState,
+  BrandHeader,
+  OrderActionBar,
+  OrderCard,
+  SearchBar,
+  SegmentedControl,
+  useLivePolling,
+  useToast,
+} from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../../lib/auth';
 import { useSession } from '../../../../store/session';
+
+type OrderFilter = 'all' | 'new' | 'preparing' | 'ready' | 'completed' | 'cancelled';
+
+const ORDER_FILTER_OPTIONS: Array<{ value: OrderFilter; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'new', label: 'New' },
+  { value: 'preparing', label: 'Preparing' },
+  { value: 'ready', label: 'Ready' },
+  { value: 'completed', label: 'Completed' },
+  { value: 'cancelled', label: 'Cancelled' },
+];
 
 export default function MerchantOrdersScreen() {
   const { showToast } = useToast();
@@ -13,6 +34,8 @@ export default function MerchantOrdersScreen() {
   );
   const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<OrderFilter>('all');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -66,6 +89,41 @@ export default function MerchantOrdersScreen() {
 
   const selectedOrder = orders.find((o) => o.id === selectedOrderId) ?? null;
 
+  const filteredOrders = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return orders.filter((order) => {
+      if (q) {
+        const matchesNumber = order.orderNumber.toLowerCase().includes(q);
+        const matchesId = order.id.toLowerCase().includes(q);
+        if (!matchesNumber && !matchesId) return false;
+      }
+
+      switch (statusFilter) {
+        case 'new':
+          return order.status === 'confirmed';
+        case 'preparing':
+          return order.status === 'merchant_accepted' || order.status === 'preparing';
+        case 'ready':
+          return (
+            order.status === 'ready_for_pickup' ||
+            order.status === 'picked_up' ||
+            order.status === 'in_transit'
+          );
+        case 'completed':
+          return order.status === 'delivered';
+        case 'cancelled':
+          return (
+            order.status === 'cancelled' ||
+            order.status === 'failed_delivery' ||
+            order.status === 'refunded'
+          );
+        case 'all':
+        default:
+          return true;
+      }
+    });
+  }, [orders, searchQuery, statusFilter]);
+
   if (loading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
@@ -91,6 +149,18 @@ export default function MerchantOrdersScreen() {
     >
       <BrandHeader roleLabel="Merchant Partner" subtitle="LIVE INCOMING ORDERS" />
       <Text className="text-lg font-bold text-foreground">Live Store Orders</Text>
+      <SearchBar
+        value={searchQuery}
+        onChangeText={setSearchQuery}
+        placeholder="Search by order #..."
+      />
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <SegmentedControl
+          options={ORDER_FILTER_OPTIONS}
+          value={statusFilter}
+          onChange={setStatusFilter}
+        />
+      </ScrollView>
       {selectedOrder ? (
         <OrderActionBar
           status={selectedOrder.status}
@@ -113,17 +183,24 @@ export default function MerchantOrdersScreen() {
         />
       ) : null}
 
-      {orders.length === 0 ? (
+      {filteredOrders.length === 0 ? (
         <AppEmptyState
-          title="No orders yet"
-          description="Incoming store orders will appear here."
+          title={orders.length === 0 ? 'No orders yet' : 'No matching orders'}
+          description={
+            orders.length === 0
+              ? 'Incoming store orders will appear here.'
+              : 'Try a different search or status filter.'
+          }
         />
       ) : (
-        orders.map((order) => (
+        filteredOrders.map((order) => (
           <OrderCard
             key={order.id}
             order={order}
-            onSelect={(id) => setSelectedOrderId(id)}
+            onSelect={(id) => {
+              setSelectedOrderId(id);
+              router.push(`/orders/${id}` as never);
+            }}
           />
         ))
       )}

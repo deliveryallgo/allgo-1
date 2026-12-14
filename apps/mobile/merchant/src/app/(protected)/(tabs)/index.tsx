@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, View } from 'react-native';
+import { RefreshControl, ScrollView, Switch, View } from 'react-native';
 import { router } from 'expo-router';
 import { Button, Card, Spinner, Typography } from 'heroui-native';
 import type { OrderSummary } from '@org/types';
-import { AppEmptyState, BrandHeader, KpiGrid, OrderCard, useLivePolling } from '@org/ui-mobile';
+import { AppEmptyState, BrandHeader, KpiGrid, OrderCard, useLivePolling, useToast } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
 
 export default function MerchantDashboardScreen() {
+  const { showToast } = useToast();
   const { identity, refreshIdentity } = useSession();
+  const [storeId, setStoreId] = useState<string | null>(null);
+  const [isStoreOpen, setIsStoreOpen] = useState<boolean>(true);
+  const [togglingStatus, setTogglingStatus] = useState(false);
   const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -22,15 +26,20 @@ export default function MerchantDashboardScreen() {
       const membership = me?.merchantMemberships[0] as
         { storeId?: string; merchantAccountId?: string; merchantId?: string } | undefined;
       let sid = membership?.storeId ?? null;
-      if (!sid) {
-        const accountId = membership?.merchantAccountId ?? membership?.merchantId;
-        if (accountId) {
-          const stores = await mobileMerchantApi.request<Array<{ id: string }>>(
-            `/merchants/${accountId}/stores`,
-          );
-          sid = stores[0]?.id ?? null;
+      const accountId = membership?.merchantAccountId ?? membership?.merchantId;
+      if (accountId) {
+        const stores = await mobileMerchantApi.request<Array<{ id: string; isOpen?: boolean }>>(
+          `/merchants/${accountId}/stores`,
+        );
+        const matchedStore = (sid ? stores.find((s) => s.id === sid) : undefined) ?? stores[0];
+        if (matchedStore) {
+          sid = matchedStore.id;
+          if (typeof matchedStore.isOpen === 'boolean') {
+            setIsStoreOpen(matchedStore.isOpen);
+          }
         }
       }
+      setStoreId(sid);
       if (!sid) {
         setOrders([]);
         setNeedsStoreSetup(true);
@@ -87,6 +96,51 @@ export default function MerchantDashboardScreen() {
     >
       <BrandHeader roleLabel="Merchant Partner" subtitle="LIVE STORE OPERATIONS" />
 
+      {storeId ? (
+        <Card
+          variant="secondary"
+          className="flex-row items-center justify-between rounded-3xl border border-border px-4 py-3"
+        >
+          <View className="gap-0.5">
+            <Typography className="text-sm font-bold text-foreground">
+              {isStoreOpen ? 'Store Open' : 'Store Closed'}
+            </Typography>
+            <Typography className="text-xs text-muted">
+              {isStoreOpen ? 'Accepting incoming orders' : 'Paused for new orders'}
+            </Typography>
+          </View>
+          <Switch
+            value={isStoreOpen}
+            disabled={togglingStatus}
+            accessibilityLabel="Toggle store open or closed"
+            onValueChange={async (nextValue) => {
+              const prev = isStoreOpen;
+              setIsStoreOpen(nextValue);
+              setTogglingStatus(true);
+              try {
+                await mobileMerchantApi.request(`/merchants/stores/${storeId}/status`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ isOpen: nextValue }),
+                });
+                showToast({
+                  title: nextValue ? 'Store is now open' : 'Store is now closed',
+                  tone: 'success',
+                });
+              } catch (err) {
+                setIsStoreOpen(prev);
+                showToast({
+                  title: 'Failed to update store status',
+                  description: err instanceof Error ? err.message : 'Unable to toggle store status',
+                  tone: 'danger',
+                });
+              } finally {
+                setTogglingStatus(false);
+              }
+            }}
+          />
+        </Card>
+      ) : null}
+
       <KpiGrid
         items={[
           { id: 'total-orders', label: 'Total Orders', value: String(orders.length) },
@@ -112,6 +166,14 @@ export default function MerchantDashboardScreen() {
           onPress={() => router.push('/inventory')}
         >
           <Button.Label>Inventory</Button.Label>
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          className="flex-1 rounded-full"
+          onPress={() => router.push('/analytics')}
+        >
+          <Button.Label>Analytics</Button.Label>
         </Button>
       </View>
 
@@ -152,7 +214,7 @@ export default function MerchantDashboardScreen() {
             <OrderCard
               key={order.id}
               order={order}
-              onSelect={() => router.push('/(protected)/(tabs)/orders')}
+              onSelect={(id) => router.push(`/orders/${id}` as never)}
             />
           ))
       )}
