@@ -66,6 +66,15 @@ export const serverEnvSchema = z
     S3_PUBLIC_URL: z.string().optional().default(''),
 
     PUSH_PROVIDER: z.enum(['console', 'expo', 'fcm']).default('console'),
+
+    MOBILE_ATTESTATION_REQUIRED: z
+      .string()
+      .optional()
+      .transform((v) => v === 'true'),
+    APPLE_APP_ATTEST_TEAM_ID: z.string().optional().default(''),
+    APPLE_APP_ATTEST_BUNDLE_IDS: z.string().optional().default(''),
+    GOOGLE_PLAY_INTEGRITY_PACKAGE_NAMES: z.string().optional().default(''),
+    GOOGLE_PLAY_INTEGRITY_API_KEY: z.string().optional().default(''),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === 'production' && data.PAYMENT_PROVIDER === 'mock') {
@@ -180,6 +189,8 @@ export function buildCorsConfig(env: ServerEnv): CorsConfig {
       'Authorization',
       'X-App-Id',
       'X-App-Version',
+      'X-App-Platform',
+      'X-App-Attestation',
       'X-Device-Id',
       'X-Device-Name',
       'X-Device-Type',

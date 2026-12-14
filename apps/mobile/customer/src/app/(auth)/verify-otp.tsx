@@ -30,7 +30,7 @@ export default function CustomerVerifyOtpScreen() {
       return;
     }
 
-    router.replace('/(protected)/(tabs)/home');
+    router.replace('/');
   };
 
   if (!phone) {

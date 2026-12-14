@@ -39,6 +39,8 @@ export interface CreateAppAuthClientOptions {
   baseURL: string;
   appId: AppId;
   appVersion?: string;
+  platform?: 'ios' | 'android' | 'web';
+  getAttestationToken?: () => Promise<string | null> | string | null;
   storage?: AuthStorage;
 }
 
@@ -48,49 +50,92 @@ export function createAppAuthClient(options: CreateAppAuthClientOptions) {
   const deviceIdKey = `allgo_device_id_${options.appId}`;
 
   let cachedToken: string | null | undefined;
+  let tokenLoadPromise: Promise<string | null> | null = null;
   let cachedDeviceId: string | null = null;
+  let deviceIdInitPromise: Promise<string> | null = null;
 
-  // Eagerly resolve or generate a persistent device ID
+  function resolveOrCreateDeviceId(): Promise<string> {
+    if (deviceIdInitPromise) {
+      return deviceIdInitPromise;
+    }
+    deviceIdInitPromise = (async () => {
+      try {
+        const stored = await storage.getItem(deviceIdKey);
+        if (typeof stored === 'string' && stored.length > 0) {
+          cachedDeviceId = stored;
+          return stored;
+        }
+      } catch {
+        // fall through to generate a fresh device ID
+      }
+      if (cachedDeviceId) {
+        return cachedDeviceId;
+      }
+      const nextId = generateDeviceId();
+      cachedDeviceId = nextId;
+      try {
+        await storage.setItem(deviceIdKey, nextId);
+      } catch {
+        // ignore storage write failures; cachedDeviceId retains the value in memory
+      }
+      return nextId;
+    })();
+    return deviceIdInitPromise;
+  }
+
+  // Eagerly resolve or generate a persistent device ID without overwriting an in-flight read
   const initialDeviceId = storage.getItem(deviceIdKey);
   if (typeof initialDeviceId === 'string' && initialDeviceId.length > 0) {
     cachedDeviceId = initialDeviceId;
-  } else if (initialDeviceId instanceof Promise) {
-    void initialDeviceId.then((resolved) => {
-      if (resolved) {
-        cachedDeviceId = resolved;
-      } else {
-        const nextId = generateDeviceId();
-        cachedDeviceId = nextId;
-        void storage.setItem(deviceIdKey, nextId);
-      }
-      return null;
-    });
+    deviceIdInitPromise = Promise.resolve(initialDeviceId);
   } else {
-    const nextId = generateDeviceId();
-    cachedDeviceId = nextId;
-    void storage.setItem(deviceIdKey, nextId);
+    void resolveOrCreateDeviceId();
   }
 
   function getDeviceId(): string | null {
-    if (!cachedDeviceId) {
-      cachedDeviceId = generateDeviceId();
-      void storage.setItem(deviceIdKey, cachedDeviceId);
-    }
     return cachedDeviceId;
+  }
+
+  async function getDeviceIdAsync(): Promise<string> {
+    if (cachedDeviceId) {
+      return cachedDeviceId;
+    }
+    return resolveOrCreateDeviceId();
   }
 
   async function getToken(): Promise<string | null> {
     if (cachedToken !== undefined) {
       return cachedToken;
     }
-    const stored = await storage.getItem(tokenKey);
-    cachedToken = stored ?? null;
-    return cachedToken;
+    if (!tokenLoadPromise) {
+      tokenLoadPromise = Promise.resolve(storage.getItem(tokenKey))
+        .then((stored) => {
+          const resolved = stored ?? null;
+          if (cachedToken === undefined) {
+            cachedToken = resolved;
+          }
+          return cachedToken;
+        })
+        .catch(() => {
+          if (cachedToken === undefined) {
+            cachedToken = null;
+          }
+          return cachedToken;
+        })
+        .finally(() => {
+          tokenLoadPromise = null;
+        });
+    }
+    return tokenLoadPromise;
   }
 
   async function setToken(token: string): Promise<void> {
-    cachedToken = token;
-    await storage.setItem(tokenKey, token);
+    const trimmed = token.trim();
+    if (!trimmed) {
+      return;
+    }
+    cachedToken = trimmed;
+    await storage.setItem(tokenKey, trimmed);
   }
 
   async function clearToken(): Promise<void> {
@@ -99,29 +144,42 @@ export function createAppAuthClient(options: CreateAppAuthClientOptions) {
   }
 
   const baseUrl = options.baseURL.replace(/\/+$/, '');
+  const isBrowserRuntime =
+    'window' in globalThis &&
+    'document' in globalThis &&
+    typeof (globalThis as { document?: unknown }).document !== 'undefined';
 
   async function directAuthRequest<T>(
     path: string,
     body?: Record<string, unknown>,
+    method: 'GET' | 'POST' = 'POST',
   ): Promise<{ data: T | null; error: { message: string; status?: number } | null }> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15000);
+    const isSignOut = path.includes('/sign-out');
     try {
-      const token = await getToken();
-      const deviceId = getDeviceId();
+      const [token, deviceId, attestationToken] = await Promise.all([
+        getToken(),
+        getDeviceIdAsync(),
+        options.getAttestationToken ? Promise.resolve(options.getAttestationToken()) : null,
+      ]);
       const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
         'x-app-id': options.appId,
       };
+      if (method !== 'GET') {
+        headers['Content-Type'] = 'application/json';
+      }
       if (options.appVersion) headers['x-app-version'] = options.appVersion;
+      if (options.platform) headers['x-app-platform'] = options.platform;
+      if (attestationToken) headers['x-app-attestation'] = attestationToken;
       if (deviceId) headers['x-device-id'] = deviceId;
-      if (token) headers['Authorization'] = `Bearer ${token}`;
+      if (!isBrowserRuntime && token) headers['Authorization'] = `Bearer ${token}`;
 
       const res = await fetch(`${baseUrl}/api/auth${path}`, {
-        method: 'POST',
+        method,
         headers,
-        body: body ? JSON.stringify(body) : '{}',
-        credentials: 'omit',
+        ...(method !== 'GET' ? { body: body ? JSON.stringify(body) : '{}' } : {}),
+        credentials: isBrowserRuntime ? 'include' : 'omit',
         signal: controller.signal,
       });
 
@@ -134,6 +192,11 @@ export function createAppAuthClient(options: CreateAppAuthClientOptions) {
       }
 
       if (!res.ok) {
+        if (isSignOut) {
+          await clearToken();
+        } else if (res.status === 401 && path.includes('/get-session')) {
+          await clearToken();
+        }
         const msg =
           (typeof parsed?.message === 'string' && parsed.message) ||
           (typeof parsed?.error === 'string' && parsed.error) ||
@@ -141,9 +204,9 @@ export function createAppAuthClient(options: CreateAppAuthClientOptions) {
         return { data: null, error: { message: msg, status: res.status } };
       }
 
-      if (path.includes('/sign-out')) {
+      if (isSignOut) {
         await clearToken();
-      } else {
+      } else if (!isBrowserRuntime) {
         const headerToken = res.headers.get('set-auth-token');
         const sessionObj = parsed?.session as { token?: string } | undefined;
         const bodyToken =
@@ -156,6 +219,9 @@ export function createAppAuthClient(options: CreateAppAuthClientOptions) {
 
       return { data: parsed as T, error: null };
     } catch (err) {
+      if (isSignOut) {
+        await clearToken();
+      }
       const message =
         err instanceof Error && err.name === 'AbortError'
           ? 'Request timed out. Check your API connection.'
@@ -174,6 +240,13 @@ export function createAppAuthClient(options: CreateAppAuthClientOptions) {
       setToken,
       clearToken,
       getDeviceId,
+      getDeviceIdAsync,
+      getSession: () =>
+        directAuthRequest<{ session?: unknown; user?: unknown } | null>(
+          '/get-session',
+          undefined,
+          'GET',
+        ),
       phoneNumber: {
         sendOtp: (input: { phoneNumber: string }) =>
           directAuthRequest<{ message?: string }>('/phone-number/send-otp', input),
@@ -186,6 +259,11 @@ export function createAppAuthClient(options: CreateAppAuthClientOptions) {
       setToken: typeof setToken;
       clearToken: typeof clearToken;
       getDeviceId: typeof getDeviceId;
+      getDeviceIdAsync: typeof getDeviceIdAsync;
+      getSession: () => Promise<{
+        data: { session?: unknown; user?: unknown } | null;
+        error: { message: string; status?: number } | null;
+      }>;
     };
   }
 
@@ -227,6 +305,7 @@ export function createAppAuthClient(options: CreateAppAuthClientOptions) {
     setToken,
     clearToken,
     getDeviceId,
+    getDeviceIdAsync,
   });
 }
 

@@ -19,9 +19,9 @@ import {
   isValidGeoPoint,
   useToast,
 } from '@org/ui-mobile';
-import { LocationPickerSheet } from '../../../../components/location-picker-sheet';
-import { mobileCustomerApi } from '../../../../lib/auth';
-import { useSession } from '../../../../store/session';
+import { LocationPickerSheet } from '../../../components/location-picker-sheet';
+import { mobileCustomerApi } from '../../../lib/auth';
+import { useSession } from '../../../store/session';
 
 interface ApiServiceCategory {
   id: string;

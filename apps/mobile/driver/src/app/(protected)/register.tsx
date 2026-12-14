@@ -56,11 +56,11 @@ export default function DriverRegisterScreen() {
       const identity = await mobileDriverApi.getMe();
       const route = resolveIdentityRoute(identity, 'driver');
       if (route === 'home') {
-        router.replace('/(protected)/(tabs)/home');
+        router.replace('/');
         return;
       }
       if (route === 'login') {
-        router.replace('/(auth)/login');
+        await signOut();
         return;
       }
       if (identity.mobilityPartner?.verificationStatus) {

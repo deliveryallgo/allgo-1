@@ -7,7 +7,7 @@ export default function MerchantTabLayout() {
   return (
     <Tabs screenOptions={tabScreenOptions} tabBar={(props) => <MobileTabBar {...props} />}>
       <Tabs.Screen
-        name="dashboard"
+        name="index"
         options={{
           title: 'Dashboard',
           tabBarIcon: ({ focused }) => <TabBarIcon label="dashboard" focused={focused} />,

@@ -7,7 +7,7 @@ export default function CustomerTabLayout() {
   return (
     <Tabs screenOptions={tabScreenOptions} tabBar={(props) => <MobileTabBar {...props} />}>
       <Tabs.Screen
-        name="home"
+        name="index"
         options={{
           title: 'Home',
           tabBarIcon: ({ focused }) => <TabBarIcon label="home" focused={focused} />,

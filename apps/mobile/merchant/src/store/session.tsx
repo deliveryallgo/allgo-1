@@ -2,21 +2,29 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
 import { APP_IDS } from '@org/constants';
 import {
+  isUnauthorizedAuthError,
   performSafeSignOut,
   resolveBootRoute,
   type BootRouteResult,
 } from '@org/auth/mobile-gate';
 import type { AuthenticatedIdentity } from '@org/types';
-import { mobileMerchantApi, mobileMerchantAuthClient } from '../lib/auth';
+import {
+  mobileMerchantApi,
+  mobileMerchantAuthClient,
+  subscribeMerchantUnauthorized,
+} from '../lib/auth';
 
 interface SessionContextValue {
   identity: AuthenticatedIdentity | null;
   isLoading: boolean;
+  bootError: string | null;
   bootstrap: () => Promise<BootRouteResult>;
   refreshIdentity: () => Promise<AuthenticatedIdentity | null>;
   signOut: () => Promise<void>;
@@ -26,31 +34,59 @@ const SessionContext = createContext<SessionContextValue | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [identity, setIdentity] = useState<AuthenticatedIdentity | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const identityRef = useRef<AuthenticatedIdentity | null>(null);
+  identityRef.current = identity;
 
   const bootstrap = useCallback(async (): Promise<BootRouteResult> => {
     setIsLoading(true);
+    setBootError(null);
     try {
       const result = await resolveBootRoute({
         appId: APP_IDS.MERCHANT,
         authClient: mobileMerchantAuthClient,
         apiClient: mobileMerchantApi,
       });
-      setIdentity(result.identity);
+      if (result.target === 'retry') {
+        setBootError('Your session could not be checked. Check your connection and retry.');
+      } else {
+        setIdentity(result.identity);
+      }
       return result;
+    } catch (error) {
+      setBootError(
+        error instanceof Error ? error.message : 'Session check failed. Check your API connection and retry.',
+      );
+      return { target: 'retry', identity: null, crashRecoveryRoute: null };
     } finally {
       setIsLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
+
+  useEffect(() => {
+    return subscribeMerchantUnauthorized(() => {
+      setIdentity(null);
+    });
   }, []);
 
   const refreshIdentity = useCallback(async (): Promise<AuthenticatedIdentity | null> => {
     try {
       const me = await mobileMerchantApi.getMe();
       setIdentity(me);
+      setBootError(null);
       return me;
-    } catch {
-      setIdentity(null);
-      return null;
+    } catch (err) {
+      if (isUnauthorizedAuthError(err)) {
+        await mobileMerchantAuthClient.clearToken();
+        setIdentity(null);
+        return null;
+      }
+      return identityRef.current;
     }
   }, []);
 
@@ -67,6 +103,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       value={{
         identity,
         isLoading,
+        bootError,
         bootstrap,
         refreshIdentity,
         signOut,

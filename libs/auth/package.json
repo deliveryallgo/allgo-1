@@ -17,6 +17,12 @@
       "import": "./src/client.ts",
       "default": "./src/client.ts"
     },
+    "./expo-client": {
+      "@org/source": "./src/expo-client.ts",
+      "types": "./dist/expo-client.d.ts",
+      "import": "./src/expo-client.ts",
+      "default": "./src/expo-client.ts"
+    },
     "./mobile-storage": {
       "@org/source": "./src/mobile-storage.ts",
       "types": "./dist/mobile-storage.d.ts",
@@ -39,6 +45,7 @@
     ]
   },
   "dependencies": {
+    "@better-auth/expo": "1.7.29",
     "@org/constants": "workspace:*",
     "@org/database": "workspace:*",
     "@org/env": "workspace:*",

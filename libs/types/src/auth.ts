@@ -54,6 +54,7 @@ export interface MobilityPartnerSummary {
 export interface AuthenticatedIdentity {
   userId: string;
   sessionId: string;
+  sessionAppId?: AppId | null;
   name: string;
   email: string;
   isPlaceholderEmail: boolean;

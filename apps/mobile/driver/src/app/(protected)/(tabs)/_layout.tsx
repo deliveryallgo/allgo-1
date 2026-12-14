@@ -7,7 +7,7 @@ export default function DriverTabLayout() {
   return (
     <Tabs screenOptions={tabScreenOptions} tabBar={(props) => <MobileTabBar {...props} />}>
       <Tabs.Screen
-        name="home/index"
+        name="index"
         options={{
           title: 'Home',
           tabBarIcon: ({ focused }) => <TabBarIcon label="home" focused={focused} />,

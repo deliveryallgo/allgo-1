@@ -4,8 +4,8 @@ import { router } from 'expo-router';
 import { Button, Card, Spinner, Typography } from 'heroui-native';
 import type { OrderSummary } from '@org/types';
 import { AppEmptyState, BrandHeader, KpiGrid, OrderCard, useLivePolling } from '@org/ui-mobile';
-import { mobileMerchantApi } from '../../../../lib/auth';
-import { useSession } from '../../../../store/session';
+import { mobileMerchantApi } from '../../../lib/auth';
+import { useSession } from '../../../store/session';
 
 export default function MerchantDashboardScreen() {
   const { identity, refreshIdentity } = useSession();

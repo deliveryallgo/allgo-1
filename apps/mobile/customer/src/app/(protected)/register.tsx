@@ -36,11 +36,11 @@ export default function CustomerRegisterScreen() {
         if (!active) return;
 
         if (resolved === 'home') {
-          router.replace('/(protected)/(tabs)/home');
+          router.replace('/');
           return;
         }
         if (resolved === 'login') {
-          router.replace('/(auth)/login');
+          await signOut();
           return;
         }
         if (identity.name && !displayName) {
@@ -49,7 +49,7 @@ export default function CustomerRegisterScreen() {
         setRouteState(resolved);
       } catch {
         if (active) {
-          router.replace('/(auth)/login');
+          await signOut();
         }
       } finally {
         if (active) {
@@ -175,7 +175,7 @@ export default function CustomerRegisterScreen() {
 
       showToast({ title: 'Profile Completed', description: 'Welcome to Allgo', tone: 'success' });
       if (nextRoute === 'home') {
-        router.replace('/(protected)/(tabs)/home');
+        router.replace('/');
       } else {
         setRouteState(nextRoute);
       }

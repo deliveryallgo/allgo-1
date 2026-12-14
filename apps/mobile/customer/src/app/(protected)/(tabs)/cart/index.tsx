@@ -172,7 +172,7 @@ export default function CustomerCartScreen() {
           title="Your cart is empty"
           description="Browse nearby stores to add items to your cart."
           action={
-            <Button className="rounded-full" onPress={() => router.push('/(protected)/(tabs)/home')}>
+            <Button className="rounded-full" onPress={() => router.push('/')}>
               <Button.Label>Explore Stores</Button.Label>
             </Button>
           }

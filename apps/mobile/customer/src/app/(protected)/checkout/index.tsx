@@ -273,7 +273,7 @@ export default function CustomerCheckoutScreen() {
           title="Nothing to checkout"
           description="Add items to your cart before placing an order."
           action={
-            <Button className="rounded-full" onPress={() => router.replace('/(protected)/(tabs)/home')}>
+            <Button className="rounded-full" onPress={() => router.replace('/')}>
               <Button.Label>Back to Home</Button.Label>
             </Button>
           }

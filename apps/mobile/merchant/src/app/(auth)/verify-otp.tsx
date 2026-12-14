@@ -25,7 +25,7 @@ export default function MerchantVerifyOtpScreen() {
           : 'Complete your store setup to start selling.',
       tone: 'success',
     });
-    router.replace(routeState === 'home' ? '/(protected)/(tabs)/dashboard' : '/(protected)/register');
+    router.replace(routeState === 'home' ? '/' : '/(protected)/register');
   };
 
   if (!phone) {

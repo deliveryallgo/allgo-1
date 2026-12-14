@@ -11,8 +11,8 @@ import {
   useLivePolling,
   useToast,
 } from '@org/ui-mobile';
-import { mobileDriverApi } from '../../../../lib/auth';
-import { useSession } from '../../../../store/session';
+import { mobileDriverApi } from '../../../lib/auth';
+import { useSession } from '../../../store/session';
 
 export default function DriverHomeScreen() {
   const { showToast } = useToast();

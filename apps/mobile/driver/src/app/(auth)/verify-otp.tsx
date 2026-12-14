@@ -25,7 +25,7 @@ export default function DriverVerifyOtpScreen() {
           : 'Complete your partner onboarding to go online.',
       tone: 'success',
     });
-    router.replace(routeState === 'home' ? '/(protected)/(tabs)/home' : '/(protected)/register');
+    router.replace(routeState === 'home' ? '/' : '/(protected)/register');
   };
 
   if (!phone) {

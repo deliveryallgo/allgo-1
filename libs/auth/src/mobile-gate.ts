@@ -26,14 +26,30 @@ export interface BootRouteResult {
   crashRecoveryRoute: string | null;
 }
 
+export function getAuthErrorStatus(err: unknown): number | undefined {
+  if (typeof err !== 'object' || err === null) {
+    return undefined;
+  }
+  return (err as { statusCode?: number; status?: number }).statusCode ??
+    (err as { status?: number }).status;
+}
+
+export function isUnauthorizedAuthError(err: unknown): boolean {
+  return getAuthErrorStatus(err) === 401;
+}
+
 /**
  * Shared boot & crash-recovery resolver for AllGo mobile apps.
- * Validates persisted token against /me, checks app access/onboarding status,
- * and checks for an active order/delivery crash-recovery route.
+ * Validates persisted token (or browser session cookie) against /me,
+ * checks app access/onboarding status, and checks for an active order/delivery crash-recovery route.
  */
 export async function resolveBootRoute(options: ResolveBootRouteOptions): Promise<BootRouteResult> {
   const token = await options.authClient.getToken();
-  if (!token) {
+  const isBrowserRuntime =
+    'window' in globalThis &&
+    'document' in globalThis &&
+    typeof (globalThis as { document?: unknown }).document !== 'undefined';
+  if (!token && !isBrowserRuntime) {
     return { target: 'login', identity: null, crashRecoveryRoute: null };
   }
 
@@ -50,11 +66,7 @@ export async function resolveBootRoute(options: ResolveBootRouteOptions): Promis
 
     return { target, identity, crashRecoveryRoute };
   } catch (err) {
-    const status =
-      typeof err === 'object' && err !== null
-        ? ((err as { statusCode?: number; status?: number }).statusCode ??
-          (err as { status?: number }).status)
-        : undefined;
+    const status = getAuthErrorStatus(err);
     if (status === 401 || status === 403) {
       await options.authClient.clearToken();
       return { target: 'login', identity: null, crashRecoveryRoute: null };

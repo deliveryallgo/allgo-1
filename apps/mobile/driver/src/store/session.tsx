@@ -2,21 +2,31 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
 import { APP_IDS } from '@org/constants';
 import {
+  isUnauthorizedAuthError,
   performSafeSignOut,
   resolveBootRoute,
   type BootRouteResult,
 } from '@org/auth/mobile-gate';
 import type { AuthenticatedIdentity } from '@org/types';
-import { mobileDriverApi, mobileDriverAuthClient } from '../lib/auth';
+import {
+  mobileDriverApi,
+  mobileDriverAuthClient,
+  subscribeDriverUnauthorized,
+} from '../lib/auth';
 
 interface SessionContextValue {
   identity: AuthenticatedIdentity | null;
   isLoading: boolean;
+  bootError: string | null;
+  crashRecoveryRoute: string | null;
+  clearCrashRecoveryRoute: () => void;
   bootstrap: () => Promise<BootRouteResult>;
   refreshIdentity: () => Promise<AuthenticatedIdentity | null>;
   signOut: () => Promise<void>;
@@ -28,10 +38,19 @@ const SessionContext = createContext<SessionContextValue | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [identity, setIdentity] = useState<AuthenticatedIdentity | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [crashRecoveryRoute, setCrashRecoveryRoute] = useState<string | null>(null);
+  const identityRef = useRef<AuthenticatedIdentity | null>(null);
+  identityRef.current = identity;
+
+  const clearCrashRecoveryRoute = useCallback(() => {
+    setCrashRecoveryRoute(null);
+  }, []);
 
   const bootstrap = useCallback(async (): Promise<BootRouteResult> => {
     setIsLoading(true);
+    setBootError(null);
     try {
       const result = await resolveBootRoute({
         appId: APP_IDS.DRIVER,
@@ -56,21 +75,46 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           }
         },
       });
-      setIdentity(result.identity);
+      if (result.target === 'retry') {
+        setBootError('Your session could not be checked. Check your connection and retry.');
+      } else {
+        setIdentity(result.identity);
+        setCrashRecoveryRoute(result.crashRecoveryRoute);
+      }
       return result;
+    } catch (error) {
+      setBootError(
+        error instanceof Error ? error.message : 'Session check failed. Check your API connection and retry.',
+      );
+      return { target: 'retry', identity: null, crashRecoveryRoute: null };
     } finally {
       setIsLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
+
+  useEffect(() => {
+    return subscribeDriverUnauthorized(() => {
+      setIdentity(null);
+    });
   }, []);
 
   const refreshIdentity = useCallback(async (): Promise<AuthenticatedIdentity | null> => {
     try {
       const me = await mobileDriverApi.getMe();
       setIdentity(me);
+      setBootError(null);
       return me;
-    } catch {
-      setIdentity(null);
-      return null;
+    } catch (err) {
+      if (isUnauthorizedAuthError(err)) {
+        await mobileDriverAuthClient.clearToken();
+        setIdentity(null);
+        return null;
+      }
+      return identityRef.current;
     }
   }, []);
 
@@ -87,6 +131,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       value={{
         identity,
         isLoading,
+        bootError,
+        crashRecoveryRoute,
+        clearCrashRecoveryRoute,
         bootstrap,
         refreshIdentity,
         signOut,

@@ -1,4 +1,5 @@
 import { betterAuth } from 'better-auth';
+import { expo } from '@better-auth/expo';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { admin } from 'better-auth/plugins/admin';
@@ -26,7 +27,24 @@ import {
 import { getBetterAuthTrustedOrigins, getServerEnv } from '@org/env';
 import { dispatchNotification, sendOtpSms } from '@org/notifications';
 import { generatePlaceholderEmail, normalizePhoneNumber } from '@org/utils';
+import { verifyMobileAttestation } from './attestation.js';
 import { findAuthorizedPlatformAdminPhone } from './platform-admin-phone.js';
+
+const VALID_APP_IDS = new Set<string>(Object.values(APP_IDS));
+
+const STRICT_APP_ID_PATHS = new Set([
+  '/phone-number/send-otp',
+  '/phone-number/verify',
+  '/sign-in/email',
+  '/sign-in/phone-number',
+  '/sign-up/email',
+  '/request-password-reset',
+  '/forget-password',
+  '/reset-password',
+  '/phone-number/request-password-reset',
+  '/phone-number/reset-password',
+  '/sign-out',
+]);
 
 const ADMIN_ONLY_PATHS = new Set([
   '/sign-in/email',
@@ -91,7 +109,10 @@ export function createAuthServer() {
     }),
     trustedOrigins: [
       ...trustedOrigins,
-      ...(env.NODE_ENV === 'development' ? ['exp://*'] : []),
+      'allgo-customer://',
+      'allgo-driver://',
+      'allgo-merchant://',
+      ...(env.NODE_ENV === 'development' ? ['exp://', 'exp://**'] : []),
     ],
     emailAndPassword: {
       enabled: true,
@@ -130,7 +151,7 @@ export function createAuthServer() {
       enabled: env.NODE_ENV !== 'test',
       window: 60,
       max: 60,
-      storage: 'memory',
+      storage: 'database',
       customRules: {
         '/phone-number/send-otp': { window: 60, max: 5 },
         '/phone-number/verify': { window: 60, max: 10 },
@@ -167,6 +188,24 @@ export function createAuthServer() {
         }
 
         const appHeader = ctx.headers?.get('x-app-id');
+        if (appHeader && !VALID_APP_IDS.has(appHeader)) {
+          throw new APIError('FORBIDDEN', {
+            message: 'Unrecognized x-app-id header.',
+          });
+        }
+        if (STRICT_APP_ID_PATHS.has(ctx.path) && !appHeader) {
+          throw new APIError('FORBIDDEN', {
+            message: 'Valid x-app-id header is required.',
+          });
+        }
+        if (ctx.path === '/phone-number/send-otp' || ctx.path === '/phone-number/verify') {
+          const attestation = await verifyMobileAttestation(ctx.headers, env);
+          if (!attestation.ok) {
+            throw new APIError('FORBIDDEN', {
+              message: attestation.reason ?? 'Mobile app attestation failed.',
+            });
+          }
+        }
         const body = ctx.body as { email?: string; phoneNumber?: string } | undefined;
 
         if (ADMIN_ONLY_PATHS.has(ctx.path)) {
@@ -318,6 +357,7 @@ export function createAuthServer() {
       },
     },
     plugins: [
+      expo(),
       phoneNumber({
         otpLength: OTP_LENGTH,
         expiresIn: OTP_EXPIRY_SECONDS,

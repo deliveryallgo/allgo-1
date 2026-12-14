@@ -2,15 +2,25 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
 import { APP_IDS } from '@org/constants';
-import { performSafeSignOut, resolveBootRoute, type BootRouteResult } from '@org/auth/mobile-gate';
+import {
+  isUnauthorizedAuthError,
+  performSafeSignOut,
+  resolveBootRoute,
+  type BootRouteResult,
+} from '@org/auth/mobile-gate';
 import type { AuthenticatedIdentity } from '@org/types';
-import { mobileCustomerApi, mobileCustomerAuthClient } from '../lib/auth';
+import {
+  mobileCustomerApi,
+  mobileCustomerAuthClient,
+  subscribeCustomerUnauthorized,
+} from '../lib/auth';
 import { registerCustomerGeocoder } from '../lib/geocoder';
 import {
   createCanonicalCartController,
@@ -28,6 +38,9 @@ export type { CanonicalCartLineItem, CanonicalStoreCart, CartOrderType };
 interface SessionContextValue {
   identity: AuthenticatedIdentity | null;
   isLoading: boolean;
+  bootError: string | null;
+  crashRecoveryRoute: string | null;
+  clearCrashRecoveryRoute: () => void;
   bootstrap: () => Promise<BootRouteResult>;
   refreshIdentity: () => Promise<AuthenticatedIdentity | null>;
   signOut: () => Promise<void>;
@@ -79,7 +92,11 @@ const SessionContext = createContext<SessionContextValue | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [identity, setIdentity] = useState<AuthenticatedIdentity | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [crashRecoveryRoute, setCrashRecoveryRoute] = useState<string | null>(null);
+  const identityRef = useRef<AuthenticatedIdentity | null>(null);
+  identityRef.current = identity;
   const [cartState, setCartState] = useState<CanonicalCartState>(createInitialCanonicalCartState);
   const [appliedOfferByStore, setAppliedOfferByStore] = useState<Record<string, string | null>>({});
   const cartStateRef = useRef(cartState);
@@ -102,8 +119,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [updateCartState],
   );
 
+  const clearCrashRecoveryRoute = useCallback(() => {
+    setCrashRecoveryRoute(null);
+  }, []);
+
   const bootstrap = useCallback(async (): Promise<BootRouteResult> => {
     setIsLoading(true);
+    setBootError(null);
     try {
       const result = await resolveBootRoute({
         appId: APP_IDS.CUSTOMER,
@@ -122,37 +144,64 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           }
         },
       });
-      setIdentity(result.identity);
-      if (result.identity?.customerProfile) {
-        const installationId =
-          mobileCustomerAuthClient.getDeviceId() ?? `customer-${result.identity.userId}`;
-        void mobileCustomerApi
-          .request('/devices/push-token', {
-            method: 'POST',
-            body: JSON.stringify({
-              installationId,
-              appId: APP_IDS.CUSTOMER,
-              platform: 'expo',
-              token: `expo_customer_${result.identity.userId}`,
-            }),
-          })
-          .catch(() => undefined);
-        void cartController.loadAllCarts().catch(() => undefined);
+      if (result.target === 'retry') {
+        setBootError('Your session could not be checked. Try again when you are online.');
+      } else {
+        setIdentity(result.identity);
+        setCrashRecoveryRoute(result.crashRecoveryRoute);
+        if (result.identity?.customerProfile) {
+          const installationId =
+            mobileCustomerAuthClient.getDeviceId() ?? `customer-${result.identity.userId}`;
+          void mobileCustomerApi
+            .request('/devices/push-token', {
+              method: 'POST',
+              body: JSON.stringify({
+                installationId,
+                appId: APP_IDS.CUSTOMER,
+                platform: 'expo',
+                token: `expo_customer_${result.identity.userId}`,
+              }),
+            })
+            .catch(() => undefined);
+          void cartController.loadAllCarts().catch(() => undefined);
+        }
       }
       return result;
+    } catch (error) {
+      setBootError(
+        error instanceof Error ? error.message : 'Your session could not be checked.',
+      );
+      return { target: 'retry', identity: null, crashRecoveryRoute: null };
     } finally {
       setIsLoading(false);
     }
+  }, [cartController]);
+
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
+
+  useEffect(() => {
+    return subscribeCustomerUnauthorized(() => {
+      setIdentity(null);
+      setAppliedOfferByStore({});
+      cartController.clearAllCachedCarts();
+    });
   }, [cartController]);
 
   const refreshIdentity = useCallback(async (): Promise<AuthenticatedIdentity | null> => {
     try {
       const me = await mobileCustomerApi.getMe();
       setIdentity(me);
+      setBootError(null);
       return me;
-    } catch {
-      setIdentity(null);
-      return null;
+    } catch (err) {
+      if (isUnauthorizedAuthError(err)) {
+        await mobileCustomerAuthClient.clearToken();
+        setIdentity(null);
+        return null;
+      }
+      return identityRef.current;
     }
   }, []);
 
@@ -236,6 +285,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       value={{
         identity,
         isLoading,
+        bootError,
+        crashRecoveryRoute,
+        clearCrashRecoveryRoute,
         bootstrap,
         refreshIdentity,
         signOut,

@@ -16,6 +16,7 @@ import {
   type StoreFormValues,
 } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../lib/auth';
+import { useSession } from '../../store/session';
 
 const STEPS = [
   { id: 'business', label: 'Business' },
@@ -31,6 +32,7 @@ type OnboardResponse = {
 
 export default function MerchantRegisterScreen() {
   const router = useRouter();
+  const { signOut } = useSession();
   const { showToast } = useToast();
   const [step, setStep] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
@@ -46,11 +48,11 @@ export default function MerchantRegisterScreen() {
       const identity = await mobileMerchantApi.getMe();
       const route = resolveIdentityRoute(identity, 'merchant');
       if (route === 'home') {
-        router.replace('/(protected)/(tabs)/dashboard');
+        router.replace('/');
         return;
       }
       if (route === 'login') {
-        router.replace('/(auth)/login');
+        await signOut();
         return;
       }
 
@@ -212,7 +214,7 @@ export default function MerchantRegisterScreen() {
           step === 2
             ? () => {
                 if (verificationStatus === 'approved') {
-                  router.replace('/(protected)/(tabs)/dashboard');
+                  router.replace('/');
                 } else {
                   void refreshStatus();
                 }
@@ -255,7 +257,7 @@ export default function MerchantRegisterScreen() {
               status={verificationStatus}
               onAction={
                 verificationStatus === 'approved'
-                  ? () => router.replace('/(protected)/(tabs)/dashboard')
+                  ? () => router.replace('/')
                   : () => void refreshStatus()
               }
               actionLabel={verificationStatus === 'approved' ? 'Go to Dashboard' : 'Check Status'}

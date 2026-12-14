@@ -19,7 +19,10 @@ export interface ApiClientConfig {
   baseUrl: string;
   appId: AppId;
   getToken?: () => Promise<string | null> | string | null;
+  getCookie?: () => Promise<string | null> | string | null;
   getDeviceId?: () => string | null;
+  onTokenRefreshed?: (token: string) => Promise<void> | void;
+  onUnauthorized?: () => Promise<void> | void;
   timeoutMs?: number;
 }
 
@@ -34,9 +37,19 @@ export function createApiClient(config: ApiClientConfig) {
       headers.set('Content-Type', 'application/json');
     }
 
-    const token = config.getToken ? await config.getToken() : null;
+    const isBrowserRuntime =
+      'window' in globalThis &&
+      'document' in globalThis &&
+      typeof (globalThis as { document?: unknown }).document !== 'undefined';
+
+    const token = !isBrowserRuntime && config.getToken ? await config.getToken() : null;
     if (token) {
       headers.set('Authorization', `Bearer ${token}`);
+    }
+
+    const cookie = !isBrowserRuntime && config.getCookie ? await config.getCookie() : null;
+    if (cookie && !headers.has('Cookie')) {
+      headers.set('Cookie', cookie);
     }
 
     const deviceId = config.getDeviceId ? config.getDeviceId() : null;
@@ -68,7 +81,8 @@ export function createApiClient(config: ApiClientConfig) {
         ...init,
         headers,
         signal: controller.signal,
-        credentials: config.getToken ? 'omit' : 'include',
+        credentials:
+          isBrowserRuntime || (!config.getToken && !config.getCookie) ? 'include' : 'omit',
       });
     } catch (err) {
       if (timedOut) {
@@ -80,6 +94,11 @@ export function createApiClient(config: ApiClientConfig) {
       if (callerSignal) {
         callerSignal.removeEventListener('abort', onCallerAbort);
       }
+    }
+
+    const refreshedToken = !isBrowserRuntime ? response.headers.get('set-auth-token') : null;
+    if (refreshedToken && config.onTokenRefreshed) {
+      await config.onTokenRefreshed(refreshedToken);
     }
 
     const rawText = await response.text();
@@ -98,6 +117,9 @@ export function createApiClient(config: ApiClientConfig) {
     }
 
     if (!response.ok) {
+      if (response.status === 401 && config.onUnauthorized) {
+        await config.onUnauthorized();
+      }
       if (parsed && !parsed.success && parsed.error) {
         throw new ApiClientError(
           parsed.error.message,

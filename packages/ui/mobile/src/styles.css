@@ -4,135 +4,157 @@
 @source './';
 
 /*
- * AllGo Shared Mobile Design System (HeroUI Native + Uniwind)
- * Single source of truth for Customer, Driver, and Merchant apps.
- * Mobile tokens mirror the web's neutral HeroUI palette.
+ * AllGo Shared Mobile Design System
+ * Customer | Merchant | Driver
+ * Brand: Royal Blue + Ice White + Deep Navy
  */
+
 @layer theme {
   :root {
-    /* Keep the same token set in each variant; Uniwind validates theme parity. */
     @variant light {
-      /* Base Colors */
-      --accent: oklch(0.205 0 0);
-      --accent-foreground: oklch(0.985 0 0);
-      --background: oklch(1 0 0);
-      --foreground: oklch(0.145 0 0);
+      /* Brand */
+      --accent: oklch(0.546 0.245 262);
+      --accent-foreground: oklch(1 0 0);
+
+      /* Base */
+      --background: oklch(0.985 0.008 255);
+      --foreground: oklch(0.208 0.042 265);
 
       /* Surface */
       --surface: oklch(1 0 0);
-      --surface-foreground: oklch(0.145 0 0);
-      --surface-secondary: oklch(0.97 0 0);
-      --surface-secondary-foreground: oklch(0.205 0 0);
-      --surface-tertiary: oklch(0.945 0 0);
-      --surface-tertiary-foreground: oklch(0.145 0 0);
+      --surface-foreground: oklch(0.208 0.042 265);
+
+      --surface-secondary: oklch(0.965 0.018 255);
+      --surface-secondary-foreground: oklch(0.208 0.042 265);
+
+      --surface-tertiary: oklch(0.94 0.025 255);
+      --surface-tertiary-foreground: oklch(0.208 0.042 265);
 
       /* Overlay */
       --overlay: oklch(1 0 0);
-      --overlay-foreground: oklch(0.145 0 0);
-      --backdrop: oklch(0.18 0 0 / 32%);
+      --overlay-foreground: oklch(0.208 0.042 265);
+      --backdrop: oklch(0.15 0.03 265 / 40%);
 
-      --muted: oklch(0.556 0 0);
-      --default: oklch(0.97 0 0);
-      --default-foreground: oklch(0.205 0 0);
+      /* Neutral */
+      --muted: oklch(0.554 0.035 260);
+      --default: oklch(0.95 0.015 255);
+      --default-foreground: oklch(0.208 0.042 265);
 
       /* Form Fields */
-      --field-background: oklch(0.97 0 0);
-      --field-foreground: oklch(0.145 0 0);
-      --field-placeholder: oklch(0.556 0 0);
-      --field-border: oklch(0.922 0 0);
+      --field-background: oklch(0.99 0.005 255);
+      --field-foreground: oklch(0.208 0.042 265);
+      --field-placeholder: oklch(0.62 0.025 260);
+      --field-border: oklch(0.90 0.025 255);
 
       /* Status Colors */
       --success: oklch(0.627 0.194 149.214);
-      --success-foreground: oklch(0.985 0 0);
+      --success-foreground: oklch(1 0 0);
+
       --warning: oklch(0.769 0.188 70.08);
-      --warning-foreground: oklch(0.145 0 0);
+      --warning-foreground: oklch(0.208 0.042 265);
+
       --danger: oklch(0.577 0.245 27.325);
-      --danger-foreground: oklch(0.985 0 0);
+      --danger-foreground: oklch(1 0 0);
 
-      /* Component & Misc Colors */
+      /* Component */
       --segment: oklch(1 0 0);
-      --segment-foreground: oklch(0.145 0 0);
-      --border: oklch(0.922 0 0);
-      --separator: oklch(0.922 0 0);
-      --focus: oklch(0.708 0 0);
-      --link: var(--accent);
+      --segment-foreground: oklch(0.208 0.042 265);
 
-      /* Auth Screen Tokens (Light) */
-      --auth-hero-top: var(--background);
-      --auth-hero-bottom: var(--background);
-      --auth-navy: var(--foreground);
-      --auth-blue: var(--accent);
-      --auth-muted: var(--muted);
-      --auth-placeholder: var(--field-placeholder);
-      --auth-border: var(--border);
-      --auth-hairline: var(--separator);
-      --auth-error: var(--danger);
-      --auth-btn-from: var(--accent);
-      --auth-btn-to: var(--accent);
-      --auth-btn-off-from: var(--default);
-      --auth-btn-off-to: var(--default);
+      --border: oklch(0.90 0.025 255);
+      --separator: oklch(0.92 0.015 255);
+      --focus: oklch(0.546 0.245 262);
+      --link: oklch(0.546 0.245 262);
+
+      /* Auth Screen */
+      --auth-hero-top: oklch(0.975 0.018 255);
+      --auth-hero-bottom: oklch(1 0 0);
+
+      --auth-navy: oklch(0.208 0.042 265);
+      --auth-blue: oklch(0.546 0.245 262);
+      --auth-muted: oklch(0.554 0.035 260);
+      --auth-placeholder: oklch(0.62 0.025 260);
+      --auth-border: oklch(0.90 0.025 255);
+      --auth-hairline: oklch(0.92 0.015 255);
+      --auth-error: oklch(0.577 0.245 27.325);
+
+      --auth-btn-from: oklch(0.62 0.23 258);
+      --auth-btn-to: oklch(0.50 0.25 265);
+
+      --auth-btn-off-from: oklch(0.92 0.015 255);
+      --auth-btn-off-to: oklch(0.92 0.015 255);
     }
 
     @variant dark {
-      /* Base Colors */
-      --accent: oklch(0.922 0 0);
-      --accent-foreground: oklch(0.205 0 0);
-      --background: oklch(0.145 0 0);
-      --foreground: oklch(0.985 0 0);
+      /* Brand */
+      --accent: oklch(0.70 0.19 255);
+      --accent-foreground: oklch(0.145 0.025 265);
+
+      /* Base */
+      --background: oklch(0.145 0.025 265);
+      --foreground: oklch(0.985 0.005 255);
 
       /* Surface */
-      --surface: oklch(0.205 0 0);
-      --surface-foreground: oklch(0.985 0 0);
-      --surface-secondary: oklch(0.269 0 0);
-      --surface-secondary-foreground: oklch(0.985 0 0);
-      --surface-tertiary: oklch(0.305 0 0);
-      --surface-tertiary-foreground: oklch(0.985 0 0);
+      --surface: oklch(0.205 0.03 265);
+      --surface-foreground: oklch(0.985 0.005 255);
+
+      --surface-secondary: oklch(0.245 0.035 265);
+      --surface-secondary-foreground: oklch(0.985 0.005 255);
+
+      --surface-tertiary: oklch(0.285 0.04 265);
+      --surface-tertiary-foreground: oklch(0.985 0.005 255);
 
       /* Overlay */
-      --overlay: oklch(0.205 0 0);
-      --overlay-foreground: oklch(0.985 0 0);
-      --backdrop: oklch(0 0 0 / 50%);
+      --overlay: oklch(0.205 0.03 265);
+      --overlay-foreground: oklch(0.985 0.005 255);
+      --backdrop: oklch(0 0 0 / 60%);
 
-      --muted: oklch(0.708 0 0);
-      --default: oklch(0.269 0 0);
-      --default-foreground: oklch(0.985 0 0);
+      /* Neutral */
+      --muted: oklch(0.708 0.025 255);
+      --default: oklch(0.245 0.035 265);
+      --default-foreground: oklch(0.985 0.005 255);
 
       /* Form Fields */
-      --field-background: oklch(0.269 0 0);
-      --field-foreground: oklch(0.985 0 0);
-      --field-placeholder: oklch(0.708 0 0);
-      --field-border: oklch(1 0 0 / 10%);
+      --field-background: oklch(0.245 0.035 265);
+      --field-foreground: oklch(0.985 0.005 255);
+      --field-placeholder: oklch(0.68 0.025 255);
+      --field-border: oklch(1 0 0 / 12%);
 
       /* Status Colors */
       --success: oklch(0.696 0.17 162.48);
-      --success-foreground: oklch(0.145 0 0);
+      --success-foreground: oklch(0.145 0.025 265);
+
       --warning: oklch(0.828 0.189 84.429);
-      --warning-foreground: oklch(0.145 0 0);
+      --warning-foreground: oklch(0.145 0.025 265);
+
       --danger: oklch(0.704 0.191 22.216);
-      --danger-foreground: oklch(0.985 0 0);
+      --danger-foreground: oklch(0.985 0.005 255);
 
-      /* Component & Misc Colors */
-      --segment: oklch(0.269 0 0);
-      --segment-foreground: oklch(0.985 0 0);
-      --border: oklch(1 0 0 / 10%);
+      /* Component */
+      --segment: oklch(0.245 0.035 265);
+      --segment-foreground: oklch(0.985 0.005 255);
+
+      --border: oklch(1 0 0 / 12%);
       --separator: oklch(1 0 0 / 10%);
-      --focus: oklch(0.556 0 0);
-      --link: var(--accent);
+      --focus: oklch(0.70 0.19 255);
+      --link: oklch(0.75 0.16 255);
 
-      /* Auth Screen Tokens (Dark) */
-      --auth-hero-top: var(--background);
-      --auth-hero-bottom: var(--background);
-      --auth-navy: var(--foreground);
-      --auth-blue: var(--accent);
-      --auth-muted: var(--muted);
-      --auth-placeholder: var(--field-placeholder);
-      --auth-border: var(--border);
-      --auth-hairline: var(--separator);
-      --auth-error: var(--danger);
-      --auth-btn-from: var(--accent);
-      --auth-btn-to: var(--accent);
-      --auth-btn-off-from: var(--default);
-      --auth-btn-off-to: var(--default);
+      /* Auth Screen */
+      --auth-hero-top: oklch(0.19 0.035 265);
+      --auth-hero-bottom: oklch(0.145 0.025 265);
+
+      --auth-navy: oklch(0.985 0.005 255);
+      --auth-blue: oklch(0.70 0.19 255);
+      --auth-muted: oklch(0.708 0.025 255);
+      --auth-placeholder: oklch(0.68 0.025 255);
+      --auth-border: oklch(1 0 0 / 12%);
+      --auth-hairline: oklch(1 0 0 / 10%);
+      --auth-error: oklch(0.704 0.191 22.216);
+
+      --auth-btn-from: oklch(0.70 0.19 255);
+      --auth-btn-to: oklch(0.60 0.22 265);
+
+      --auth-btn-off-from: oklch(0.28 0.035 265);
+      --auth-btn-off-to: oklch(0.28 0.035 265);
     }
   }
 }

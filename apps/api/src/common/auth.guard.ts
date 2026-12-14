@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { resolveAuthenticatedIdentity } from '@org/auth';
-import type { AppId, PlatformRole } from '@org/constants';
+import { APP_IDS, type AppId, type PlatformRole } from '@org/constants';
 import {
   AuthorizationError,
   assertPlatformPermission,
@@ -59,15 +59,20 @@ export class AuthGuard implements CanActivate {
     if (identity.banned) {
       throw new AuthorizationError('Account is suspended');
     }
+    const VALID_APP_IDS = new Set<string>(Object.values(APP_IDS));
     const appHeader = typeof req.headers['x-app-id'] === 'string' ? req.headers['x-app-id'] : '';
+    if (!appHeader || !VALID_APP_IDS.has(appHeader)) {
+      throw new AuthorizationError('Valid x-app-id header is required');
+    }
+    if (identity.sessionAppId && identity.sessionAppId !== appHeader) {
+      throw new AuthorizationError('Session is not valid for this application');
+    }
     const blockedStatuses = new Set(['deleted', 'suspended', 'deactivated', 'revoked']);
-    if (appHeader) {
-      const appAccessStatus = identity.appAccess.find((a) => a.appId === appHeader)?.status as
-        | string
-        | undefined;
-      if (appAccessStatus && blockedStatuses.has(appAccessStatus)) {
-        throw new AuthorizationError(`Account access for ${appHeader} is suspended or revoked`);
-      }
+    const appAccessStatus = identity.appAccess.find((a) => a.appId === appHeader)?.status as
+      | string
+      | undefined;
+    if (appAccessStatus && blockedStatuses.has(appAccessStatus)) {
+      throw new AuthorizationError(`Account access for ${appHeader} is suspended or revoked`);
     }
     if (appHeader === 'customer') {
       const custStatus = identity.customerProfile?.status as string | undefined;

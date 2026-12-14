@@ -9,6 +9,7 @@ import type {
 } from '@org/constants';
 import {
   customerProfiles,
+  deviceSessions,
   eq,
   getDb,
   merchantAccounts,
@@ -35,35 +36,41 @@ export async function resolveAuthenticatedIdentity(
   const db = getDb();
   const authUser = sessionResult.user;
 
-  const [appAccessRows, staffRows, customerRows, membershipRows, partnerRows] = await Promise.all([
-    db.select().from(userAppAccess).where(eq(userAppAccess.userId, authUser.id)),
-    db
-      .select()
-      .from(platformStaffProfiles)
-      .where(eq(platformStaffProfiles.userId, authUser.id))
-      .limit(1),
-    db.select().from(customerProfiles).where(eq(customerProfiles.userId, authUser.id)).limit(1),
-    db
-      .select({
-        id: merchantMembers.id,
-        merchantAccountId: merchantMembers.merchantAccountId,
-        role: merchantMembers.role,
-        brandId: merchantMembers.brandId,
-        storeId: merchantMembers.storeId,
-        status: merchantMembers.status,
-        merchantName: merchantAccounts.businessName,
-        businessType: merchantAccounts.businessType,
-        verificationStatus: merchantAccounts.verificationStatus,
-      })
-      .from(merchantMembers)
-      .innerJoin(merchantAccounts, eq(merchantMembers.merchantAccountId, merchantAccounts.id))
-      .where(eq(merchantMembers.userId, authUser.id)),
-    db
-      .select()
-      .from(mobilityPartnerProfiles)
-      .where(eq(mobilityPartnerProfiles.userId, authUser.id))
-      .limit(1),
-  ]);
+  const [appAccessRows, staffRows, customerRows, membershipRows, partnerRows, deviceSessionRows] =
+    await Promise.all([
+      db.select().from(userAppAccess).where(eq(userAppAccess.userId, authUser.id)),
+      db
+        .select()
+        .from(platformStaffProfiles)
+        .where(eq(platformStaffProfiles.userId, authUser.id))
+        .limit(1),
+      db.select().from(customerProfiles).where(eq(customerProfiles.userId, authUser.id)).limit(1),
+      db
+        .select({
+          id: merchantMembers.id,
+          merchantAccountId: merchantMembers.merchantAccountId,
+          role: merchantMembers.role,
+          brandId: merchantMembers.brandId,
+          storeId: merchantMembers.storeId,
+          status: merchantMembers.status,
+          merchantName: merchantAccounts.businessName,
+          businessType: merchantAccounts.businessType,
+          verificationStatus: merchantAccounts.verificationStatus,
+        })
+        .from(merchantMembers)
+        .innerJoin(merchantAccounts, eq(merchantMembers.merchantAccountId, merchantAccounts.id))
+        .where(eq(merchantMembers.userId, authUser.id)),
+      db
+        .select()
+        .from(mobilityPartnerProfiles)
+        .where(eq(mobilityPartnerProfiles.userId, authUser.id))
+        .limit(1),
+      db
+        .select({ appId: deviceSessions.appId })
+        .from(deviceSessions)
+        .where(eq(deviceSessions.sessionId, sessionResult.session.id))
+        .limit(1),
+    ]);
 
   let mobilityPartnerSummary: AuthenticatedIdentity['mobilityPartner'] = null;
   const partner = partnerRows[0];
@@ -96,6 +103,7 @@ export async function resolveAuthenticatedIdentity(
   return {
     userId: authUser.id,
     sessionId: sessionResult.session.id,
+    sessionAppId: (deviceSessionRows[0]?.appId as AppId | undefined) ?? null,
     name: authUser.name,
     email: authUser.email,
     isPlaceholderEmail: isPlaceholderEmail(authUser.email),
