@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { router } from 'expo-router';
 import { Button, Card } from 'heroui-native';
-import { AppEmptyState, EarningsList, PayoutCard, useToast } from '@org/ui-mobile';
+import { AppEmptyState, EarningsList, PayoutCard, SegmentedControl, useToast } from '@org/ui-mobile';
 import { mobileDriverApi } from '../../../../lib/auth';
 
 interface PartnerEarningSummary {
@@ -38,9 +39,13 @@ interface EarningsSummary {
   items?: PartnerEarningSummary[];
 }
 
+type EarningsTab = 'summary' | 'ledger' | 'payouts';
+
 export default function DriverEarningsScreen() {
   const { showToast } = useToast();
+  const [selectedTab, setSelectedTab] = useState<EarningsTab>('summary');
   const [earnings, setEarnings] = useState<EarningsSummary>({});
+  const [ledgerItems, setLedgerItems] = useState<PartnerEarningSummary[]>([]);
   const [payouts, setPayouts] = useState<PartnerPayoutRow[]>([]);
   const [ratings, setRatings] = useState<PartnerRatingRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -50,13 +55,15 @@ export default function DriverEarningsScreen() {
   const loadData = useCallback(async () => {
     try {
       setLoadError(null);
-      const [summary, payoutList, ratingList] = await Promise.all([
+      const [summary, ledger, payoutList, ratingList] = await Promise.all([
         mobileDriverApi.request<EarningsSummary>('/partners/earnings/summary'),
+        mobileDriverApi.request<PartnerEarningSummary[]>('/partners/earnings').catch(() => []),
         mobileDriverApi.request<PartnerPayoutRow[]>('/partners/payouts').catch(() => []),
         mobileDriverApi.request<PartnerRatingRow[]>('/partners/ratings').catch(() => []),
       ]);
       setEarnings(summary);
-      setPayouts(payoutList);
+      setLedgerItems(Array.isArray(ledger) ? ledger : []);
+      setPayouts(Array.isArray(payoutList) ? payoutList : []);
       setRatings(Array.isArray(ratingList) ? ratingList : []);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to fetch earnings';
@@ -103,7 +110,7 @@ export default function DriverEarningsScreen() {
     );
   }
 
-  const items = earnings.items ?? [];
+  const items = ledgerItems.length > 0 ? ledgerItems : (earnings.items ?? []);
   const availableBalance = Number(earnings.availableBalance ?? 0);
   const totalEarnings = Number(earnings.totalEarnings ?? 0);
 
@@ -122,80 +129,114 @@ export default function DriverEarningsScreen() {
         />
       }
     >
-      <Text className="text-lg font-semibold text-foreground">Earnings & Payouts</Text>
-      <PayoutCard
-        availableBalance={availableBalance}
-        onRequestPayout={async () => {
-          if (availableBalance <= 0) {
-            showToast({
-              title: 'No balance available',
-              description: 'Complete deliveries or rides before requesting a payout.',
-              tone: 'warning',
-            });
-            return;
-          }
-          try {
-            await mobileDriverApi.request('/partners/payouts/request', {
-              method: 'POST',
-              body: JSON.stringify({
-                amount: availableBalance,
-                currency: earnings.currency ?? 'INR',
-              }),
-            });
-            showToast({ title: 'Payout requested', tone: 'success' });
-            await loadData();
-          } catch (err) {
-            showToast({
-              title: 'Payout request failed',
-              description: err instanceof Error ? err.message : 'Unable to request payout',
-              tone: 'danger',
-            });
-          }
-        }}
+      <View className="flex-row items-center justify-between">
+        <Text className="text-lg font-semibold text-foreground">Earnings & Payouts</Text>
+        <Button
+          size="sm"
+          variant="secondary"
+          className="rounded-full"
+          onPress={() => router.push('/performance')}
+        >
+          <Button.Label>Performance</Button.Label>
+        </Button>
+      </View>
+
+      <SegmentedControl
+        options={[
+          { value: 'summary', label: 'Summary' },
+          { value: 'ledger', label: 'Ledger' },
+          { value: 'payouts', label: 'Payouts' },
+        ]}
+        value={selectedTab}
+        onChange={setSelectedTab}
       />
 
-      {payouts.length > 0 ? (
-        <View className="gap-2">
-          <Text className="text-base font-semibold text-foreground">Recent Payout Requests</Text>
-          {payouts.slice(0, 5).map((p) => (
-            <Card key={p.id} className="rounded-2xl border border-border bg-surface p-3">
-              <View className="flex-row items-center justify-between">
-                <Text className="text-sm font-semibold text-foreground">
-                  {p.currency} {p.amount}
+      {selectedTab === 'summary' ? (
+        <>
+          <PayoutCard
+            availableBalance={availableBalance}
+            onRequestPayout={async () => {
+              if (availableBalance <= 0) {
+                showToast({
+                  title: 'No balance available',
+                  description: 'Complete deliveries or rides before requesting a payout.',
+                  tone: 'warning',
+                });
+                return;
+              }
+              try {
+                await mobileDriverApi.request('/partners/payouts/request', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    amount: availableBalance,
+                    currency: earnings.currency ?? 'INR',
+                  }),
+                });
+                showToast({ title: 'Payout requested', tone: 'success' });
+                await loadData();
+              } catch (err) {
+                showToast({
+                  title: 'Payout request failed',
+                  description: err instanceof Error ? err.message : 'Unable to request payout',
+                  tone: 'danger',
+                });
+              }
+            }}
+          />
+
+          <View className="gap-2">
+            <View className="flex-row items-center justify-between">
+              <Text className="text-base font-semibold text-foreground">Customer Ratings</Text>
+              {ratings.length > 0 ? (
+                <Text className="text-xs font-bold text-accent">
+                  {(ratings.reduce((sum, r) => sum + Number(r.rating || 0), 0) / ratings.length).toFixed(1)} ★ ({ratings.length})
                 </Text>
-                <Text className="text-xs font-medium capitalize text-muted">{p.status}</Text>
-              </View>
-            </Card>
-          ))}
-        </View>
+              ) : null}
+            </View>
+            {ratings.length === 0 ? (
+              <Card className="rounded-2xl border border-border bg-surface p-3">
+                <Text className="text-xs text-muted">No customer ratings yet.</Text>
+              </Card>
+            ) : (
+              ratings.slice(0, 5).map((r) => (
+                <Card key={r.id} className="rounded-2xl border border-border bg-surface p-3">
+                  <View className="gap-1">
+                    <Text className="text-sm font-bold text-foreground">{r.rating} ★</Text>
+                    {r.comment ? <Text className="text-xs text-muted">{r.comment}</Text> : null}
+                  </View>
+                </Card>
+              ))
+            )}
+          </View>
+        </>
       ) : null}
 
-      <EarningsList items={items} totalEarnings={totalEarnings} />
+      {selectedTab === 'ledger' ? (
+        <EarningsList items={items} totalEarnings={totalEarnings} />
+      ) : null}
 
-      <View className="gap-2">
-        <View className="flex-row items-center justify-between">
-          <Text className="text-base font-semibold text-foreground">Customer Ratings</Text>
-          {ratings.length > 0 ? (
-            <Text className="text-xs font-bold text-accent">
-              {(ratings.reduce((sum, r) => sum + Number(r.rating || 0), 0) / ratings.length).toFixed(1)} ★ ({ratings.length})
-            </Text>
-          ) : null}
-        </View>
-        {ratings.length === 0 ? (
-          <Card className="rounded-2xl border border-border bg-surface p-3">
-            <Text className="text-xs text-muted">No customer ratings yet.</Text>
-          </Card>
+      {selectedTab === 'payouts' ? (
+        payouts.length > 0 ? (
+          <View className="gap-2">
+            <Text className="text-base font-semibold text-foreground">Payout History</Text>
+            {payouts.map((p) => (
+              <Card key={p.id} className="rounded-2xl border border-border bg-surface p-3">
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-sm font-semibold text-foreground">
+                    {p.currency} {p.amount}
+                  </Text>
+                  <Text className="text-xs font-medium capitalize text-muted">{p.status}</Text>
+                </View>
+              </Card>
+            ))}
+          </View>
         ) : (
-          ratings.slice(0, 5).map((r) => (
-            <Card key={r.id} className="rounded-2xl border border-border bg-surface p-3">
-              <View className="gap-1">
-                <Text className="text-sm font-bold text-foreground">{r.rating} ★</Text>
-                {r.comment ? <Text className="text-xs text-muted">{r.comment}</Text> : null}
-              </View>
-            </Card>
-          ))
-        )}
-      </View>
+          <AppEmptyState
+            title="No payouts yet"
+            description="Your requested payouts will appear here."
+          />
+        )
+      ) : null}
     </ScrollView>
   );
 }
