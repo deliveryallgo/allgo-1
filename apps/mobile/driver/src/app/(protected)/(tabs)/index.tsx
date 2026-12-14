@@ -126,6 +126,23 @@ export default function DriverHomeScreen() {
         </Button.Label>
       </Button>
 
+      <View className="flex-row gap-3">
+        <Button
+          variant="secondary"
+          className="flex-1 rounded-full"
+          onPress={() => router.push('/notifications')}
+        >
+          <Button.Label>Notifications</Button.Label>
+        </Button>
+        <Button
+          variant="secondary"
+          className="flex-1 rounded-full"
+          onPress={() => router.push('/support')}
+        >
+          <Button.Label>Support</Button.Label>
+        </Button>
+      </View>
+
       <Typography className="text-lg font-bold text-foreground">
         Available Delivery Offers
       </Typography>

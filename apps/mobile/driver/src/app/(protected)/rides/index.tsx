@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Linking,
   Platform,
   RefreshControl,
@@ -11,6 +12,7 @@ import {
 import { Button, Card, Input } from 'heroui-native';
 import {
   AppEmptyState,
+  BottomSheet,
   BrandHeader,
   NavigateButton,
   RideHandoffBanner,
@@ -45,6 +47,13 @@ interface ActivePartnerTrip {
   passenger?: { name: string; phone: string | null } | null;
 }
 
+const DRIVER_CANCEL_REASONS = [
+  'Passenger not reachable',
+  'Vehicle issue',
+  'Wrong pickup',
+  'Other',
+] as const;
+
 export default function DriverRidesScreen() {
   const { showToast } = useToast();
   const [requests, setRequests] = useState<AvailableRideRequest[]>([]);
@@ -54,6 +63,9 @@ export default function DriverRidesScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [cancelSheetOpen, setCancelSheetOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState<string>(DRIVER_CANCEL_REASONS[0]);
+  const [customCancelReason, setCustomCancelReason] = useState('');
 
   const loadRides = useCallback(async () => {
     try {
@@ -208,14 +220,16 @@ export default function DriverRidesScreen() {
     }
   };
 
-  const handleCancelTrip = async () => {
+  const performCancelTrip = async (reason: string) => {
     if (!activeTrip) return;
     setBusyId(activeTrip.id);
     try {
       await mobileDriverApi.request(`/rides/trips/${activeTrip.id}/cancel`, {
         method: 'POST',
-        body: JSON.stringify({ reason: 'Cancelled by driver' }),
+        body: JSON.stringify({ reason }),
       });
+      setCancelSheetOpen(false);
+      setCustomCancelReason('');
       showToast({ title: 'Ride cancelled', tone: 'info' });
       await loadRides();
     } catch (err) {
@@ -227,6 +241,27 @@ export default function DriverRidesScreen() {
     } finally {
       setBusyId(null);
     }
+  };
+
+  const handleConfirmCancelTrip = () => {
+    if (!activeTrip) return;
+    const resolvedReason =
+      cancelReason === 'Other'
+        ? customCancelReason.trim() || 'Other'
+        : cancelReason;
+
+    Alert.alert(
+      'Cancel this ride?',
+      `Reason: ${resolvedReason}`,
+      [
+        { text: 'Keep Ride', style: 'cancel' },
+        {
+          text: 'Cancel Ride',
+          style: 'destructive',
+          onPress: () => void performCancelTrip(resolvedReason),
+        },
+      ],
+    );
   };
 
   const handleSos = async () => {
@@ -359,7 +394,11 @@ export default function DriverRidesScreen() {
                   variant="danger-soft"
                   className="rounded-full"
                   isDisabled={busyId === activeTrip.id}
-                  onPress={() => void handleCancelTrip()}
+                  onPress={() => {
+                    setCancelReason(DRIVER_CANCEL_REASONS[0]);
+                    setCustomCancelReason('');
+                    setCancelSheetOpen(true);
+                  }}
                 >
                   <Button.Label>Cancel Ride</Button.Label>
                 </Button>
@@ -430,6 +469,62 @@ export default function DriverRidesScreen() {
           </Card>
         ))
       )}
+
+      <BottomSheet
+        visible={cancelSheetOpen}
+        title="Why are you cancelling?"
+        onClose={() => {
+          if (busyId !== activeTrip?.id) setCancelSheetOpen(false);
+        }}
+      >
+        <View className="gap-3">
+          <View className="gap-2">
+            {DRIVER_CANCEL_REASONS.map((reason) => {
+              const selected = cancelReason === reason;
+              return (
+                <Button
+                  key={reason}
+                  variant={selected ? 'primary' : 'secondary'}
+                  size="sm"
+                  className="justify-start rounded-2xl"
+                  onPress={() => setCancelReason(reason)}
+                >
+                  <Button.Label>{reason}</Button.Label>
+                </Button>
+              );
+            })}
+          </View>
+
+          {cancelReason === 'Other' ? (
+            <Input
+              value={customCancelReason}
+              onChangeText={setCustomCancelReason}
+              placeholder="Tell us why you are cancelling"
+            />
+          ) : null}
+
+          <View className="flex-row gap-2 pt-1">
+            <Button
+              variant="secondary"
+              isDisabled={busyId === activeTrip?.id}
+              onPress={() => setCancelSheetOpen(false)}
+              className="flex-1 rounded-full"
+            >
+              <Button.Label>Keep Ride</Button.Label>
+            </Button>
+            <Button
+              variant="danger"
+              isDisabled={busyId === activeTrip?.id}
+              onPress={handleConfirmCancelTrip}
+              className="flex-1 rounded-full"
+            >
+              <Button.Label>
+                {busyId === activeTrip?.id ? 'Cancelling...' : 'Continue'}
+              </Button.Label>
+            </Button>
+          </View>
+        </View>
+      </BottomSheet>
     </ScrollView>
   );
 }
