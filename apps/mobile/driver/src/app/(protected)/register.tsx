@@ -6,7 +6,6 @@ import { router } from 'expo-router';
 import { resolveIdentityRoute } from '@org/auth/client';
 import { PARTNER_CAPABILITIES, type PartnerCapability, type VerificationStatus } from '@org/constants';
 import {
-  DocumentUploadCard,
   MapPreview,
   SignOutButton,
   detectCurrentLocation,

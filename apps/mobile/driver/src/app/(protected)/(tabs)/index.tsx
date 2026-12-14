@@ -138,7 +138,7 @@ export default function DriverHomeScreen() {
               : locationStatus === 'error'
                 ? 'Unable to report your current position. Retrying on next movement.'
                 : lastUpdatedAt
-                  ? `Last updated ${lastUpdatedAt.toLocaleTimeString()}${accuracy != null ? ` · ±${Math.round(accuracy)}m` : ''}`
+                  ? `Last updated ${lastUpdatedAt.toLocaleTimeString()}${accuracy !== null && accuracy !== undefined ? ` · ±${Math.round(accuracy)}m` : ''}`
                   : 'Waiting for first GPS fix'}
           </Typography>
         </Card>
