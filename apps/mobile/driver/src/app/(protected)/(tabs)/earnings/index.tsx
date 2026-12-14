@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
-import { Card } from 'heroui-native';
-import { EarningsList, PayoutCard, useToast } from '@org/ui-mobile';
+import { Button, Card } from 'heroui-native';
+import { AppEmptyState, EarningsList, PayoutCard, useToast } from '@org/ui-mobile';
 import { mobileDriverApi } from '../../../../lib/auth';
 
 interface PartnerEarningSummary {
@@ -45,9 +45,11 @@ export default function DriverEarningsScreen() {
   const [ratings, setRatings] = useState<PartnerRatingRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     try {
+      setLoadError(null);
       const [summary, payoutList, ratingList] = await Promise.all([
         mobileDriverApi.request<EarningsSummary>('/partners/earnings/summary'),
         mobileDriverApi.request<PartnerPayoutRow[]>('/partners/payouts').catch(() => []),
@@ -57,9 +59,11 @@ export default function DriverEarningsScreen() {
       setPayouts(payoutList);
       setRatings(Array.isArray(ratingList) ? ratingList : []);
     } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to fetch earnings';
+      setLoadError(message);
       showToast({
         title: 'Failed to load earnings',
-        description: err instanceof Error ? err.message : 'Unable to fetch earnings',
+        description: message,
         tone: 'danger',
       });
     }
@@ -74,6 +78,27 @@ export default function DriverEarningsScreen() {
     return (
       <View className="flex-1 items-center justify-center bg-background">
         <ActivityIndicator size="large" />
+      </View>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <View className="flex-1 items-center justify-center gap-4 bg-background p-6">
+        <AppEmptyState
+          title="Unable to load earnings"
+          description={loadError}
+          action={
+            <Button
+              onPress={() => {
+                setLoading(true);
+                void loadData().finally(() => setLoading(false));
+              }}
+            >
+              <Button.Label>Retry</Button.Label>
+            </Button>
+          }
+        />
       </View>
     );
   }
