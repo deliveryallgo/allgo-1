@@ -12,6 +12,7 @@ import {
   useToast,
 } from '@org/ui-mobile';
 import { mobileDriverApi } from '../../../lib/auth';
+import { useDriverLocation } from '../../../hooks/use-driver-location';
 import { useSession } from '../../../store/session';
 
 export default function DriverHomeScreen() {
@@ -26,6 +27,7 @@ export default function DriverHomeScreen() {
   const [handoffCount, setHandoffCount] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const { locationStatus, accuracy, lastUpdatedAt } = useDriverLocation(isOnline);
 
   const loadJobs = useCallback(async () => {
     setLoadError(null);
@@ -105,6 +107,42 @@ export default function DriverHomeScreen() {
           }
         }}
       />
+
+      {isOnline ? (
+        <Card
+          variant="secondary"
+          className={
+            locationStatus === 'permission_denied' || locationStatus === 'error'
+              ? 'gap-1 rounded-2xl border border-danger/30 p-3'
+              : 'gap-1 rounded-2xl p-3'
+          }
+        >
+          <Typography
+            className={
+              locationStatus === 'permission_denied' || locationStatus === 'error'
+                ? 'text-xs font-semibold text-danger'
+                : 'text-xs font-semibold text-foreground'
+            }
+          >
+            {locationStatus === 'permission_denied'
+              ? 'Location permission required'
+              : locationStatus === 'error'
+                ? 'Location update failed'
+                : locationStatus === 'tracking'
+                  ? 'GPS tracking active'
+                  : 'Starting GPS tracking...'}
+          </Typography>
+          <Typography className="text-xs text-muted">
+            {locationStatus === 'permission_denied'
+              ? 'Enable location permissions in device settings to receive nearby offers.'
+              : locationStatus === 'error'
+                ? 'Unable to report your current position. Retrying on next movement.'
+                : lastUpdatedAt
+                  ? `Last updated ${lastUpdatedAt.toLocaleTimeString()}${accuracy != null ? ` · ±${Math.round(accuracy)}m` : ''}`
+                  : 'Waiting for first GPS fix'}
+          </Typography>
+        </Card>
+      ) : null}
 
       {activeJobId ? (
         <Button className="rounded-full" onPress={() => router.push(`/delivery/${activeJobId}`)}>
