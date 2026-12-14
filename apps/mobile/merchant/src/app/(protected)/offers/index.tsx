@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { Button, Card, Input } from 'heroui-native';
-import { AppEmptyState, BrandHeader, OfferBadge, useToast } from '@org/ui-mobile';
+import { AppEmptyState, BrandHeader, OfferBadge, SegmentedControl, useToast } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
 
@@ -23,7 +23,8 @@ export default function MerchantOffersScreen() {
   const [offers, setOffers] = useState<StoreOffer[]>([]);
   const [title, setTitle] = useState('');
   const [code, setCode] = useState('');
-  const [discountPercent, setDiscountPercent] = useState('');
+  const [discountType, setDiscountType] = useState<'percentage' | 'flat'>('percentage');
+  const [discountValue, setDiscountValue] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -100,11 +101,19 @@ export default function MerchantOffersScreen() {
           <Text className="text-base font-bold text-foreground">Create Store Offer</Text>
           <Input value={title} onChangeText={setTitle} placeholder="Offer title (e.g. Weekend 15% Off)" />
           <Input value={code} onChangeText={setCode} placeholder="Promo code (e.g. ALLGO15)" />
+          <SegmentedControl
+            options={[
+              { value: 'percentage', label: 'Percentage (%)' },
+              { value: 'flat', label: 'Flat (₹)' },
+            ]}
+            value={discountType}
+            onChange={setDiscountType}
+          />
           <Input
-            value={discountPercent}
-            onChangeText={setDiscountPercent}
+            value={discountValue}
+            onChangeText={setDiscountValue}
             keyboardType="numeric"
-            placeholder="Discount %"
+            placeholder={discountType === 'percentage' ? 'Discount %' : 'Flat discount (₹)'}
           />
           <Button
             className="rounded-full"
@@ -115,15 +124,17 @@ export default function MerchantOffersScreen() {
               try {
                 const now = new Date();
                 const endsAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-                const pct = Math.min(100, Math.max(1, Number(discountPercent) || 10));
+                const rawVal = Number(discountValue) || 10;
+                const resolvedValue =
+                  discountType === 'percentage' ? Math.min(100, Math.max(1, rawVal)) : Math.max(1, rawVal);
                 await mobileMerchantApi.request('/catalog/offers', {
                   method: 'POST',
                   body: JSON.stringify({
                     storeId,
                     title: title.trim(),
                     code: code.trim().toUpperCase() || undefined,
-                    discountType: 'percentage',
-                    discountValue: pct,
+                    discountType,
+                    discountValue: resolvedValue,
                     startsAt: now.toISOString(),
                     endsAt: endsAt.toISOString(),
                     isActive: true,
@@ -131,6 +142,7 @@ export default function MerchantOffersScreen() {
                 });
                 setTitle('');
                 setCode('');
+                setDiscountValue('');
                 showToast({ title: 'Offer published', tone: 'success' });
                 await loadOffers();
               } catch (err) {
@@ -187,20 +199,36 @@ export default function MerchantOffersScreen() {
                   size="sm"
                   variant="danger-soft"
                   className="rounded-full"
-                  onPress={async () => {
-                    try {
-                      await mobileMerchantApi.request(`/catalog/offers/${offer.id}`, {
-                        method: 'DELETE',
-                      });
-                      setOffers((prev) => prev.filter((o) => o.id !== offer.id));
-                      showToast({ title: 'Offer deactivated', tone: 'info' });
-                    } catch (err) {
-                      showToast({
-                        title: 'Failed to deactivate',
-                        description: err instanceof Error ? err.message : 'Unable to deactivate offer',
-                        tone: 'danger',
-                      });
-                    }
+                  onPress={() => {
+                    Alert.alert(
+                      'Deactivate Offer',
+                      `Are you sure you want to deactivate "${offer.title}"?`,
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Deactivate',
+                          style: 'destructive',
+                          onPress: () => {
+                            void (async () => {
+                              try {
+                                await mobileMerchantApi.request(`/catalog/offers/${offer.id}`, {
+                                  method: 'DELETE',
+                                });
+                                setOffers((prev) => prev.filter((o) => o.id !== offer.id));
+                                showToast({ title: 'Offer deactivated', tone: 'info' });
+                              } catch (err) {
+                                showToast({
+                                  title: 'Failed to deactivate',
+                                  description:
+                                    err instanceof Error ? err.message : 'Unable to deactivate offer',
+                                  tone: 'danger',
+                                });
+                              }
+                            })();
+                          },
+                        },
+                      ],
+                    );
                   }}
                 >
                   <Button.Label>Deactivate</Button.Label>
