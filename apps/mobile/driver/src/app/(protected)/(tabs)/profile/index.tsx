@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
-import { ScrollView } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
+import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import type { DeviceSessionSummary } from '@org/types';
 import {
   DeviceSessionsList,
+  MobileThemeSwitch,
   ProfileHeader,
   SettingsList,
   SignOutButton,
@@ -51,8 +53,40 @@ export default function DriverProfileScreen() {
             subtitle: 'View daily payouts and trip ledger',
             onPress: () => router.push('/(protected)/(tabs)/earnings'),
           },
+          {
+            title: 'Notifications',
+            subtitle: 'Trip alerts, payouts, and updates',
+            onPress: () => router.push('/notifications' as never),
+          },
+          {
+            title: 'Help & Support',
+            subtitle: 'FAQs, contact channels, and tickets',
+            onPress: () => router.push('/support' as never),
+          },
         ]}
       />
+
+      <SettingsList
+        title="Legal & About"
+        items={[
+          {
+            title: 'Terms of Service',
+            onPress: () => router.push('/content/terms' as never),
+          },
+          {
+            title: 'Privacy Policy',
+            onPress: () => router.push('/content/privacy' as never),
+          },
+          {
+            title: 'About',
+            onPress: () => router.push('/content/about' as never),
+          },
+        ]}
+      />
+
+      <View className="rounded-3xl border border-border bg-surface p-4">
+        <MobileThemeSwitch />
+      </View>
 
       <DeviceSessionsList
         sessions={sessions}
@@ -92,6 +126,10 @@ export default function DriverProfileScreen() {
           router.replace('/(auth)/login');
         }}
       />
+
+      <Text className="pb-4 text-center text-xs text-muted">
+        Version {Constants.expoConfig?.version ?? '1.0.0'}
+      </Text>
     </ScrollView>
   );
 }

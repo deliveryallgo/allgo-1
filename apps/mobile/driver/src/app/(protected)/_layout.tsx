@@ -17,6 +17,22 @@ export default function ProtectedLayout() {
           options={{ headerShown: true, title: 'Delivery Details' }}
         />
         <Stack.Screen name="rides/index" />
+        <Stack.Screen
+          name="notifications/index"
+          options={{ headerShown: true, title: 'Notifications' }}
+        />
+        <Stack.Screen
+          name="support/index"
+          options={{ headerShown: true, title: 'Help & Support' }}
+        />
+        <Stack.Screen
+          name="support/tickets/[ticketId]"
+          options={{ headerShown: true, title: 'Support Ticket' }}
+        />
+        <Stack.Screen
+          name="content/[slug]"
+          options={{ headerShown: true, title: 'Details' }}
+        />
       </Stack.Protected>
       <Stack.Screen name="register" options={{ title: 'Complete your profile' }} />
     </Stack>
