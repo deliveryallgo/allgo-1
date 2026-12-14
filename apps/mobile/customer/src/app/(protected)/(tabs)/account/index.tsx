@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Alert, ScrollView, Text, View } from 'react-native';
+import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { Button, Card, Input } from 'heroui-native';
 import type { DeviceSessionSummary } from '@org/types';
 import {
   DeviceSessionsList,
+  MobileThemeSwitch,
   ProfileHeader,
   SettingsList,
   SignOutButton,
@@ -42,6 +44,7 @@ export default function CustomerAccountScreen() {
 
   const displayName = identity?.customerProfile?.displayName || identity?.name || 'Customer';
   const phone = identity?.phoneNumber || '';
+  const appVersion = Constants.expoConfig?.version ?? '1.0.0';
 
   return (
     <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-5 p-4 pb-8">
@@ -93,6 +96,16 @@ export default function CustomerAccountScreen() {
         </View>
       </Card>
 
+      <Card className="rounded-3xl border border-border bg-surface p-4">
+        <View className="flex-row items-center justify-between gap-3">
+          <View className="flex-1 gap-0.5">
+            <Text className="text-sm font-semibold text-foreground">Theme Settings</Text>
+            <Text className="text-xs text-muted">Switch between light and dark mode</Text>
+          </View>
+          <MobileThemeSwitch />
+        </View>
+      </Card>
+
       <SettingsList
         title="Account & Preferences"
         items={[
@@ -132,6 +145,11 @@ export default function CustomerAccountScreen() {
             onPress: () => router.push('/content/terms' as never),
           },
           {
+            title: 'About AllGo',
+            subtitle: 'Learn more about AllGo',
+            onPress: () => router.push('/content/about' as never),
+          },
+          {
             title: 'Shopping Cart',
             subtitle: 'Review items ready for checkout',
             onPress: () => router.push('/(protected)/(tabs)/cart'),
@@ -139,9 +157,24 @@ export default function CustomerAccountScreen() {
           {
             title: 'Switch Account',
             subtitle: 'Sign in with another phone number',
-            onPress: async () => {
-              await signOut();
-              router.replace('/(auth)/login');
+            onPress: () => {
+              Alert.alert(
+                'Switch Account',
+                'Sign out of your current account to sign in with another phone number?',
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Switch Account',
+                    style: 'destructive',
+                    onPress: () => {
+                      void (async () => {
+                        await signOut();
+                        router.replace('/(auth)/login');
+                      })();
+                    },
+                  },
+                ],
+              );
             },
           },
         ]}
@@ -214,6 +247,8 @@ export default function CustomerAccountScreen() {
       >
         <Button.Label>Delete Account</Button.Label>
       </Button>
+
+      <Text className="text-center text-xs text-muted">App Version {appVersion}</Text>
     </ScrollView>
   );
 }

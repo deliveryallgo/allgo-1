@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getCurrentDevicePosition, isValidGeoPoint } from '@org/app-core';
 import { AddressPicker, AppEmptyState, BrandHeader, useToast } from '@org/ui-mobile';
-import { Button, Card, Input, PressableFeedback } from 'heroui-native';
+import { Button, Card, Chip, Input, PressableFeedback } from 'heroui-native';
 import { LocationPickerSheet } from '../../../components/location-picker-sheet';
 import { mobileCustomerApi } from '../../../lib/auth';
 import {
@@ -30,6 +30,8 @@ type ServiceabilityState =
   | { status: 'loading' }
   | { status: 'ready'; serviceableCount: number }
   | { status: 'error'; message: string };
+
+const LABEL_PRESETS = ['Home', 'Work', 'Other'] as const;
 
 export default function CustomerAddressesScreen() {
   const insets = useSafeAreaInsets();
@@ -335,6 +337,23 @@ export default function CustomerAddressesScreen() {
                 <Button.Label>Location Setup</Button.Label>
               </Button>
             </View>
+          </View>
+
+          <View className="flex-row flex-wrap gap-2">
+            {LABEL_PRESETS.map((preset) => {
+              const active = label === preset;
+              return (
+                <Chip
+                  key={preset}
+                  size="md"
+                  variant={active ? 'primary' : 'secondary'}
+                  color={active ? 'accent' : 'default'}
+                  onPress={() => setLabel(preset)}
+                >
+                  <Chip.Label className="text-xs font-semibold">{preset}</Chip.Label>
+                </Chip>
+              );
+            })}
           </View>
 
           <Input value={label} onChangeText={setLabel} placeholder="Label (Home, Work, Other)" />
@@ -719,24 +738,42 @@ export default function CustomerAddressesScreen() {
                 <Button
                   size="sm"
                   variant="danger"
-                  onPress={async () => {
-                    try {
-                      await mobileCustomerApi.request(`/customers/addresses/${addr.id}`, {
-                        method: 'DELETE',
-                      });
-                      if (editingId === addr.id) setEditingId(null);
-                      if (addr.isDefault) {
-                        await refreshIdentity();
-                      }
-                      showToast({ title: 'Address deleted', tone: 'info' });
-                      await loadAddresses();
-                    } catch (err) {
-                      showToast({
-                        title: 'Delete failed',
-                        description: err instanceof Error ? err.message : 'Unable to delete address',
-                        tone: 'danger',
-                      });
-                    }
+                  onPress={() => {
+                    Alert.alert(
+                      'Delete Address',
+                      `Remove "${addr.label}" from your saved addresses?`,
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Delete',
+                          style: 'destructive',
+                          onPress: () => {
+                            void (async () => {
+                              try {
+                                await mobileCustomerApi.request(`/customers/addresses/${addr.id}`, {
+                                  method: 'DELETE',
+                                });
+                                if (editingId === addr.id) setEditingId(null);
+                                if (addr.isDefault) {
+                                  await refreshIdentity();
+                                }
+                                showToast({ title: 'Address deleted', tone: 'info' });
+                                await loadAddresses();
+                              } catch (err) {
+                                showToast({
+                                  title: 'Delete failed',
+                                  description:
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Unable to delete address',
+                                  tone: 'danger',
+                                });
+                              }
+                            })();
+                          },
+                        },
+                      ],
+                    );
                   }}
                 >
                   <Button.Label>Delete</Button.Label>

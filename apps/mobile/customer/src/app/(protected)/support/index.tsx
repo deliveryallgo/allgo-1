@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Linking, RefreshControl, ScrollView, Text, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Button, Input } from 'heroui-native';
 import { AppEmptyState, ListRow, SkeletonCard } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
@@ -33,15 +33,22 @@ interface SupportTicket {
 }
 
 export default function CustomerSupportScreen() {
+  const { orderId } = useLocalSearchParams<{ orderId?: string }>();
   const [data, setData] = useState<SupportResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
-  const [subject, setSubject] = useState('');
+  const [subject, setSubject] = useState(orderId ? `Issue with Order #${orderId}` : '');
   const [message, setMessage] = useState('');
   const [creating, setCreating] = useState(false);
   const [ticketError, setTicketError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (orderId) {
+      setSubject((current) => (current.trim() ? current : `Issue with Order #${orderId}`));
+    }
+  }, [orderId]);
 
   const load = useCallback(async () => {
     setError(null);
