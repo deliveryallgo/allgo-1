@@ -1,6 +1,7 @@
 import { Input, PressableFeedback } from 'heroui-native';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Image, ScrollView, Text, View } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { resolveIdentityRoute } from '@org/auth/client';
 import { PARTNER_CAPABILITIES, type PartnerCapability, type VerificationStatus } from '@org/constants';
@@ -17,7 +18,7 @@ import {
   useToast,
   type VehicleFormValues,
 } from '@org/ui-mobile';
-import { mobileDriverApi } from '../../lib/auth';
+import { mobileDriverApi, mobileDriverAuthClient } from '../../lib/auth';
 import { useSession } from '../../store/session';
 
 const ONBOARDING_STEPS = [
@@ -37,6 +38,8 @@ export default function DriverRegisterScreen() {
 
   const [currentStep, setCurrentStep] = useState(0);
   const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [emergencyContact, setEmergencyContact] = useState('');
   const [city, setCity] = useState('');
   const [serviceLatitude, setServiceLatitude] = useState('');
   const [serviceLongitude, setServiceLongitude] = useState('');
@@ -44,10 +47,12 @@ export default function DriverRegisterScreen() {
   const [capabilities, setCapabilities] = useState<PartnerCapability[]>([PARTNER_CAPABILITIES.DELIVERY]);
   const [vehicle, setVehicle] = useState<Partial<VehicleFormValues>>({});
 
-  const [documents, setDocuments] = useState<Record<PartnerDocumentType, { url: string | null; number: string }>>({
-    driving_license: { url: null, number: '' },
-    national_id: { url: null, number: '' },
-    police_clearance: { url: null, number: '' },
+  const [documents, setDocuments] = useState<
+    Record<PartnerDocumentType, { url: string | null; previewUri: string | null; number: string; uploading?: boolean }>
+  >({
+    driving_license: { url: null, previewUri: null, number: '' },
+    national_id: { url: null, previewUri: null, number: '' },
+    police_clearance: { url: null, previewUri: null, number: '' },
   });
 
   const refreshIdentity = useCallback(async () => {
@@ -92,6 +97,98 @@ export default function DriverRegisterScreen() {
     );
   };
 
+  const pickAndUploadDocument = async (documentType: PartnerDocumentType) => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      showToast({
+        title: 'Permission required',
+        description: 'Allow photo library access to upload your KYC document.',
+        tone: 'warning',
+      });
+      return;
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      quality: 0.85,
+    });
+
+    if (result.canceled || !result.assets?.[0]) {
+      return;
+    }
+
+    const asset = result.assets[0];
+    if (asset.fileSize && asset.fileSize > 5 * 1024 * 1024) {
+      showToast({
+        title: 'File too large',
+        description: 'Please select an image smaller than 5 MB.',
+        tone: 'warning',
+      });
+      return;
+    }
+
+    const mimeType = asset.mimeType ?? 'image/jpeg';
+    if (!['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(mimeType.toLowerCase())) {
+      showToast({
+        title: 'Unsupported file type',
+        description: 'Please upload a JPEG, PNG, or WebP image.',
+        tone: 'warning',
+      });
+      return;
+    }
+
+    setDocuments((prev) => ({
+      ...prev,
+      [documentType]: { ...prev[documentType], previewUri: asset.uri, uploading: true },
+    }));
+
+    try {
+      const apiBase = process.env['EXPO_PUBLIC_API_URL'] || (__DEV__ ? 'http://localhost:3000' : '');
+      const formData = new FormData();
+      const fileName = asset.fileName ?? `${documentType}-${Date.now()}.jpg`;
+      formData.append('file', {
+        uri: asset.uri,
+        name: fileName,
+        type: mimeType,
+      } as unknown as Blob);
+
+      const cookie = await mobileDriverAuthClient.getCookie();
+      const deviceId = await mobileDriverAuthClient.getDeviceId();
+      const headers: Record<string, string> = {};
+      if (cookie) headers['Cookie'] = cookie;
+      if (deviceId) headers['x-device-id'] = deviceId;
+
+      const response = await fetch(`${apiBase}/uploads/avatar`, {
+        method: 'POST',
+        headers,
+        body: formData,
+      });
+
+      if (!response.ok) {
+        throw new Error(`Upload failed (${response.status})`);
+      }
+
+      const data = (await response.json()) as { url?: string };
+      const uploadedUrl = data.url ?? asset.uri;
+      setDocuments((prev) => ({
+        ...prev,
+        [documentType]: { ...prev[documentType], url: uploadedUrl, previewUri: asset.uri, uploading: false },
+      }));
+      showToast({ title: 'Document uploaded', tone: 'success' });
+    } catch (err) {
+      setDocuments((prev) => ({
+        ...prev,
+        [documentType]: { ...prev[documentType], uploading: false },
+      }));
+      showToast({
+        title: 'Upload failed',
+        description: err instanceof Error ? err.message : 'Unable to upload document',
+        tone: 'danger',
+      });
+    }
+  };
+
   const handleSubmitAll = async () => {
     if (!fullName.trim() || !city.trim()) {
       showToast({ title: 'Missing profile details', description: 'Enter your full name and city.', tone: 'warning' });
@@ -131,6 +228,8 @@ export default function DriverRegisterScreen() {
 
       await mobileDriverApi.post('/partners/onboard', {
         fullName: fullName.trim(),
+        email: email.trim() || undefined,
+        emergencyContact: emergencyContact.trim() || undefined,
         city: city.trim(),
         serviceLatitude: lat,
         serviceLongitude: lng,
@@ -239,6 +338,26 @@ export default function DriverRegisterScreen() {
                 onChangeText={setFullName}
               />
             </View>
+            <View className="gap-1">
+              <Text className="text-sm font-medium text-foreground">Email (Optional)</Text>
+              <Input
+                className="rounded-lg border border-border bg-surface px-3 py-2 text-foreground"
+                placeholder="driver@example.com"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                value={email}
+                onChangeText={setEmail}
+              />
+            </View>
+            <View className="gap-1">
+              <Text className="text-sm font-medium text-foreground">Emergency Contact (Optional)</Text>
+              <Input
+                className="rounded-lg border border-border bg-surface px-3 py-2 text-foreground"
+                placeholder="Phone number or contact name"
+                value={emergencyContact}
+                onChangeText={setEmergencyContact}
+              />
+            </View>
             <View className="gap-2">
               <View className="flex-row items-center justify-between gap-2">
                 <Text className="text-sm font-medium text-foreground">Service City & GPS</Text>
@@ -344,39 +463,41 @@ export default function DriverRegisterScreen() {
 
         {currentStep === 2 && (
           <View className="gap-4">
-            <DocumentUploadCard
-              label="Driver License (Required)"
-              status={documents.driving_license.url ? 'under_review' : 'pending'}
-              value={documents.driving_license.url}
-              onUpload={async (asset) => {
-                if (asset && typeof asset === 'object' && 'uri' in asset && typeof asset.uri === 'string') {
-                  const uri = asset.uri;
-                  setDocuments((prev) => ({ ...prev, driving_license: { ...prev.driving_license, url: uri } }));
-                }
-              }}
-            />
-            <DocumentUploadCard
-              label="National ID (Optional)"
-              status={documents.national_id.url ? 'under_review' : 'pending'}
-              value={documents.national_id.url}
-              onUpload={async (asset) => {
-                if (asset && typeof asset === 'object' && 'uri' in asset && typeof asset.uri === 'string') {
-                  const uri = asset.uri;
-                  setDocuments((prev) => ({ ...prev, national_id: { ...prev.national_id, url: uri } }));
-                }
-              }}
-            />
-            <DocumentUploadCard
-              label="Police Clearance (Optional)"
-              status={documents.police_clearance.url ? 'under_review' : 'pending'}
-              value={documents.police_clearance.url}
-              onUpload={async (asset) => {
-                if (asset && typeof asset === 'object' && 'uri' in asset && typeof asset.uri === 'string') {
-                  const uri = asset.uri;
-                  setDocuments((prev) => ({ ...prev, police_clearance: { ...prev.police_clearance, url: uri } }));
-                }
-              }}
-            />
+            {(
+              [
+                { type: 'driving_license', label: 'Driver License (Required)' },
+                { type: 'national_id', label: 'National ID (Optional)' },
+                { type: 'police_clearance', label: 'Police Clearance (Optional)' },
+              ] as const
+            ).map(({ type, label }) => {
+              const doc = documents[type];
+              return (
+                <View key={type} className="gap-2 rounded-xl border border-border bg-surface p-4">
+                  <View className="flex-row items-center justify-between">
+                    <Text className="text-sm font-semibold text-foreground">{label}</Text>
+                    <Text className="text-xs font-medium text-muted">
+                      {doc.uploading ? 'Uploading...' : doc.url ? 'Uploaded' : 'Pending'}
+                    </Text>
+                  </View>
+                  {doc.previewUri ? (
+                    <Image
+                      source={{ uri: doc.previewUri }}
+                      className="h-36 w-full rounded-lg bg-background"
+                      resizeMode="cover"
+                    />
+                  ) : null}
+                  <PressableFeedback
+                    isDisabled={Boolean(doc.uploading)}
+                    onPress={() => void pickAndUploadDocument(type)}
+                    className="items-center rounded-lg border border-accent bg-accent/10 px-4 py-2.5"
+                  >
+                    <Text className="text-sm font-semibold text-accent">
+                      {doc.uploading ? 'Uploading...' : doc.url ? 'Replace Image' : 'Select & Upload Image'}
+                    </Text>
+                  </PressableFeedback>
+                </View>
+              );
+            })}
           </View>
         )}
       </WizardShell>

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Linking, Platform, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, Platform, RefreshControl, ScrollView, Text, View } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
+import { PressableFeedback } from 'heroui-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
   BrandHeader,
@@ -11,7 +13,7 @@ import {
   useLivePolling,
   useToast,
 } from '@org/ui-mobile';
-import { mobileDriverApi } from '../../../lib/auth';
+import { mobileDriverApi, mobileDriverAuthClient } from '../../../lib/auth';
 
 interface DeliveryJobDetail {
   id: string;
@@ -21,6 +23,8 @@ interface DeliveryJobDetail {
   dropoffLatitude?: number | string | null;
   dropoffLongitude?: number | string | null;
   dropoffAddress?: string | null;
+  customerPhone?: string | null;
+  merchantPhone?: string | null;
 }
 
 interface DeliveryStopItem {
@@ -41,6 +45,9 @@ export default function DeliveryDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [podPhotoUri, setPodPhotoUri] = useState<string | null>(null);
+  const [podPhotoUrl, setPodPhotoUrl] = useState<string | null>(null);
+  const [uploadingPod, setUploadingPod] = useState(false);
 
   const loadDelivery = useCallback(async () => {
     if (!deliveryId) return;
@@ -79,6 +86,75 @@ export default function DeliveryDetailScreen() {
     void Linking.openURL(url).catch(() => {
       showToast({ title: 'Unable to open maps', tone: 'danger' });
     });
+  };
+
+  const callPhone = (phone: string, label: string) => {
+    void Linking.openURL(`tel:${phone}`).catch(() => {
+      showToast({ title: `Unable to call ${label}`, tone: 'danger' });
+    });
+  };
+
+  const pickPodPhoto = async (useCamera: boolean) => {
+    const permission = useCamera
+      ? await ImagePicker.requestCameraPermissionsAsync()
+      : await ImagePicker.requestMediaLibraryPermissionsAsync();
+
+    if (!permission.granted) {
+      showToast({
+        title: 'Permission required',
+        description: useCamera ? 'Allow camera access for proof of delivery.' : 'Allow photo library access.',
+        tone: 'warning',
+      });
+      return;
+    }
+
+    const result = useCamera
+      ? await ImagePicker.launchCameraAsync({ allowsEditing: true, quality: 0.85 })
+      : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, quality: 0.85 });
+
+    if (result.canceled || !result.assets?.[0]) return;
+
+    const asset = result.assets[0];
+    setPodPhotoUri(asset.uri);
+    setUploadingPod(true);
+
+    try {
+      const apiBase = process.env['EXPO_PUBLIC_API_URL'] || (__DEV__ ? 'http://localhost:3000' : '');
+      const formData = new FormData();
+      formData.append('file', {
+        uri: asset.uri,
+        name: asset.fileName ?? `pod-${deliveryId ?? 'delivery'}-${Date.now()}.jpg`,
+        type: asset.mimeType ?? 'image/jpeg',
+      } as unknown as Blob);
+
+      const cookie = await mobileDriverAuthClient.getCookie();
+      const deviceId = await mobileDriverAuthClient.getDeviceId();
+      const headers: Record<string, string> = {};
+      if (cookie) headers['Cookie'] = cookie;
+      if (deviceId) headers['x-device-id'] = deviceId;
+
+      const response = await fetch(`${apiBase}/uploads/avatar`, {
+        method: 'POST',
+        headers,
+        body: formData,
+      });
+
+      if (!response.ok) {
+        throw new Error(`Upload failed (${response.status})`);
+      }
+
+      const data = (await response.json()) as { url?: string };
+      setPodPhotoUrl(data.url ?? asset.uri);
+      showToast({ title: 'Proof photo uploaded', tone: 'success' });
+    } catch (err) {
+      showToast({
+        title: 'Photo upload failed',
+        description: err instanceof Error ? err.message : 'Tap Retry to upload again',
+        tone: 'danger',
+      });
+    } finally {
+      setUploadingPod(false);
+    }
   };
 
   if (loading) {
@@ -172,6 +248,27 @@ export default function DeliveryDetailScreen() {
           label={pickedUp ? 'Navigate to Dropoff' : 'Navigate to Pickup'}
           onPress={openMaps}
         />
+      ) : null}
+
+      {job?.customerPhone || job?.merchantPhone ? (
+        <View className="flex-row gap-3">
+          {job.merchantPhone ? (
+            <PressableFeedback
+              onPress={() => callPhone(job.merchantPhone!, 'merchant')}
+              className="flex-1 items-center rounded-lg border border-border bg-surface px-3 py-2.5"
+            >
+              <Text className="text-sm font-semibold text-foreground">Call Merchant</Text>
+            </PressableFeedback>
+          ) : null}
+          {job.customerPhone ? (
+            <PressableFeedback
+              onPress={() => callPhone(job.customerPhone!, 'customer')}
+              className="flex-1 items-center rounded-lg border border-border bg-surface px-3 py-2.5"
+            >
+              <Text className="text-sm font-semibold text-foreground">Call Customer</Text>
+            </PressableFeedback>
+          ) : null}
+        </View>
       ) : null}
 
       {!pickedUp && stops.length === 0 ? (
@@ -283,15 +380,48 @@ export default function DeliveryDetailScreen() {
               }}
             />
           ) : null}
+          <View className="gap-3 rounded-xl border border-border bg-surface p-4">
+            <Text className="text-sm font-semibold text-foreground">Proof of Delivery Photo</Text>
+            {podPhotoUri ? (
+              <Image
+                source={{ uri: podPhotoUri }}
+                className="h-44 w-full rounded-lg bg-background"
+                resizeMode="cover"
+              />
+            ) : null}
+            <View className="flex-row gap-3">
+              <PressableFeedback
+                isDisabled={uploadingPod}
+                onPress={() => void pickPodPhoto(true)}
+                className="flex-1 items-center rounded-lg border border-accent bg-accent/10 px-3 py-2.5"
+              >
+                <Text className="text-xs font-semibold text-accent">
+                  {uploadingPod ? 'Uploading...' : podPhotoUri ? 'Retake Photo' : 'Take Photo'}
+                </Text>
+              </PressableFeedback>
+              <PressableFeedback
+                isDisabled={uploadingPod}
+                onPress={() => void pickPodPhoto(false)}
+                className="flex-1 items-center rounded-lg border border-border bg-background px-3 py-2.5"
+              >
+                <Text className="text-xs font-semibold text-foreground">
+                  {podPhotoUri ? 'Choose Another' : 'Choose from Library'}
+                </Text>
+              </PressableFeedback>
+            </View>
+          </View>
         <ProofOfDeliveryForm
-          isSubmitting={submitting}
+          isSubmitting={submitting || uploadingPod}
           onSubmit={async (values) => {
             if (!deliveryId) return;
             setSubmitting(true);
             try {
               await mobileDriverApi.request(`/partners/deliveries/${deliveryId}/complete`, {
                 method: 'POST',
-                body: JSON.stringify(values),
+                body: JSON.stringify({
+                  ...values,
+                  photoUrl: podPhotoUrl ?? (values as { photoUrl?: string }).photoUrl,
+                }),
               });
               showToast({
                 title: 'Delivery completed',
