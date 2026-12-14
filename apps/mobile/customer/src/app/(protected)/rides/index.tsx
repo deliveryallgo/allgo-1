@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
-import { Button, Card, Input } from 'heroui-native';
-import type { RideTripSummary } from '@org/types';
+import { router, useLocalSearchParams } from 'expo-router';
+import { Button, Card, Chip, Input, PressableFeedback } from 'heroui-native';
+import type { FareEstimateResult, RideTripSummary } from '@org/types';
 import {
   AppEmptyState,
+  BottomSheet,
   BrandHeader,
   DriverInfoCard,
   RidePitStopCard,
+  SegmentedControl,
   SosButton,
   TripStatusCard,
   detectCurrentLocation,
@@ -27,6 +29,32 @@ interface RideCategory {
   baseFare?: string | number;
 }
 
+interface SavedAddressSummary {
+  id: string;
+  label: string;
+  addressLine1: string;
+  city: string;
+  latitude: number;
+  longitude: number;
+  isDefault: boolean;
+}
+
+type RidePaymentMethod = 'cash' | 'online' | 'wallet';
+
+const PAYMENT_OPTIONS: Array<{ value: RidePaymentMethod; label: string }> = [
+  { value: 'cash', label: 'Cash' },
+  { value: 'online', label: 'Online' },
+  { value: 'wallet', label: 'Wallet' },
+];
+
+const CANCEL_REASONS = [
+  'Changed my mind',
+  'Driver taking too long',
+  'Booked by mistake',
+  'Found another ride',
+  'Other',
+] as const;
+
 export default function CustomerRidesScreen() {
   const { deliveryJobId } = useLocalSearchParams<{ deliveryJobId?: string }>();
   const { showToast } = useToast();
@@ -35,17 +63,23 @@ export default function CustomerRidesScreen() {
   const [categories, setCategories] = useState<RideCategory[]>([]);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [trips, setTrips] = useState<RideTripSummary[]>([]);
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddressSummary[]>([]);
   const [dropoffAddress, setDropoffAddress] = useState('');
   const [pickupAddress, setPickupAddress] = useState('Current Location');
+  const [pickupCoords, setPickupCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [dropoffCoords, setDropoffCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<RidePaymentMethod>('cash');
   const [pitStopEnabled, setPitStopEnabled] = useState(false);
   const [pitStopNote, setPitStopNote] = useState('');
-  const [rideEstimate, setRideEstimate] = useState<{
-    estimatedFare?: number;
-    distanceKm?: number;
-  } | null>(null);
+  const [fareEstimates, setFareEstimates] = useState<FareEstimateResult[]>([]);
+  const [estimating, setEstimating] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [cancelTargetId, setCancelTargetId] = useState<string | null>(null);
+  const [cancelReason, setCancelReason] = useState<string>(CANCEL_REASONS[0]);
+  const [customCancelReason, setCustomCancelReason] = useState('');
+  const [cancelling, setCancelling] = useState(false);
   const bookingKeyRef = useRef(`ride-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
   const rawLat = identity?.customerProfile?.defaultLatitude;
@@ -76,15 +110,17 @@ export default function CustomerRidesScreen() {
 
   const loadData = useCallback(async () => {
     try {
-      const [cats, myTrips] = await Promise.all([
+      const [cats, myTrips, addresses] = await Promise.all([
         mobileCustomerApi.request<RideCategory[]>('/rides/categories').catch(() => []),
         mobileCustomerApi.request<RideTripSummary[]>('/rides/mine').catch(() => []),
+        mobileCustomerApi.request<SavedAddressSummary[]>('/customers/addresses').catch(() => []),
       ]);
       setCategories(cats);
       if (cats[0] && !selectedCategoryId) {
         setSelectedCategoryId(cats[0].id);
       }
       setTrips(myTrips);
+      setSavedAddresses(addresses);
     } catch (err) {
       showToast({
         title: 'Unable to load rides',
@@ -101,20 +137,11 @@ export default function CustomerRidesScreen() {
 
   useLivePolling(loadData, 6_000, true);
 
-  const handleBookRide = async () => {
-    if (!selectedCategoryId || dropoffAddress.trim().length < 3) {
-      showToast({
-        title: 'Destination required',
-        description: 'Enter a dropoff address and choose a vehicle category.',
-        tone: 'warning',
-      });
-      return;
-    }
+  const resolveEndpoints = useCallback(async () => {
+    const trimmedPickup = pickupAddress.trim();
+    let resolvedPickup: { lat: number; lng: number } | null = pickupCoords;
 
-    setSubmitting(true);
-    try {
-      const trimmedPickup = pickupAddress.trim();
-      let resolvedPickup: { lat: number; lng: number } | null = null;
+    if (!resolvedPickup) {
       if (!deliveryJobId && trimmedPickup && trimmedPickup.toLowerCase() !== 'current location') {
         const [g] = await searchCustomerAddresses(trimmedPickup);
         if (g) resolvedPickup = { lat: g.latitude, lng: g.longitude };
@@ -127,6 +154,103 @@ export default function CustomerRidesScreen() {
           setGpsPickup(resolvedPickup);
         }
       }
+    }
+
+    let resolvedDropoff: { lat: number; lng: number } | null = dropoffCoords;
+    if (!resolvedDropoff && dropoffAddress.trim().length >= 3) {
+      const [dropoffGeo] = await searchCustomerAddresses(dropoffAddress.trim());
+      if (dropoffGeo) {
+        resolvedDropoff = { lat: dropoffGeo.latitude, lng: dropoffGeo.longitude };
+      }
+    }
+
+    return { resolvedPickup, resolvedDropoff };
+  }, [deliveryJobId, dropoffAddress, dropoffCoords, gpsPickup, pickupAddress, pickupCoords]);
+
+  const fetchEstimate = useCallback(
+    async (silent = false) => {
+      if (dropoffAddress.trim().length < 3 && !dropoffCoords) {
+        if (!silent) {
+          showToast({
+            title: 'Destination required',
+            description: 'Enter a dropoff address to estimate your fare.',
+            tone: 'warning',
+          });
+        }
+        return;
+      }
+
+      setEstimating(true);
+      try {
+        const { resolvedPickup, resolvedDropoff } = await resolveEndpoints();
+        if (!resolvedPickup || !resolvedDropoff) {
+          if (!silent) {
+            showToast({
+              title: !resolvedPickup ? 'Pickup not found' : 'Destination not found',
+              description: !resolvedPickup
+                ? 'Please enter a more specific pickup address or use Current Location.'
+                : 'Please enter a more specific dropoff address.',
+              tone: 'warning',
+            });
+          }
+          return;
+        }
+
+        const estimates = await mobileCustomerApi.request<FareEstimateResult[]>('/rides/estimate', {
+          method: 'POST',
+          body: JSON.stringify({
+            pickupLatitude: resolvedPickup.lat,
+            pickupLongitude: resolvedPickup.lng,
+            dropoffLatitude: resolvedDropoff.lat,
+            dropoffLongitude: resolvedDropoff.lng,
+          }),
+        });
+        setFareEstimates(Array.isArray(estimates) ? estimates : []);
+      } catch (err) {
+        if (!silent) {
+          showToast({
+            title: 'Estimate failed',
+            description: err instanceof Error ? err.message : 'Unable to estimate ride fare',
+            tone: 'danger',
+          });
+        }
+      } finally {
+        setEstimating(false);
+      }
+    },
+    [dropoffAddress, dropoffCoords, resolveEndpoints, showToast],
+  );
+
+  useEffect(() => {
+    const hasPickup =
+      Boolean(pickupCoords) ||
+      Boolean(gpsPickup) ||
+      pickupAddress.trim().length >= 3;
+    const hasDropoff = Boolean(dropoffCoords) || dropoffAddress.trim().length >= 4;
+    if (!hasPickup || !hasDropoff) {
+      setFareEstimates([]);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      void fetchEstimate(true);
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [dropoffAddress, dropoffCoords, fetchEstimate, gpsPickup, pickupAddress, pickupCoords]);
+
+  const handleBookRide = async () => {
+    if (!selectedCategoryId || dropoffAddress.trim().length < 3) {
+      showToast({
+        title: 'Destination required',
+        description: 'Enter a dropoff address and choose a vehicle category.',
+        tone: 'warning',
+      });
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const { resolvedPickup, resolvedDropoff } = await resolveEndpoints();
       if (!resolvedPickup) {
         showToast({
           title: 'Pickup not found',
@@ -136,9 +260,7 @@ export default function CustomerRidesScreen() {
         return;
       }
 
-      const [dropoffGeo] = await searchCustomerAddresses(dropoffAddress.trim());
-      const dropoffCoords = dropoffGeo ? { lat: dropoffGeo.latitude, lng: dropoffGeo.longitude } : null;
-      if (!dropoffCoords) {
+      if (!resolvedDropoff) {
         showToast({
           title: 'Destination not found',
           description: 'Please enter a more specific dropoff address.',
@@ -148,27 +270,18 @@ export default function CustomerRidesScreen() {
       }
 
       const estimates = await mobileCustomerApi
-        .request<Array<{ categoryId: string; totalFare?: number; distanceKm?: number }>>(
-          '/rides/estimate',
-          {
-            method: 'POST',
-            body: JSON.stringify({
-              pickupLatitude: resolvedPickup.lat,
-              pickupLongitude: resolvedPickup.lng,
-              dropoffLatitude: dropoffCoords.lat,
-              dropoffLongitude: dropoffCoords.lng,
-            }),
-          },
-        )
+        .request<FareEstimateResult[]>('/rides/estimate', {
+          method: 'POST',
+          body: JSON.stringify({
+            pickupLatitude: resolvedPickup.lat,
+            pickupLongitude: resolvedPickup.lng,
+            dropoffLatitude: resolvedDropoff.lat,
+            dropoffLongitude: resolvedDropoff.lng,
+          }),
+        })
         .catch(() => []);
-      const matchedEst = Array.isArray(estimates)
-        ? estimates.find((e) => e.categoryId === selectedCategoryId) ?? estimates[0]
-        : null;
-      if (matchedEst) {
-        setRideEstimate({
-          estimatedFare: matchedEst.totalFare,
-          distanceKm: matchedEst.distanceKm,
-        });
+      if (Array.isArray(estimates) && estimates.length > 0) {
+        setFareEstimates(estimates);
       }
 
       const idempotencyKey = bookingKeyRef.current;
@@ -182,9 +295,9 @@ export default function CustomerRidesScreen() {
               pitStopEnabled && pitStopNote.trim()
                 ? `${dropoffAddress.trim()} [Pit-Stop: ${pitStopNote.trim()}]`
                 : dropoffAddress.trim(),
-            dropoffLatitude: dropoffCoords.lat,
-            dropoffLongitude: dropoffCoords.lng,
-            paymentMethod: 'cash',
+            dropoffLatitude: resolvedDropoff.lat,
+            dropoffLongitude: resolvedDropoff.lng,
+            paymentMethod,
             idempotencyKey,
           }),
         });
@@ -205,9 +318,9 @@ export default function CustomerRidesScreen() {
               pitStopEnabled && pitStopNote.trim()
                 ? `${dropoffAddress.trim()} [Pit-Stop: ${pitStopNote.trim()}]`
                 : dropoffAddress.trim(),
-            dropoffLatitude: dropoffCoords.lat,
-            dropoffLongitude: dropoffCoords.lng,
-            paymentMethod: 'cash',
+            dropoffLatitude: resolvedDropoff.lat,
+            dropoffLongitude: resolvedDropoff.lng,
+            paymentMethod,
             idempotencyKey,
           }),
         });
@@ -219,6 +332,8 @@ export default function CustomerRidesScreen() {
       }
       bookingKeyRef.current = `ride-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       setDropoffAddress('');
+      setDropoffCoords(null);
+      setFareEstimates([]);
       setPitStopEnabled(false);
       setPitStopNote('');
       await loadData();
@@ -233,6 +348,50 @@ export default function CustomerRidesScreen() {
     }
   };
 
+  const handleConfirmCancelRide = () => {
+    if (!cancelTargetId) return;
+    const reasonToSend =
+      cancelReason === 'Other'
+        ? customCancelReason.trim() || 'Cancelled by customer'
+        : cancelReason;
+
+    Alert.alert(
+      'Cancel Ride?',
+      `Reason: ${reasonToSend}. A cancellation fee may apply if a driver is already arriving.`,
+      [
+        { text: 'Keep Ride', style: 'cancel' },
+        {
+          text: 'Yes, Cancel Ride',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              setCancelling(true);
+              try {
+                await mobileCustomerApi.request(`/rides/${cancelTargetId}/cancel`, {
+                  method: 'POST',
+                  body: JSON.stringify({ reason: reasonToSend }),
+                });
+                showToast({ title: 'Ride cancelled', tone: 'info' });
+                setCancelTargetId(null);
+                setCustomCancelReason('');
+                setCancelReason(CANCEL_REASONS[0]);
+                await loadData();
+              } catch (err) {
+                showToast({
+                  title: 'Cancel failed',
+                  description: err instanceof Error ? err.message : 'Unable to cancel ride',
+                  tone: 'danger',
+                });
+              } finally {
+                setCancelling(false);
+              }
+            })();
+          },
+        },
+      ],
+    );
+  };
+
   if (loading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
@@ -244,6 +403,8 @@ export default function CustomerRidesScreen() {
   const activeTrip = trips.find(
     (t) => t.status !== 'completed' && !t.status.startsWith('cancelled'),
   );
+  const selectedEstimate =
+    fareEstimates.find((e) => e.categoryId === selectedCategoryId) ?? fareEstimates[0] ?? null;
 
   return (
     <ScrollView
@@ -271,18 +432,84 @@ export default function CustomerRidesScreen() {
           </Text>
           <Input
             value={pickupAddress}
-            onChangeText={setPickupAddress}
+            onChangeText={(text) => {
+              setPickupAddress(text);
+              setPickupCoords(null);
+            }}
             placeholder="Pickup location"
           />
+          {!deliveryJobId && (savedAddresses.length > 0 || gpsPickup) ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-1">
+              <View className="flex-row gap-1.5 px-1">
+                {gpsPickup ? (
+                  <Chip
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => {
+                      setPickupAddress('Current Location');
+                      setPickupCoords(gpsPickup);
+                    }}
+                  >
+                    <Chip.Label>Current GPS</Chip.Label>
+                  </Chip>
+                ) : null}
+                {savedAddresses.map((addr) => (
+                  <Chip
+                    key={`pickup-${addr.id}`}
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => {
+                      setPickupAddress(`${addr.addressLine1}, ${addr.city}`);
+                      setPickupCoords({ lat: addr.latitude, lng: addr.longitude });
+                    }}
+                  >
+                    <Chip.Label>{addr.label}</Chip.Label>
+                  </Chip>
+                ))}
+              </View>
+            </ScrollView>
+          ) : null}
+
           <Input
             value={dropoffAddress}
-            onChangeText={setDropoffAddress}
+            onChangeText={(text) => {
+              setDropoffAddress(text);
+              setDropoffCoords(null);
+            }}
             placeholder="Enter dropoff destination"
           />
-          {rideEstimate?.estimatedFare !== null && rideEstimate?.estimatedFare !== undefined ? (
-            <Text className="text-xs font-semibold text-accent">
-              Estimated Fare: ₹{rideEstimate.estimatedFare} ({rideEstimate.distanceKm ?? '—'} km)
-            </Text>
+          {savedAddresses.length > 0 ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-1">
+              <View className="flex-row gap-1.5 px-1">
+                {savedAddresses.map((addr) => (
+                  <Chip
+                    key={`dropoff-${addr.id}`}
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => {
+                      setDropoffAddress(`${addr.addressLine1}, ${addr.city}`);
+                      setDropoffCoords({ lat: addr.latitude, lng: addr.longitude });
+                    }}
+                  >
+                    <Chip.Label>{addr.label}</Chip.Label>
+                  </Chip>
+                ))}
+              </View>
+            </ScrollView>
+          ) : null}
+
+          {selectedEstimate ? (
+            <View className="flex-row items-center justify-between rounded-2xl bg-surface-secondary px-3.5 py-2.5">
+              <View className="gap-0.5">
+                <Text className="text-xs font-medium text-muted">
+                  {selectedEstimate.distanceKm.toFixed(1)} km • ~{selectedEstimate.estimatedDurationMin} min
+                </Text>
+                <Text className="text-[11px] text-muted">{selectedEstimate.categoryName}</Text>
+              </View>
+              <Text className="text-base font-extrabold text-accent">
+                ₹{selectedEstimate.totalFare}
+              </Text>
+            </View>
           ) : null}
 
           {categories.length > 0 ? (
@@ -304,6 +531,15 @@ export default function CustomerRidesScreen() {
             </View>
           ) : null}
 
+          <View className="gap-1.5">
+            <Text className="text-xs font-semibold text-muted">Payment Method</Text>
+            <SegmentedControl
+              options={PAYMENT_OPTIONS}
+              value={paymentMethod}
+              onChange={setPaymentMethod}
+            />
+          </View>
+
           <RidePitStopCard
             enabled={pitStopEnabled}
             onToggle={setPitStopEnabled}
@@ -311,19 +547,29 @@ export default function CustomerRidesScreen() {
             onChangeNote={setPitStopNote}
           />
 
-          <Button
-            isDisabled={submitting || !selectedCategoryId}
-            onPress={() => void handleBookRide()}
-            className="rounded-full"
-          >
-            <Button.Label>
-              {submitting
-                ? 'Requesting...'
-                : deliveryJobId
-                  ? 'Request Same-Partner Ride'
-                  : 'Request Ride'}
-            </Button.Label>
-          </Button>
+          <View className="flex-row gap-2">
+            <Button
+              variant="secondary"
+              isDisabled={estimating || submitting}
+              onPress={() => void fetchEstimate(false)}
+              className="flex-1 rounded-full"
+            >
+              <Button.Label>{estimating ? 'Estimating...' : 'Get Fare Estimate'}</Button.Label>
+            </Button>
+            <Button
+              isDisabled={submitting || !selectedCategoryId}
+              onPress={() => void handleBookRide()}
+              className="flex-1 rounded-full"
+            >
+              <Button.Label>
+                {submitting
+                  ? 'Requesting...'
+                  : deliveryJobId
+                    ? 'Request Handoff'
+                    : 'Request Ride'}
+              </Button.Label>
+            </Button>
+          </View>
         </View>
       </Card>
 
@@ -333,22 +579,9 @@ export default function CustomerRidesScreen() {
           <TripStatusCard
             trip={activeTrip}
             onCancel={() => {
-              void (async () => {
-                try {
-                  await mobileCustomerApi.request(`/rides/${activeTrip.id}/cancel`, {
-                    method: 'POST',
-                    body: JSON.stringify({ reason: 'Cancelled by customer' }),
-                  });
-                  showToast({ title: 'Ride cancelled', tone: 'info' });
-                  await loadData();
-                } catch (err) {
-                  showToast({
-                    title: 'Cancel failed',
-                    description: err instanceof Error ? err.message : 'Unable to cancel ride',
-                    tone: 'danger',
-                  });
-                }
-              })();
+              setCancelReason(CANCEL_REASONS[0]);
+              setCustomCancelReason('');
+              setCancelTargetId(activeTrip.id);
             }}
           />
           {(activeTrip as unknown as { startPin?: string | null }).startPin ? (
@@ -443,8 +676,71 @@ export default function CustomerRidesScreen() {
           description="Book a bike, auto, or car ride anytime—or right after a delivery."
         />
       ) : (
-        trips.map((trip) => <TripStatusCard key={trip.id} trip={trip} />)
+        trips.map((trip) => (
+          <PressableFeedback
+            key={trip.id}
+            onPress={() => router.push(`/rides/${trip.id}`)}
+            accessibilityRole="button"
+            accessibilityLabel={`View ride ${trip.id.slice(0, 8)}`}
+          >
+            <TripStatusCard trip={trip} />
+          </PressableFeedback>
+        ))
       )}
+
+      <BottomSheet
+        visible={Boolean(cancelTargetId)}
+        title="Why are you cancelling?"
+        onClose={() => {
+          if (!cancelling) setCancelTargetId(null);
+        }}
+      >
+        <View className="gap-3">
+          <View className="gap-2">
+            {CANCEL_REASONS.map((reason) => {
+              const selected = cancelReason === reason;
+              return (
+                <Button
+                  key={reason}
+                  variant={selected ? 'primary' : 'secondary'}
+                  size="sm"
+                  className="justify-start rounded-2xl"
+                  onPress={() => setCancelReason(reason)}
+                >
+                  <Button.Label>{reason}</Button.Label>
+                </Button>
+              );
+            })}
+          </View>
+
+          {cancelReason === 'Other' ? (
+            <Input
+              value={customCancelReason}
+              onChangeText={setCustomCancelReason}
+              placeholder="Tell us why you are cancelling"
+            />
+          ) : null}
+
+          <View className="flex-row gap-2 pt-1">
+            <Button
+              variant="secondary"
+              isDisabled={cancelling}
+              onPress={() => setCancelTargetId(null)}
+              className="flex-1 rounded-full"
+            >
+              <Button.Label>Keep Ride</Button.Label>
+            </Button>
+            <Button
+              variant="danger"
+              isDisabled={cancelling}
+              onPress={handleConfirmCancelRide}
+              className="flex-1 rounded-full"
+            >
+              <Button.Label>{cancelling ? 'Cancelling...' : 'Continue'}</Button.Label>
+            </Button>
+          </View>
+        </View>
+      </BottomSheet>
     </ScrollView>
   );
 }

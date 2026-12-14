@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
-import { Button, Card, Input } from 'heroui-native';
+import { router } from 'expo-router';
+import { Button, Card, Input, PressableFeedback } from 'heroui-native';
 import { PARCEL_SIZES, type ParcelSize } from '@org/constants';
 import {
   AppEmptyState,
@@ -13,7 +14,7 @@ import {
   useToast,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
-import { searchCustomerAddresses } from '../../../lib/geocoder';
+import { searchCustomerAddresses, type CustomerGeocodedLocation } from '../../../lib/geocoder';
 
 interface ParcelEstimateResponse {
   distanceKm: number;
@@ -54,6 +55,10 @@ export default function CustomerParcelScreen() {
   const { showToast } = useToast();
   const [pickupAddress, setPickupAddress] = useState('');
   const [dropoffAddress, setDropoffAddress] = useState('');
+  const [pickupCoords, setPickupCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [dropoffCoords, setDropoffCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [pickupSuggestions, setPickupSuggestions] = useState<CustomerGeocodedLocation[]>([]);
+  const [dropoffSuggestions, setDropoffSuggestions] = useState<CustomerGeocodedLocation[]>([]);
   const [recipientName, setRecipientName] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
   const [packageDescription, setPackageDescription] = useState('');
@@ -88,6 +93,50 @@ export default function CustomerParcelScreen() {
     parcels.some((p) => p.status !== 'delivered' && p.status !== 'cancelled'),
   );
 
+  useEffect(() => {
+    const trimmed = pickupAddress.trim();
+    if (pickupCoords || trimmed.length < 2) {
+      setPickupSuggestions([]);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      void searchCustomerAddresses(trimmed)
+        .then((items) => {
+          if (active) setPickupSuggestions(items.slice(0, 4));
+        })
+        .catch(() => {
+          if (active) setPickupSuggestions([]);
+        });
+    }, 350);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [pickupAddress, pickupCoords]);
+
+  useEffect(() => {
+    const trimmed = dropoffAddress.trim();
+    if (dropoffCoords || trimmed.length < 2) {
+      setDropoffSuggestions([]);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      void searchCustomerAddresses(trimmed)
+        .then((items) => {
+          if (active) setDropoffSuggestions(items.slice(0, 4));
+        })
+        .catch(() => {
+          if (active) setDropoffSuggestions([]);
+        });
+    }, 350);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [dropoffAddress, dropoffCoords]);
+
   const handleEstimateParcel = async () => {
     if (!pickupAddress.trim() || !dropoffAddress.trim()) {
       showToast({
@@ -99,9 +148,9 @@ export default function CustomerParcelScreen() {
     }
     setEstimating(true);
     try {
-      const pickupCoords = await geocodePlace(pickupAddress.trim());
-      const dropoffCoords = await geocodePlace(dropoffAddress.trim());
-      if (!pickupCoords || !dropoffCoords) {
+      const resolvedPickup = pickupCoords ?? (await geocodePlace(pickupAddress.trim()));
+      const resolvedDropoff = dropoffCoords ?? (await geocodePlace(dropoffAddress.trim()));
+      if (!resolvedPickup || !resolvedDropoff) {
         showToast({
           title: 'Locations not found',
           description: 'Enter more specific pickup and dropoff addresses.',
@@ -112,10 +161,10 @@ export default function CustomerParcelScreen() {
       const est = await mobileCustomerApi.request<ParcelEstimateResponse>('/parcels/estimate', {
         method: 'POST',
         body: JSON.stringify({
-          pickupLatitude: pickupCoords.lat,
-          pickupLongitude: pickupCoords.lng,
-          dropoffLatitude: dropoffCoords.lat,
-          dropoffLongitude: dropoffCoords.lng,
+          pickupLatitude: resolvedPickup.lat,
+          pickupLongitude: resolvedPickup.lng,
+          dropoffLatitude: resolvedDropoff.lat,
+          dropoffLongitude: resolvedDropoff.lng,
           packageSize,
         }),
       });
@@ -148,11 +197,11 @@ export default function CustomerParcelScreen() {
 
     setSubmitting(true);
     try {
-      const [pickupCoords, dropoffCoords] = await Promise.all([
-        geocodePlace(pickupAddress.trim()),
-        geocodePlace(dropoffAddress.trim()),
+      const [resolvedPickup, resolvedDropoff] = await Promise.all([
+        pickupCoords ? Promise.resolve(pickupCoords) : geocodePlace(pickupAddress.trim()),
+        dropoffCoords ? Promise.resolve(dropoffCoords) : geocodePlace(dropoffAddress.trim()),
       ]);
-      if (!pickupCoords || !dropoffCoords) {
+      if (!resolvedPickup || !resolvedDropoff) {
         showToast({
           title: 'Locations not found',
           description: 'Enter more specific pickup and dropoff addresses.',
@@ -165,10 +214,10 @@ export default function CustomerParcelScreen() {
         .request<ParcelEstimateResponse>('/parcels/estimate', {
           method: 'POST',
           body: JSON.stringify({
-            pickupLatitude: pickupCoords.lat,
-            pickupLongitude: pickupCoords.lng,
-            dropoffLatitude: dropoffCoords.lat,
-            dropoffLongitude: dropoffCoords.lng,
+            pickupLatitude: resolvedPickup.lat,
+            pickupLongitude: resolvedPickup.lng,
+            dropoffLatitude: resolvedDropoff.lat,
+            dropoffLongitude: resolvedDropoff.lng,
             packageSize,
           }),
         })
@@ -180,10 +229,10 @@ export default function CustomerParcelScreen() {
         body: JSON.stringify({
           pickupAddress: pickupAddress.trim(),
           dropoffAddress: dropoffAddress.trim(),
-          pickupLatitude: pickupCoords.lat,
-          pickupLongitude: pickupCoords.lng,
-          dropoffLatitude: dropoffCoords.lat,
-          dropoffLongitude: dropoffCoords.lng,
+          pickupLatitude: resolvedPickup.lat,
+          pickupLongitude: resolvedPickup.lng,
+          dropoffLatitude: resolvedDropoff.lat,
+          dropoffLongitude: resolvedDropoff.lng,
           recipientName: recipientName.trim(),
           recipientPhone: recipientPhone.trim(),
           packageSize,
@@ -249,6 +298,8 @@ export default function CustomerParcelScreen() {
                 const loc = await detectCurrentLocation();
                 if (loc?.displayName) {
                   setPickupAddress(loc.displayName);
+                  setPickupCoords({ lat: loc.latitude, lng: loc.longitude });
+                  setPickupSuggestions([]);
                   showToast({ title: 'Pickup GPS detected', tone: 'success' });
                 } else {
                   showToast({ title: 'GPS unavailable', description: 'Enter pickup address manually.', tone: 'warning' });
@@ -260,14 +311,58 @@ export default function CustomerParcelScreen() {
           </View>
           <Input
             value={pickupAddress}
-            onChangeText={setPickupAddress}
+            onChangeText={(text) => {
+              setPickupAddress(text);
+              setPickupCoords(null);
+            }}
             placeholder="Pickup address"
           />
+          {pickupSuggestions.length > 0 ? (
+            <View className="overflow-hidden rounded-2xl border border-border bg-surface-secondary">
+              {pickupSuggestions.map((item) => (
+                <PressableFeedback
+                  key={`pickup-${item.id}`}
+                  onPress={() => {
+                    setPickupAddress(item.displayName);
+                    setPickupCoords({ lat: item.latitude, lng: item.longitude });
+                    setPickupSuggestions([]);
+                  }}
+                  className="border-b border-separator px-3.5 py-2.5"
+                >
+                  <Text className="text-xs font-medium text-foreground" numberOfLines={2}>
+                    {item.displayName}
+                  </Text>
+                </PressableFeedback>
+              ))}
+            </View>
+          ) : null}
           <Input
             value={dropoffAddress}
-            onChangeText={setDropoffAddress}
+            onChangeText={(text) => {
+              setDropoffAddress(text);
+              setDropoffCoords(null);
+            }}
             placeholder="Dropoff address"
           />
+          {dropoffSuggestions.length > 0 ? (
+            <View className="overflow-hidden rounded-2xl border border-border bg-surface-secondary">
+              {dropoffSuggestions.map((item) => (
+                <PressableFeedback
+                  key={`dropoff-${item.id}`}
+                  onPress={() => {
+                    setDropoffAddress(item.displayName);
+                    setDropoffCoords({ lat: item.latitude, lng: item.longitude });
+                    setDropoffSuggestions([]);
+                  }}
+                  className="border-b border-separator px-3.5 py-2.5"
+                >
+                  <Text className="text-xs font-medium text-foreground" numberOfLines={2}>
+                    {item.displayName}
+                  </Text>
+                </PressableFeedback>
+              ))}
+            </View>
+          ) : null}
           <Input
             value={recipientName}
             onChangeText={setRecipientName}
@@ -353,35 +448,42 @@ export default function CustomerParcelScreen() {
               key={parcel.id}
               className="gap-2.5 rounded-3xl border border-border bg-surface p-4 shadow-sm"
             >
-              <View className="flex-row items-center justify-between">
-                <Text className="text-sm font-bold text-foreground">
-                  Parcel #{parcel.id.slice(0, 8).toUpperCase()}
-                </Text>
-                <View className="rounded-full bg-accent/15 px-2.5 py-0.5">
-                  <Text className="text-[11px] font-semibold text-accent uppercase">
-                    {parcel.status.replace(/_/g, ' ')}
+              <PressableFeedback
+                onPress={() => router.push(`/parcel/${parcel.id}`)}
+                accessibilityRole="button"
+                accessibilityLabel={`View parcel ${parcel.id.slice(0, 8)}`}
+                className="gap-2.5"
+              >
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-sm font-bold text-foreground">
+                    Parcel #{parcel.id.slice(0, 8).toUpperCase()}
                   </Text>
+                  <View className="rounded-full bg-accent/15 px-2.5 py-0.5">
+                    <Text className="text-[11px] font-semibold text-accent uppercase">
+                      {parcel.status.replace(/_/g, ' ')}
+                    </Text>
+                  </View>
                 </View>
-              </View>
-              <Text className="text-xs text-muted" numberOfLines={2}>
-                {parcel.pickupAddress}
-              </Text>
-              <Text className="text-xs font-medium text-foreground" numberOfLines={2}>
-                → {parcel.dropoffAddress}
-              </Text>
-              {parcel.driver ? (
-                <DriverInfoCard
-                  name={parcel.driver.name}
-                  vehicleLabel={
-                    parcel.driver.latitude !== null &&
-                    parcel.driver.latitude !== undefined &&
-                    parcel.driver.longitude !== null &&
-                    parcel.driver.longitude !== undefined
-                      ? `Live GPS: ${parcel.driver.latitude.toFixed(4)}, ${parcel.driver.longitude.toFixed(4)}`
-                      : `${mobileAppName} Courier Partner`
-                  }
-                />
-              ) : null}
+                <Text className="text-xs text-muted" numberOfLines={2}>
+                  {parcel.pickupAddress}
+                </Text>
+                <Text className="text-xs font-medium text-foreground" numberOfLines={2}>
+                  → {parcel.dropoffAddress}
+                </Text>
+                {parcel.driver ? (
+                  <DriverInfoCard
+                    name={parcel.driver.name}
+                    vehicleLabel={
+                      parcel.driver.latitude !== null &&
+                      parcel.driver.latitude !== undefined &&
+                      parcel.driver.longitude !== null &&
+                      parcel.driver.longitude !== undefined
+                        ? `Live GPS: ${parcel.driver.latitude.toFixed(4)}, ${parcel.driver.longitude.toFixed(4)}`
+                        : `${mobileAppName} Courier Partner`
+                    }
+                  />
+                ) : null}
+              </PressableFeedback>
               {['pending_assignment', 'offered', 'accepted'].includes(parcel.status) ? (
                 <Button
                   size="sm"
