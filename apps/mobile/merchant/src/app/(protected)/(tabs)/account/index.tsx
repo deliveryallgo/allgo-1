@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
-import { ScrollView } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
+import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import type { DeviceSessionSummary } from '@org/types';
+import { Card } from 'heroui-native';
 import {
   DeviceSessionsList,
+  MobileThemeSwitch,
   ProfileHeader,
   SettingsList,
   SignOutButton,
@@ -43,6 +46,16 @@ export default function MerchantAccountScreen() {
         verificationStatus={verificationStatus}
       />
 
+      <Card className="rounded-3xl border border-border bg-surface p-4">
+        <View className="flex-row items-center justify-between gap-3">
+          <View className="flex-1 gap-0.5">
+            <Text className="text-sm font-semibold text-foreground">Theme Settings</Text>
+            <Text className="text-xs text-muted">Switch between light and dark mode</Text>
+          </View>
+          <MobileThemeSwitch />
+        </View>
+      </Card>
+
       <SettingsList
         title="Merchant Settings"
         items={[
@@ -55,6 +68,42 @@ export default function MerchantAccountScreen() {
             title: 'Inventory',
             subtitle: 'Stock levels and adjustments',
             onPress: () => router.push('/inventory'),
+          },
+          {
+            title: 'Earnings',
+            subtitle: 'Payouts and settlement history',
+            onPress: () => router.push('/earnings' as never),
+          },
+          {
+            title: 'Notifications',
+            subtitle: 'Order alerts and store updates',
+            onPress: () => router.push('/notifications' as never),
+          },
+          {
+            title: 'Help & Support',
+            subtitle: 'FAQs, contact, and support tickets',
+            onPress: () => router.push('/support' as never),
+          },
+        ]}
+      />
+
+      <SettingsList
+        title="Legal & About"
+        items={[
+          {
+            title: 'Terms of Service',
+            subtitle: 'Platform terms and conditions',
+            onPress: () => router.push('/content/terms' as never),
+          },
+          {
+            title: 'Privacy Policy',
+            subtitle: 'How we handle your data',
+            onPress: () => router.push('/content/privacy' as never),
+          },
+          {
+            title: 'About',
+            subtitle: 'App information',
+            onPress: () => router.push('/content/about' as never),
           },
         ]}
       />
@@ -85,6 +134,10 @@ export default function MerchantAccountScreen() {
           router.replace('/(auth)/login');
         }}
       />
+
+      <Text className="pb-4 text-center text-xs text-muted">
+        Version {Constants.expoConfig?.version ?? '1.0.0'}
+      </Text>
     </ScrollView>
   );
 }
