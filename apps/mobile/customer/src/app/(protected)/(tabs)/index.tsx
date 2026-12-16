@@ -113,7 +113,20 @@ export default function CustomerHomeScreen() {
               .catch(() => [] as OrderSummary[])
           : Promise.resolve([] as OrderSummary[]),
       ]);
-      setServices(servicesRes.items ?? []);
+      const apiItems = servicesRes.items ?? [];
+      const fallbackServices: ApiServiceCategory[] = [
+        { id: 'svc-food', slug: 'food', name: 'Food', iconUrl: null, serviceType: 'food', status: 'active' },
+        { id: 'svc-grocery', slug: 'grocery', name: 'Grocery', iconUrl: null, serviceType: 'grocery', status: 'active' },
+        { id: 'svc-ride', slug: 'ride', name: 'Ride', iconUrl: null, serviceType: 'ride', status: 'active' },
+        { id: 'svc-parcel', slug: 'parcel', name: 'Delivery', iconUrl: null, serviceType: 'parcel', status: 'active' },
+        { id: 'svc-laundry', slug: 'laundry', name: 'Laundry', iconUrl: null, serviceType: 'laundry', status: 'active' },
+      ];
+      const existingTypes = new Set(apiItems.map((item) => item.serviceType));
+      const mergedServices = [
+        ...apiItems,
+        ...fallbackServices.filter((svc) => !existingTypes.has(svc.serviceType)),
+      ];
+      setServices(mergedServices);
       setBanners(bannersRes.items ?? []);
       setRecentOrders(Array.isArray(ordersRes) ? ordersRes : []);
 
@@ -172,6 +185,8 @@ export default function CustomerHomeScreen() {
       router.push('/rides');
     } else if (svc.serviceType === 'parcel' || svc.serviceType === 'documents') {
       router.push('/parcel');
+    } else if (svc.serviceType === 'laundry') {
+      router.push('/laundry' as never);
     } else {
       router.push(`/stores?service=${encodeURIComponent(svc.serviceType)}` as never);
     }
@@ -375,33 +390,6 @@ export default function CustomerHomeScreen() {
           ctaLabel="Build OneGo Bundle →"
           onPress={() => router.push('/bundle')}
         />
-
-        <PressableFeedback
-          onPress={() => router.push('/laundry' as never)}
-          accessibilityRole="button"
-          accessibilityLabel="MERVHAT Laundry Service"
-          className="flex-row items-center justify-between gap-3 rounded-3xl border border-border bg-surface p-4"
-        >
-          <View className="flex-1 gap-1">
-            <Typography className="text-xs font-bold uppercase text-accent">
-              MERVHAT Laundry
-            </Typography>
-            <Typography className="text-base font-bold text-foreground">
-              Wash, Iron &amp; Dry Clean
-            </Typography>
-            <Typography className="text-xs text-muted">
-              Schedule doorstep pickup &amp; delivery from nearby laundry shops.
-            </Typography>
-          </View>
-          <Button
-            size="sm"
-            variant="secondary"
-            className="rounded-full"
-            onPress={() => router.push('/laundry' as never)}
-          >
-            <Button.Label>Book →</Button.Label>
-          </Button>
-        </PressableFeedback>
 
         {recentOrders.length > 0 ? (
           <View className="gap-2">
