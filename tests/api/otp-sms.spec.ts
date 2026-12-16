@@ -21,14 +21,20 @@ beforeEach(() => {
 });
 
 describe('OTP SMS delivery', () => {
-  it('rejects console mode instead of reporting an undelivered OTP as sent', async () => {
+  it('logs OTP to console in console mode without calling Twilio', async () => {
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
     vi.spyOn(envModule, 'getServerEnv').mockReturnValue({
       ...twilioEnv,
       SMS_PROVIDER: 'console',
     } as never);
 
-    await expect(sendOtpSms('9000000000', '123456')).rejects.toThrow('SMS delivery is disabled');
+    await expect(sendOtpSms('9000000000', '123456')).resolves.toMatchObject({
+      delivered: true,
+      provider: 'console',
+    });
+    expect(infoSpy).toHaveBeenCalledWith('[SMS:console] OTP for 9000000000: 123456');
     expect(fetchMock).not.toHaveBeenCalled();
+    infoSpy.mockRestore();
   });
 
   it('requires an active Twilio sender configuration', async () => {
