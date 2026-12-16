@@ -113,7 +113,7 @@ export default function CustomerHomeScreen() {
               .catch(() => [] as OrderSummary[])
           : Promise.resolve([] as OrderSummary[]),
       ]);
-      const apiItems = servicesRes.items ?? [];
+      const apiItems = (servicesRes.items ?? []).filter((item) => item.status === 'active');
       const fallbackServices: ApiServiceCategory[] = [
         { id: 'svc-food', slug: 'food', name: 'Food', iconUrl: null, serviceType: 'food', status: 'active' },
         { id: 'svc-grocery', slug: 'grocery', name: 'Grocery', iconUrl: null, serviceType: 'grocery', status: 'active' },
