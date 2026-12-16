@@ -1,11 +1,22 @@
 import {
+  catalogItems,
   closeDb,
+  eq,
   getDb,
   merchantBusinessTypes,
   merchantPlans,
+  merchants,
+  productImages,
+  productVariants,
   rideCategories,
   serviceCategories,
+  storeLocations,
+  stores,
 } from '@org/database';
+import {
+  MERVHAT_FOOD_SEED_ITEMS,
+  MERVHAT_GROCERY_SEED_ITEMS,
+} from './mervhat-catalog.seed';
 
 export async function runSeed(): Promise<void> {
   const db = getDb();
@@ -155,6 +166,139 @@ export async function runSeed(): Promise<void> {
       },
     ])
     .onConflictDoNothing();
+
+  // Remove any legacy coming_soon service categories
+  await db.delete(serviceCategories).where(eq(serviceCategories.status, 'coming_soon'));
+
+  // Seed sample Food & Grocery merchants, stores, and 50 catalog items (idempotent)
+  const sampleMerchants = [
+    {
+      id: '11111111-1111-4111-8111-111111111101',
+      businessName: 'MERVHAT Kitchen (Sample)',
+      slug: 'mervhat-kitchen-sample',
+      status: 'active',
+    },
+    {
+      id: '11111111-1111-4111-8111-111111111102',
+      businessName: 'MERVHAT Fresh Mart (Sample)',
+      slug: 'mervhat-fresh-mart-sample',
+      status: 'active',
+    },
+  ];
+  await db.insert(merchants).values(sampleMerchants).onConflictDoNothing();
+
+  const foodStoreId = '22222222-2222-4222-8222-222222222201';
+  const groceryStoreId = '22222222-2222-4222-8222-222222222202';
+
+  await db
+    .insert(stores)
+    .values([
+      {
+        id: foodStoreId,
+        merchantId: sampleMerchants[0].id,
+        name: 'MERVHAT Kitchen (Sample)',
+        slug: 'mervhat-kitchen',
+        serviceType: 'food',
+        coverImageUrl: 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=800',
+        isActive: true,
+        isAcceptingOrders: true,
+      },
+      {
+        id: groceryStoreId,
+        merchantId: sampleMerchants[1].id,
+        name: 'MERVHAT Fresh Mart (Sample)',
+        slug: 'mervhat-fresh-mart',
+        serviceType: 'grocery',
+        coverImageUrl: 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=800',
+        isActive: true,
+        isAcceptingOrders: true,
+      },
+    ])
+    .onConflictDoNothing();
+
+  await db
+    .insert(storeLocations)
+    .values([
+      {
+        id: '33333333-3333-4333-8333-333333333301',
+        storeId: foodStoreId,
+        addressLine1: '12 Anna Salai, Chennai',
+        city: 'Chennai',
+        state: 'TN',
+        postalCode: '600002',
+        latitude: '13.0827',
+        longitude: '80.2707',
+      },
+      {
+        id: '33333333-3333-4333-8333-333333333302',
+        storeId: groceryStoreId,
+        addressLine1: '45 T Nagar, Chennai',
+        city: 'Chennai',
+        state: 'TN',
+        postalCode: '600017',
+        latitude: '13.0418',
+        longitude: '80.2341',
+      },
+    ])
+    .onConflictDoNothing();
+
+  const seedItems = [
+    ...MERVHAT_FOOD_SEED_ITEMS.map((item, idx) => ({
+      id: `44444444-4444-4444-8444-${String(idx + 1).padStart(12, '0')}`,
+      storeId: foodStoreId,
+      name: item.name,
+      slug: `food-${item.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      description: `Freshly prepared ${item.name} (${item.category})`,
+      price: item.price,
+      imageUrl: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600',
+    })),
+    ...MERVHAT_GROCERY_SEED_ITEMS.map((item, idx) => ({
+      id: `55555555-5555-4555-8555-${String(idx + 1).padStart(12, '0')}`,
+      storeId: groceryStoreId,
+      name: item.name,
+      slug: `grocery-${item.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      description: `${item.name} (${item.unit}) - ${item.category}`,
+      price: item.price,
+      imageUrl: 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=600',
+    })),
+  ];
+
+  for (const item of seedItems) {
+    await db
+      .insert(catalogItems)
+      .values({
+        id: item.id,
+        storeId: item.storeId,
+        name: item.name,
+        slug: item.slug,
+        description: item.description,
+        isAvailable: true,
+      })
+      .onConflictDoNothing();
+
+    await db
+      .insert(productVariants)
+      .values({
+        id: item.id,
+        catalogItemId: item.id,
+        name: 'Standard',
+        sku: item.slug.toUpperCase().slice(0, 32),
+        price: item.price,
+        quantityOnHand: 50,
+        isDefault: true,
+      })
+      .onConflictDoNothing();
+
+    await db
+      .insert(productImages)
+      .values({
+        id: item.id,
+        catalogItemId: item.id,
+        url: item.imageUrl,
+        sortOrder: 0,
+      })
+      .onConflictDoNothing();
+  }
 }
 
 if (require.main === module) {
