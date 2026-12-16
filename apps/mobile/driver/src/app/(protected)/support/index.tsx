@@ -90,7 +90,16 @@ export default function DriverSupportScreen() {
         />
       }
     >
-      <Text className="text-xl font-bold text-foreground">Help & Support</Text>
+      <Text className="text-xl font-bold text-foreground">MERVHAT Help & Support</Text>
+      <View className="flex-row items-center justify-between rounded-2xl border border-border bg-surface px-4 py-3">
+        <View>
+          <Text className="text-xs font-medium text-muted">Support Helpline</Text>
+          <Text className="text-sm font-semibold text-foreground">+91 6383364683</Text>
+        </View>
+        <Button size="sm" variant="secondary" onPress={() => void Linking.openURL('tel:+916383364683')}>
+          <Button.Label>Call</Button.Label>
+        </Button>
+      </View>
       {loading ? (
         <View className="gap-3">
           <SkeletonCard />
@@ -172,7 +181,12 @@ export default function DriverSupportScreen() {
             {data.config.chatUrl ? (
               <ListRow
                 title="Chat with support"
-                onPress={() => void Linking.openURL(data.config.chatUrl!)}
+                onPress={() => {
+                  const url = data.config.chatUrl;
+                  if (url && /^https?:\/\//i.test(url)) {
+                    void Linking.openURL(url);
+                  }
+                }}
               />
             ) : null}
             {data.config.phone ? (

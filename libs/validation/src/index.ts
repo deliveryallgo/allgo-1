@@ -9,3 +9,4 @@ export * from './platform';
 export * from './pricing';
 export * from './support';
 export * from './wallet';
+export * from './laundry';

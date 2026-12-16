@@ -1,4 +1,5 @@
 import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
+import { SkipThrottle } from '@nestjs/throttler';
 import {
   Body,
   Controller,
@@ -35,6 +36,7 @@ import { OrdersService } from './orders.service';
 
 const cancelOrderSchema = z.object({
   reason: z.string().trim().max(500).optional(),
+  scope: z.enum(['order', 'bundle']).optional(),
 });
 
 const transitionOrderSchema = z.object({
@@ -272,6 +274,7 @@ export class OrdersController {
 
 @ApiTags('Payments')
 @Controller('payments')
+@SkipThrottle()
 export class PaymentsWebhookController {
   constructor(private readonly service: PaymentWebhookService) {}
 

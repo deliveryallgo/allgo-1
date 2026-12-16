@@ -312,7 +312,7 @@ export default function CustomerCheckoutScreen() {
         const payRes = await mobileCustomerApi.request<{
           status?: string;
           providerTransactionId?: string;
-        }>(`/orders/${orderId}/payment/initiate`, { method: 'POST' });
+        }>(`/orders/${encodeURIComponent(orderId)}/payment/initiate`, { method: 'POST' });
 
         if (payRes.status === 'captured') {
           if (cartMerchantId) {
@@ -713,7 +713,7 @@ export default function CustomerCheckoutScreen() {
             ? 'Add Restaurant Food in the Same Delivery'
             : 'Add Instamart Groceries in the Same Delivery'
         }
-        description="Save your current cart and add 1–2 more nearby stores to check out together with one shared delivery fee."
+        description="Combine 2–3 nearby Food or Grocery stores in one delivery with 1 shared fee (offer codes & Parcel/Ride excluded)."
         ctaLabel={submitting ? 'Opening Multi-Checkout...' : '+ Add Store & Multi-Checkout →'}
         onPress={() => {
           if (submitting || !cartMerchantId) return;

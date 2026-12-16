@@ -7,6 +7,7 @@ import { Button, Input, PressableFeedback } from 'heroui-native';
 import { useThemeColor } from 'heroui-native/hooks';
 import {
   AppEmptyState,
+  BundlePromoBanner,
   CartLineItem,
   PriceSummary,
   paiseToRupees,
@@ -533,7 +534,15 @@ export default function CustomerCartScreen() {
         >
           <Button.Label>Bundle Checkout ({storeCarts.length} Stores · 1 Fee)</Button.Label>
         </Button>
-      ) : null}
+      ) : (
+        <BundlePromoBanner
+          badgeLabel="ONEGO BUNDLE • 1 SHARED FEE"
+          title="Add Another Food or Grocery Store"
+          description="Combine 2–3 Food or Grocery stores in one delivery with 1 shared fee. Parcel & Rides are booked separately."
+          ctaLabel="Open OneGo Bundle →"
+          onPress={() => router.push('/bundle')}
+        />
+      )}
     </ScrollView>
   );
 }

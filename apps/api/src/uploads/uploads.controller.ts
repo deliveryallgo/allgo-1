@@ -1,4 +1,12 @@
-import { Controller, Post, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Post,
+  Req,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import type { AuthenticatedIdentity } from '@org/types';
@@ -30,9 +38,83 @@ export class UploadsController {
     @Req() req: ExpressRequest,
     @UploadedFile() file?: UploadedAvatarImage,
   ) {
-    const configuredOrigin = process.env['BETTER_AUTH_URL']?.replace(/\/$/, '');
-    const host = req.get('host');
-    const originUrl = host ? `${req.protocol}://${host}` : configuredOrigin;
+    const originUrl = this.resolveOriginUrl(req);
     return this.uploadsService.uploadAvatar(identity, file, originUrl);
+  }
+
+  @Post('delivery-proof')
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file', 'deliveryId'],
+      properties: {
+        file: { type: 'string', format: 'binary' },
+        deliveryId: { type: 'string' },
+      },
+    },
+  })
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_AVATAR_BYTES } }))
+  async uploadDeliveryProof(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Req() req: ExpressRequest,
+    @UploadedFile() file?: UploadedAvatarImage,
+    @Body('deliveryId') deliveryId?: string,
+  ) {
+    const originUrl = this.resolveOriginUrl(req);
+    return this.uploadsService.uploadDeliveryProof(identity, file, originUrl, deliveryId);
+  }
+
+  @Post('partner-document')
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', format: 'binary' },
+      },
+    },
+  })
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_AVATAR_BYTES } }))
+  async uploadPartnerDocument(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Req() req: ExpressRequest,
+    @UploadedFile() file?: UploadedAvatarImage,
+  ) {
+    const originUrl = this.resolveOriginUrl(req);
+    return this.uploadsService.uploadPartnerDocument(identity, file, originUrl);
+  }
+
+  @Post('catalog-image')
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', format: 'binary' },
+      },
+    },
+  })
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_AVATAR_BYTES } }))
+  async uploadCatalogImage(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Req() req: ExpressRequest,
+    @UploadedFile() file?: UploadedAvatarImage,
+  ) {
+    const originUrl = this.resolveOriginUrl(req);
+    return this.uploadsService.uploadCatalogImage(identity, file, originUrl);
+  }
+
+  private resolveOriginUrl(req: ExpressRequest): string | undefined {
+    const configuredOrigin = (
+      process.env['PUBLIC_API_URL'] ??
+      process.env['API_URL'] ??
+      process.env['BETTER_AUTH_URL']
+    )?.replace(/\/$/, '');
+    if (configuredOrigin) {
+      return configuredOrigin;
+    }
+    const host = req.get('host');
+    return host ? `${req.protocol}://${host}` : undefined;
   }
 }

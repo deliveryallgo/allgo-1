@@ -3,9 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { ApiClientError } from '@org/api-client';
-import { getCurrentDevicePosition, isValidGeoPoint } from '@org/app-core';
+import { getCurrentDevicePosition, isValidGeoPoint, type MobileFileAsset } from '@org/app-core';
 import { resolveIdentityRoute, type IdentityRouteState } from '@org/auth/client';
-import { useToast, VerificationStatusBanner } from '@org/ui-mobile';
+import { FileUpload, useToast, VerificationStatusBanner } from '@org/ui-mobile';
 import { Button } from 'heroui-native/button';
 import { mobileCustomerApi } from '../../lib/auth';
 import {
@@ -26,6 +26,8 @@ export default function CustomerRegisterScreen() {
 
   const [displayName, setDisplayName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [addressLine1, setAddressLine1] = useState('');
   const [city, setCity] = useState('');
   const [stateName, setStateName] = useState('');
@@ -57,8 +59,8 @@ export default function CustomerRegisterScreen() {
           await signOut();
           return;
         }
-        if (identity.name && !displayName) {
-          setDisplayName(identity.name);
+        if (identity.name) {
+          setDisplayName((prev) => prev || identity.name || '');
         }
         setRouteState(resolved);
       } catch {
@@ -76,7 +78,7 @@ export default function CustomerRegisterScreen() {
     return () => {
       active = false;
     };
-  }, [router]);
+  }, [router, signOut]);
 
   useEffect(() => {
     if (skipNextSearchRef.current) {
@@ -118,6 +120,32 @@ export default function CustomerRegisterScreen() {
       clearTimeout(timer);
     };
   }, [addressLine1]);
+
+  const handleUploadAvatar = async (asset: MobileFileAsset) => {
+    setUploadingAvatar(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', {
+        uri: asset.uri,
+        name: asset.name,
+        type: asset.type,
+      } as unknown as Blob);
+      const uploaded = await mobileCustomerApi.request<{ url: string }>('/uploads/avatar', {
+        method: 'POST',
+        body: formData,
+      });
+      setAvatarUrl(uploaded.url);
+      showToast({ title: 'Profile photo uploaded', tone: 'success' });
+    } catch (err) {
+      showToast({
+        title: 'Upload failed',
+        description: err instanceof Error ? err.message : 'Unable to upload profile photo',
+        tone: 'danger',
+      });
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
 
   const handleUseCurrentLocation = async () => {
     setLocating(true);
@@ -188,6 +216,14 @@ export default function CustomerRegisterScreen() {
   };
 
   const handleOnboard = async () => {
+    if (!avatarUrl) {
+      showToast({
+        title: 'Profile photo required',
+        description: 'Please upload a profile photo to complete your profile.',
+        tone: 'warning',
+      });
+      return;
+    }
     const trimmedName = displayName.trim();
     if (trimmedName.length < 2) {
       showToast({
@@ -353,6 +389,15 @@ export default function CustomerRegisterScreen() {
       </View>
 
       <View className="gap-3">
+        <FileUpload
+          label="Profile Photo *"
+          accept="image/jpeg"
+          maxSizeMb={5}
+          value={avatarUrl}
+          isUploading={uploadingAvatar}
+          onUpload={(file) => handleUploadAvatar(file as MobileFileAsset)}
+        />
+
         <View className="gap-1">
           <Text className="text-sm font-medium text-foreground">Display Name *</Text>
           <Input

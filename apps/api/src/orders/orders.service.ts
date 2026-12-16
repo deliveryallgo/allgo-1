@@ -419,6 +419,7 @@ function isRecoverablePendingTx(txRow: {
 
 const cancelOrderSchema = z.object({
   reason: z.string().trim().max(500).optional(),
+  scope: z.enum(['order', 'bundle']).optional(),
 });
 
 const transitionOrderSchema = z.object({
@@ -2108,16 +2109,24 @@ export class OrdersService {
       order.status === ORDER_STATUSES.CANCELLED ||
       job?.status === DELIVERY_JOB_STATUSES.DELIVERED ||
       job?.status === DELIVERY_JOB_STATUSES.CANCELLED;
-    let driver: {
-      id: string;
-      name: string;
-      phone: string | null;
-      vehicleType: string | null;
-      vehicleNumber: string | null;
-      latitude: number | null;
-      longitude: number | null;
-      lastHeartbeatAt: string | null;
-    } | null = null;
+    let driver:
+      | {
+          id: string;
+          name: string;
+          phone: string | null;
+          vehicleType: string | null;
+          vehicleNumber: string | null;
+          latitude: number | null;
+          longitude: number | null;
+          lastHeartbeatAt: string | null;
+        }
+      | {
+          id: string;
+          name: string;
+          vehicleType: string | null;
+          lastHeartbeatAt: string | null;
+        }
+      | null = null;
 
     if (job?.partnerId) {
       const [partnerRow] = await db
@@ -2148,18 +2157,27 @@ export class OrdersService {
         .limit(1);
 
       if (partnerRow) {
-        driver = {
-          id: partnerRow.id,
-          name: partnerRow.name,
-          phone: partnerRow.phone ?? null,
-          vehicleType: vehicleRow?.vehicleType ?? null,
-          vehicleNumber: vehicleRow?.registrationNumber ?? null,
-          latitude: isTerminal ? null : partnerRow.latitude ?? null,
-          longitude: isTerminal ? null : partnerRow.longitude ?? null,
-          lastHeartbeatAt: !isTerminal && partnerRow.lastHeartbeatAt
+        const lastHeartbeatAt =
+          !isTerminal && partnerRow.lastHeartbeatAt
             ? partnerRow.lastHeartbeatAt.toISOString()
-            : null,
-        };
+            : null;
+        driver = isCustomerOwner
+          ? {
+              id: partnerRow.id,
+              name: partnerRow.name,
+              phone: partnerRow.phone ?? null,
+              vehicleType: vehicleRow?.vehicleType ?? null,
+              vehicleNumber: vehicleRow?.registrationNumber ?? null,
+              latitude: isTerminal ? null : partnerRow.latitude ?? null,
+              longitude: isTerminal ? null : partnerRow.longitude ?? null,
+              lastHeartbeatAt,
+            }
+          : {
+              id: partnerRow.id,
+              name: partnerRow.name,
+              vehicleType: vehicleRow?.vehicleType ?? null,
+              lastHeartbeatAt,
+            };
       }
     }
 
@@ -2527,6 +2545,166 @@ export class OrdersService {
     };
   }
 
+  private async cancelBundleChildOrderInTx(
+    tx: Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0],
+    params: {
+      order: typeof orders.$inferSelect;
+      bundle: typeof orderBundles.$inferSelect;
+      allBundleOrders: (typeof orders.$inferSelect)[];
+      payment: typeof orderPayments.$inferSelect | null;
+      changedByUserId: string;
+      reason: string;
+    },
+  ) {
+    const { order, bundle, allBundleOrders, payment, changedByUserId, reason } = params;
+    const [cancelled] = await tx
+      .update(orders)
+      .set({ status: ORDER_STATUSES.CANCELLED })
+      .where(and(eq(orders.id, order.id), eq(orders.status, order.status)))
+      .returning();
+
+    if (!cancelled) {
+      throw new BadRequestException('Order status changed concurrently; please refresh');
+    }
+
+    await tx.insert(orderStatusHistory).values({
+      orderId: order.id,
+      fromStatus: order.status,
+      toStatus: ORDER_STATUSES.CANCELLED,
+      changedByUserId,
+      reason,
+    });
+
+    const wasCaptured = (bundle.paymentStatus ?? order.paymentStatus) === 'captured';
+    await restockOrReleaseOrderInventoryInTx(tx, order.id, wasCaptured);
+    await tx.delete(offerRedemptions).where(eq(offerRedemptions.orderId, order.id));
+
+    await tx
+      .update(deliveryStops)
+      .set({ status: 'cancelled' })
+      .where(and(eq(deliveryStops.orderId, order.id), ne(deliveryStops.status, 'completed')));
+
+    const remainingActive = allBundleOrders.filter(
+      (o) => o.id !== order.id && o.status !== ORDER_STATUSES.CANCELLED,
+    );
+    const isLastActiveOrder = remainingActive.length === 0;
+
+    if (isLastActiveOrder) {
+      await tx
+        .update(orderBundles)
+        .set({ status: ORDER_STATUSES.CANCELLED })
+        .where(eq(orderBundles.id, bundle.id));
+      await tx
+        .update(deliveryJobs)
+        .set({ status: DELIVERY_JOB_STATUSES.CANCELLED })
+        .where(
+          and(
+            eq(deliveryJobs.bundleId, bundle.id),
+            eq(deliveryJobs.status, DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT),
+          ),
+        );
+    }
+
+    if (wasCaptured) {
+      const bundleOrderIds = allBundleOrders.map((o) => o.id);
+      const existingRefunds = await tx
+        .select({ orderId: refunds.orderId, amount: refunds.amount, status: refunds.status })
+        .from(refunds)
+        .where(inArray(refunds.orderId, bundleOrderIds));
+
+      const activeRefunds = existingRefunds.filter(
+        (r) => r.status === 'processed' || r.status === 'pending' || r.status === 'wallet_credited',
+      );
+      const alreadyRefundedForOrder = activeRefunds.some((r) => r.orderId === order.id);
+      if (!alreadyRefundedForOrder) {
+        const totalAlreadyRefunded = activeRefunds.reduce(
+          (sum, r) => sum + Number.parseFloat(r.amount),
+          0,
+        );
+        const capturedTotal = Number.parseFloat(bundle.totalAmount);
+        const maxRemaining = roundMoney(Math.max(0, capturedTotal - totalAlreadyRefunded));
+
+        const childSubtotalPlusTax = roundMoney(
+          Number.parseFloat(
+            (order as { subtotal?: string; subtotalAmount?: string }).subtotal ??
+              (order as { subtotalAmount?: string }).subtotalAmount ??
+              '0',
+          ) + Number.parseFloat(order.taxAmount ?? '0'),
+        );
+        const targetRefund = isLastActiveOrder
+          ? maxRemaining
+          : Math.min(
+              childSubtotalPlusTax > 0 ? childSubtotalPlusTax : Number.parseFloat(order.totalAmount),
+              maxRemaining,
+            );
+
+        if (targetRefund > 0) {
+          const walletPayment =
+            order.paymentMethod === 'wallet' || payment?.provider === 'wallet';
+          const refundStatus = walletPayment ? 'wallet_credited' : 'pending';
+          const [refund] = await tx
+            .insert(refunds)
+            .values({
+              orderId: order.id,
+              orderPaymentId: payment?.id ?? null,
+              amount: toMoneyString(targetRefund),
+              reason,
+              status: refundStatus,
+              processedByUserId: changedByUserId,
+            })
+            .returning();
+
+          if (walletPayment) {
+            const [customer] = await tx
+              .select({ userId: customerProfiles.userId })
+              .from(customerProfiles)
+              .where(eq(customerProfiles.id, order.customerId))
+              .limit(1);
+            if (!customer) {
+              throw new NotFoundException('Customer account not found');
+            }
+            await this.walletService.creditUser(
+              {
+                userId: customer.userId,
+                amountPaise: Math.round(targetRefund * 100),
+                type: 'credit_refund',
+                idempotencyKey: `refund:${refund.id}`,
+                description: isLastActiveOrder
+                  ? 'Refund for cancelled bundle order'
+                  : 'Partial refund for cancelled bundle item',
+                referenceType: 'order',
+                referenceId: order.id,
+              },
+              tx,
+            );
+          }
+
+          const paymentStatus = walletPayment ? 'wallet_credited' : 'refund_pending';
+          await tx
+            .update(orders)
+            .set({ paymentStatus })
+            .where(eq(orders.id, order.id));
+          Object.assign(cancelled, { paymentStatus });
+
+          if (isLastActiveOrder) {
+            await tx
+              .update(orderBundles)
+              .set({ paymentStatus })
+              .where(eq(orderBundles.id, bundle.id));
+            if (payment) {
+              await tx
+                .update(orderPayments)
+                .set({ status: refundStatus })
+                .where(eq(orderPayments.id, payment.id));
+            }
+          }
+        }
+      }
+    }
+
+    return cancelled;
+  }
+
   async cancelCustomerOrder(
     identity: AuthenticatedIdentity,
     orderId: string,
@@ -2557,6 +2735,17 @@ export class OrdersService {
       await lockEntityInTx(tx, order.bundleId ?? order.id);
 
       const resolved = await resolveOrderPaymentTarget(tx, order);
+      if (resolved.bundle && body?.scope === 'order') {
+        return this.cancelBundleChildOrderInTx(tx, {
+          order,
+          bundle: resolved.bundle,
+          allBundleOrders: resolved.targetOrders,
+          payment: resolved.orderPayment,
+          changedByUserId: identity.userId,
+          reason: body?.reason ?? 'Cancelled by customer',
+        });
+      }
+
       const targetOrders = resolved.targetOrders;
       const bundle = resolved.bundle;
 
@@ -2780,6 +2969,21 @@ export class OrdersService {
 
     return db
       .transaction(async (tx) => {
+        if (body.status === ORDER_STATUSES.CANCELLED && order.bundleId) {
+          await lockEntityInTx(tx, order.bundleId);
+          const resolved = await resolveOrderPaymentTarget(tx, order);
+          if (resolved.bundle) {
+            return this.cancelBundleChildOrderInTx(tx, {
+              order,
+              bundle: resolved.bundle,
+              allBundleOrders: resolved.targetOrders,
+              payment: resolved.orderPayment,
+              changedByUserId: identity.userId,
+              reason: body.reason ?? 'Cancelled by merchant',
+            });
+          }
+        }
+
         const [updated] = await tx
           .update(orders)
           .set({ status: body.status })
@@ -3026,6 +3230,14 @@ export class OrdersService {
       storeId: order.storeId,
       brandId: refundStore?.brandId ?? null,
     });
+
+    const REFUNDABLE_ORDER_STATUSES = new Set<OrderStatus>([
+      ORDER_STATUSES.CANCELLED,
+      ORDER_STATUSES.DELIVERED,
+    ]);
+    if (!REFUNDABLE_ORDER_STATUSES.has(order.status as OrderStatus)) {
+      throw new BadRequestException('Only cancelled or delivered orders can be refunded');
+    }
 
     if (order.paymentStatus !== 'captured') {
       throw new BadRequestException('Only orders with captured payments can be refunded');

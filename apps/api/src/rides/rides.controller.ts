@@ -24,6 +24,16 @@ const safetyEventSchema = z.object({
 const cancelRideSchema = z.object({
   reason: z.string().min(2).max(300),
 });
+
+const completeRideTripWithPaymentSchema = completeRideTripSchema.extend({
+  cashCollected: z.boolean().optional(),
+  providerTransactionId: z.string().trim().min(3).max(200).optional(),
+});
+
+const confirmRidePaymentSchema = z.object({
+  cashCollected: z.boolean().optional(),
+  providerTransactionId: z.string().trim().min(3).max(200).optional(),
+});
 @ApiTags('Rides')
 @Controller('rides')
 export class RidesController {
@@ -149,10 +159,23 @@ export class RidesController {
   async completeTrip(
     @CurrentIdentity() identity: AuthenticatedIdentity,
     @Param('tripId', ParseUUIDPipe) tripId: string,
-    @Body(new ZodValidationPipe(completeRideTripSchema))
-    body?: z.infer<typeof completeRideTripSchema>,
+    @Body(new ZodValidationPipe(completeRideTripWithPaymentSchema))
+    body?: z.infer<typeof completeRideTripWithPaymentSchema>,
   ) {
     return this.service.completeTrip(identity, tripId, body);
+  }
+
+  @Post('trips/:tripId/payment/confirm')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async confirmRidePayment(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
+    @Body(new ZodValidationPipe(confirmRidePaymentSchema))
+    body: z.infer<typeof confirmRidePaymentSchema>,
+  ) {
+    return this.service.confirmRidePayment(identity, tripId, body);
   }
 
   @Post('trips/:tripId/cancel')

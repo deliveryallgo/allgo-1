@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Button } from 'heroui-native';
+import { Button, Input } from 'heroui-native';
 import { AppEmptyState, ItemForm, MerchantItemRow, SearchBar, useToast } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../../lib/auth';
 import { useSession } from '../../../../store/session';
@@ -30,6 +30,8 @@ export default function MerchantProductsScreen() {
   );
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [productImageUrl, setProductImageUrl] = useState('');
+  const [imageError, setImageError] = useState<string | null>(null);
 
   const loadItems = useCallback(async () => {
     try {
@@ -98,14 +100,36 @@ export default function MerchantProductsScreen() {
   return (
     <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-5 p-4 pb-8">
       <Text className="text-lg font-semibold text-foreground">Add Catalog Item</Text>
+      <View className="gap-2">
+        <Input
+          value={productImageUrl}
+          onChangeText={(text) => {
+            setProductImageUrl(text);
+            if (imageError) setImageError(null);
+          }}
+          placeholder="Product image URL (required, https://...)"
+          autoCapitalize="none"
+          keyboardType="url"
+        />
+        {imageError ? <Text className="text-xs text-danger">{imageError}</Text> : null}
+      </View>
       <ItemForm
         onSubmit={async (values) => {
           if (!storeId) return;
+          const img = productImageUrl.trim();
+          if (!img.startsWith('https://')) {
+            const msg = 'A valid https:// product image URL is required.';
+            setImageError(msg);
+            showToast({ title: 'Product image required', description: msg, tone: 'danger' });
+            return;
+          }
+          setImageError(null);
           try {
             await mobileMerchantApi.request('/catalog/items', {
               method: 'POST',
-              body: JSON.stringify({ ...values, storeId }),
+              body: JSON.stringify({ ...values, storeId, imageUrl: img }),
             });
+            setProductImageUrl('');
             showToast({ title: 'Item created', tone: 'success' });
             await loadItems();
           } catch (err) {

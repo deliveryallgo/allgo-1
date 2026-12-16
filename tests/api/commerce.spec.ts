@@ -653,6 +653,7 @@ describe('Refund cap inside transaction (POST orders/:orderId/refund)', () => {
                 customerId: 'cust-1',
                 merchantAccountId: 'merch-1',
                 storeId: 'store-1',
+                status: 'delivered',
                 paymentStatus: 'captured',
                 totalAmount: '200.00',
               },
@@ -919,6 +920,7 @@ describe('Parcel delivery endpoints', () => {
         dropoffAddress: 'Indiranagar',
         recipientName: 'Priya',
         recipientPhone: '9876543210',
+        imageUrl: 'https://cdn.example.com/parcel.jpg',
         paymentMethod: 'online',
         idempotencyKey: 'parcel-key-123456',
       });
@@ -6011,6 +6013,7 @@ describe('OrdersController wallet checkout, honest refunds, and platform/store c
         dropoffAddress: 'Indiranagar',
         recipientName: 'Priya',
         recipientPhone: '9876543210',
+        imageUrl: 'https://cdn.example.com/parcel.jpg',
         paymentMethod: 'wallet',
         idempotencyKey: 'parcel-wal-key-1',
       });

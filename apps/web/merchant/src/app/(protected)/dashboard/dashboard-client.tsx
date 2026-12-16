@@ -252,7 +252,7 @@ export default function MerchantStudioPage() {
   if (!identity) {
     return (
       <AuthLayout
-        brandName="AllGo Merchant Studio"
+        brandName="MERVHAT Merchant Studio"
         brandBadge="Business"
         asideTitle="Manage brands, branches, home kitchens & orders."
         asideDescription="Sign in with your business phone number via OTP."
@@ -704,6 +704,12 @@ export default function MerchantStudioPage() {
           }}
         />
       ) : null}
+      <footer className="mt-8 border-t border-border pt-4 text-center text-xs text-muted">
+        MERVHAT Merchant Support:{' '}
+        <a href="tel:+916383364683" className="font-medium text-foreground underline">
+          +91 6383364683
+        </a>
+      </footer>
     </AppShell>
   );
 }

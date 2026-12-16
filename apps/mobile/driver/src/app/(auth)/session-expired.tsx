@@ -16,8 +16,7 @@ export default function SessionExpiredScreen() {
   return (
     <AuthScreenLayout
       brandName={`${mobileAppName} Mobility Partner`}
-      title="Session expired"
-      subtitle="Your session has ended for security. Please sign in again to continue."
+      tagline={['Session expired.', 'Please sign in again.']}
     >
       <Card>
         <Card.Body className="gap-4">

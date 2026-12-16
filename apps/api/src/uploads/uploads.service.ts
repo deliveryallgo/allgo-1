@@ -4,8 +4,11 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  NotFoundException,
   type OnModuleDestroy,
 } from '@nestjs/common';
+import { deliveryJobs, eq, getDb } from '@org/database';
+import { assertPartnerOwnership } from '@org/permissions';
 import type { AuthenticatedIdentity } from '@org/types';
 import { randomUUID } from 'node:crypto';
 import { StorageService } from './storage.service';
@@ -62,6 +65,76 @@ export class UploadsService implements OnModuleDestroy {
     file: UploadedAvatarImage | undefined,
     originUrl: string | undefined,
   ) {
+    return this.uploadImageObject(identity, file, originUrl, {
+      folder: 'avatars',
+      mediaPrefix: '/api/media/avatars',
+    });
+  }
+
+  async uploadDeliveryProof(
+    identity: AuthenticatedIdentity,
+    file: UploadedAvatarImage | undefined,
+    originUrl: string | undefined,
+    deliveryId?: string,
+  ) {
+    if (!deliveryId || !deliveryId.trim()) {
+      throw new BadRequestException('deliveryId is required');
+    }
+    if (!identity.mobilityPartner) {
+      throw new BadRequestException('Partner profile required');
+    }
+    const db = getDb();
+    const [job] = await db
+      .select({ id: deliveryJobs.id, partnerId: deliveryJobs.partnerId })
+      .from(deliveryJobs)
+      .where(eq(deliveryJobs.id, deliveryId.trim()))
+      .limit(1);
+    if (!job || !job.partnerId) {
+      throw new NotFoundException('Delivery job not found');
+    }
+    assertPartnerOwnership(identity, job.partnerId);
+
+    const uploaded = await this.uploadImageObject(identity, file, originUrl, {
+      folder: 'delivery-proofs',
+      mediaPrefix: '/api/media/delivery-proofs',
+    });
+    return {
+      ...uploaded,
+      deliveryId: job.id,
+    };
+  }
+
+  async uploadPartnerDocument(
+    identity: AuthenticatedIdentity,
+    file: UploadedAvatarImage | undefined,
+    originUrl: string | undefined,
+  ) {
+    return this.uploadImageObject(identity, file, originUrl, {
+      folder: 'partner-documents',
+      mediaPrefix: '/api/media/partner-documents',
+    });
+  }
+
+  async uploadCatalogImage(
+    identity: AuthenticatedIdentity,
+    file: UploadedAvatarImage | undefined,
+    originUrl: string | undefined,
+  ) {
+    return this.uploadImageObject(identity, file, originUrl, {
+      folder: 'catalog-images',
+      mediaPrefix: '/api/media/catalog-images',
+    });
+  }
+
+  private async uploadImageObject(
+    identity: AuthenticatedIdentity,
+    file: UploadedAvatarImage | undefined,
+    originUrl: string | undefined,
+    options: {
+      folder: 'avatars' | 'delivery-proofs' | 'partner-documents' | 'catalog-images';
+      mediaPrefix: string;
+    },
+  ) {
     if (identity.banned) {
       throw new ForbiddenException('Suspended accounts cannot upload files');
     }
@@ -83,12 +156,12 @@ export class UploadsService implements OnModuleDestroy {
     }
 
     const filename = `${randomUUID()}.${detectedExt}`;
-    const key = `avatars/${identity.userId}/${filename}`;
+    const key = `${options.folder}/${identity.userId}/${filename}`;
     return this.storageService.uploadObject({
       key,
       body: file.buffer,
       contentType: file.mimetype,
-      viewPath: `/api/media/avatars/${encodeURIComponent(identity.userId)}/${encodeURIComponent(filename)}`,
+      viewPath: `${options.mediaPrefix}/${encodeURIComponent(identity.userId)}/${encodeURIComponent(filename)}`,
       originUrl,
     });
   }

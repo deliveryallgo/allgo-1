@@ -29,6 +29,10 @@ export class UsersService {
     identity: AuthenticatedIdentity,
     body: z.infer<typeof customerOnboardingSchema>,
   ) {
+    if (!body.avatarUrl?.trim()) {
+      throw new BadRequestException('Customer profile photo (avatarUrl) is required');
+    }
+    const avatarUrl = body.avatarUrl.trim();
     const db = getDb();
     return db.transaction(async (tx) => {
       const [profile] = await tx
@@ -36,6 +40,7 @@ export class UsersService {
         .values({
           userId: identity.userId,
           displayName: body.displayName,
+          avatarUrl,
           contactEmail: body.contactEmail || null,
           defaultLatitude: body.defaultAddress?.latitude ?? null,
           defaultLongitude: body.defaultAddress?.longitude ?? null,
@@ -45,6 +50,7 @@ export class UsersService {
           target: customerProfiles.userId,
           set: {
             displayName: body.displayName,
+            avatarUrl,
             contactEmail: body.contactEmail || null,
             ...(body.defaultAddress
               ? {
@@ -96,7 +102,6 @@ export class UsersService {
         .onConflictDoUpdate({
           target: [userAppAccess.userId, userAppAccess.appId],
           set: {
-            status: 'active',
             onboardingCompleted: true,
           },
         });

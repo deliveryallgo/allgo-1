@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Button } from 'heroui-native';
 import type { OrderSummary } from '@org/types';
 import { AppEmptyState, BrandHeader, KpiGrid, SegmentedControl, SimpleBarChart, useToast } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../lib/auth';
@@ -126,11 +127,18 @@ export default function MerchantAnalyticsScreen() {
         <AppEmptyState
           title="Unable to load analytics"
           description={error}
-          actionLabel="Retry"
-          onAction={() => {
-            setLoading(true);
-            void loadAnalytics().finally(() => setLoading(false));
-          }}
+          action={
+            <Button
+              size="sm"
+              className="rounded-full"
+              onPress={() => {
+                setLoading(true);
+                void loadAnalytics().finally(() => setLoading(false));
+              }}
+            >
+              <Button.Label>Retry</Button.Label>
+            </Button>
+          }
         />
       ) : orders.length === 0 ? (
         <AppEmptyState

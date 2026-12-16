@@ -63,4 +63,40 @@ finalConfig.resolver = {
   },
 };
 
+function withConcurrencyLimit(store, maxConcurrent = 64) {
+  let active = 0;
+  const queue = [];
+  const run = (fn) =>
+    new Promise((resolve, reject) => {
+      const execute = () => {
+        active++;
+        Promise.resolve()
+          .then(fn)
+          .then(resolve, reject)
+          .finally(() => {
+            active--;
+            const next = queue.shift();
+            if (next) next();
+          });
+      };
+      if (active < maxConcurrent) {
+        execute();
+      } else {
+        queue.push(execute);
+      }
+    });
+
+  return {
+    get: (key) => run(() => store.get(key)),
+    set: (key, value) => run(() => store.set(key, value)),
+    clear: () => store.clear(),
+  };
+}
+
+if (Array.isArray(finalConfig.cacheStores)) {
+  finalConfig.cacheStores = finalConfig.cacheStores.map((store) =>
+    withConcurrencyLimit(store, 64),
+  );
+}
+
 module.exports = finalConfig;

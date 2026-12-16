@@ -5,7 +5,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { getAuthServer } from '@org/auth';
-import { APP_IDS, NOTIFICATION_CHANNELS, PLATFORM_ROLES } from '@org/constants';
+import { APP_IDS, NOTIFICATION_CHANNELS, PLATFORM_ROLES, type PlatformRole } from '@org/constants';
 import {
   adminInvitations,
   and,
@@ -139,8 +139,11 @@ export class AdminService {
   }
 
   async createUser(identity: AuthenticatedIdentity, body: CreateUserPayload) {
-    if (body.role === PLATFORM_ROLES.SUPER_ADMIN && !this.isSuperAdmin(identity)) {
-      throw new ForbiddenException('Only a super_admin can create a super_admin account');
+    if (
+      (body.role === PLATFORM_ROLES.SUPER_ADMIN || body.role === PLATFORM_ROLES.ADMIN) &&
+      !this.isSuperAdmin(identity)
+    ) {
+      throw new ForbiddenException('Only a super_admin can create an admin or super_admin account');
     }
 
     const db = getDb();
@@ -293,9 +296,7 @@ export class AdminService {
       throw new NotFoundException('User not found');
     }
 
-    if (existing.role === PLATFORM_ROLES.SUPER_ADMIN && !this.isSuperAdmin(identity)) {
-      throw new ForbiddenException('Only a super_admin can modify a super_admin account');
-    }
+    this.assertCanManageTargetRole(identity, existing.role, 'modify');
 
     if (body.role !== undefined && body.role !== existing.role) {
       if (userId === identity.userId) {
@@ -354,12 +355,49 @@ export class AdminService {
         .where(eq(platformStaffProfiles.userId, userId));
     }
 
+    const oldValues: Record<string, unknown> = {};
+    const newValues: Record<string, unknown> = {};
+    if (body.name !== undefined) {
+      oldValues.name = existing.name;
+      newValues.name = updated.name;
+    }
+    if (body.email !== undefined) {
+      oldValues.email = existing.email;
+      newValues.email = updated.email;
+    }
+    if (body.phoneNumber !== undefined) {
+      oldValues.phoneNumber = existing.phoneNumber;
+      newValues.phoneNumber = updated.phoneNumber;
+    }
+    if (body.role !== undefined) {
+      oldValues.role = existing.role;
+      newValues.role = updated.role;
+    }
+    if (body.emailVerified !== undefined) {
+      oldValues.emailVerified = existing.emailVerified;
+      newValues.emailVerified = updated.emailVerified;
+    }
+    if (body.phoneNumberVerified !== undefined) {
+      oldValues.phoneNumberVerified = existing.phoneNumberVerified;
+      newValues.phoneNumberVerified = updated.phoneNumberVerified;
+    }
+    if (body.department !== undefined) {
+      newValues.department = body.department;
+    }
+    if (body.staffStatus !== undefined) {
+      newValues.staffStatus = body.staffStatus;
+    }
+
     await db.insert(auditLogs).values({
       actorUserId: identity.userId,
       action: 'user.updated',
       resourceType: 'user',
       resourceId: userId,
-      metadata: { fields: Object.keys(body) },
+      metadata: {
+        fields: Object.keys(body),
+        oldValues,
+        newValues,
+      },
     });
 
     return updated;
@@ -376,9 +414,7 @@ export class AdminService {
     if (!existing) {
       throw new NotFoundException('User not found');
     }
-    if (existing.role === PLATFORM_ROLES.SUPER_ADMIN && !this.isSuperAdmin(identity)) {
-      throw new ForbiddenException('Only a super_admin can reset a super_admin password');
-    }
+    this.assertCanManageTargetRole(identity, existing.role, 'reset password for');
 
     const auth = getAuthServer();
     await auth.api.setUserPassword({
@@ -389,11 +425,17 @@ export class AdminService {
       headers: fromNodeHeaders(req.headers),
     });
 
+    const revokedSessions = await db
+      .delete(session)
+      .where(eq(session.userId, userId))
+      .returning({ id: session.id });
+
     await db.insert(auditLogs).values({
       actorUserId: identity.userId,
       action: 'user.password_reset',
       resourceType: 'user',
       resourceId: userId,
+      metadata: { revokedSessionsCount: revokedSessions.length },
     });
 
     return { updated: true };
@@ -431,11 +473,7 @@ export class AdminService {
     if (!existing) {
       throw new NotFoundException('User not found');
     }
-    if (existing.role === PLATFORM_ROLES.SUPER_ADMIN && !this.isSuperAdmin(identity)) {
-      throw new ForbiddenException(
-        'Only a super_admin can suspend or reactivate a super_admin account',
-      );
-    }
+    this.assertCanManageTargetRole(identity, existing.role, 'suspend or reactivate');
 
     const banExpires =
       body.banned && body.banExpiresInSeconds
@@ -484,9 +522,7 @@ export class AdminService {
     if (!existing) {
       throw new NotFoundException('User not found');
     }
-    if (existing.role === PLATFORM_ROLES.SUPER_ADMIN && !this.isSuperAdmin(identity)) {
-      throw new ForbiddenException('Only a super_admin can delete a super_admin account');
-    }
+    this.assertCanManageTargetRole(identity, existing.role, 'delete');
 
     const auth = getAuthServer();
     await auth.api.removeUser({
@@ -533,8 +569,11 @@ export class AdminService {
   }
 
   async inviteAdmin(identity: AuthenticatedIdentity, body: z.infer<typeof adminInviteSchema>) {
-    if (body.role === PLATFORM_ROLES.SUPER_ADMIN && !this.isSuperAdmin(identity)) {
-      throw new ForbiddenException('Only a super_admin can invite a super_admin');
+    if (
+      (body.role === PLATFORM_ROLES.SUPER_ADMIN || body.role === PLATFORM_ROLES.ADMIN) &&
+      !this.isSuperAdmin(identity)
+    ) {
+      throw new ForbiddenException('Only a super_admin can invite an admin or super_admin');
     }
 
     const db = getDb();
@@ -957,10 +996,41 @@ export class AdminService {
 
     return updated;
   }
+  private getRoleRank(role: string | null | undefined): number {
+    if (role === PLATFORM_ROLES.SUPER_ADMIN) return 3;
+    if (role === PLATFORM_ROLES.ADMIN) return 2;
+    if (role && PLATFORM_ROLE_SET.has(role)) return 1;
+    return 0;
+  }
+
+  private getActorPlatformRole(identity: AuthenticatedIdentity): PlatformRole | null {
+    if (identity.platformStaff?.status !== 'active') {
+      return null;
+    }
+    return identity.platformStaff.role;
+  }
+
+  private assertCanManageTargetRole(
+    identity: AuthenticatedIdentity,
+    targetRole: string | null | undefined,
+    actionDescription: string,
+  ): void {
+    if (this.isSuperAdmin(identity)) {
+      return;
+    }
+    const actorRank = this.getRoleRank(this.getActorPlatformRole(identity));
+    const targetRank = this.getRoleRank(targetRole);
+    if (targetRank >= actorRank) {
+      throw new ForbiddenException(
+        `Cannot ${actionDescription} a user with an equal or higher role`,
+      );
+    }
+  }
+
   private isSuperAdmin(identity: AuthenticatedIdentity): boolean {
     return (
-      identity.platformStaff?.role === PLATFORM_ROLES.SUPER_ADMIN ||
-      identity.role === PLATFORM_ROLES.SUPER_ADMIN
+      identity.platformStaff?.status === 'active' &&
+      identity.platformStaff.role === PLATFORM_ROLES.SUPER_ADMIN
     );
   }
 }

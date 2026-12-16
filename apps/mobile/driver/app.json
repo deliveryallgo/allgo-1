@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "AllGo",
+    "name": "MERVHAT",
     "slug": "mobile-driver",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -13,10 +13,10 @@
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "NSLocationWhenInUseUsageDescription": "AllGo Driver needs your location while in use to match you with nearby delivery and ride requests.",
-        "NSLocationAlwaysAndWhenInUseUsageDescription": "AllGo Driver needs background location access to track active deliveries and rides when the app is minimized.",
-        "NSCameraUsageDescription": "AllGo Driver needs camera access to capture proof of delivery photos.",
-        "NSPhotoLibraryUsageDescription": "AllGo Driver needs photo library access to upload proof of delivery photos.",
+        "NSLocationWhenInUseUsageDescription": "MERVHAT Driver needs your location while in use to match you with nearby delivery and ride requests.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "MERVHAT Driver needs background location access to track active deliveries and rides when the app is minimized.",
+        "NSCameraUsageDescription": "MERVHAT Driver needs camera access to capture proof of delivery photos.",
+        "NSPhotoLibraryUsageDescription": "MERVHAT Driver needs photo library access to upload proof of delivery photos.",
         "UIBackgroundModes": ["location"]
       },
       "icon": {

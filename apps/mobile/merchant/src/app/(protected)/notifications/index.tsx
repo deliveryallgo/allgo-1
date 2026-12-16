@@ -188,7 +188,7 @@ export default function MerchantNotificationsScreen() {
               }
 
               if (orderId) {
-                router.push(`/orders/${orderId}`);
+                router.push(`/orders/${encodeURIComponent(orderId)}`);
               } else if (productId) {
                 router.push(`/products/${productId}`);
               } else if (ticketId) {

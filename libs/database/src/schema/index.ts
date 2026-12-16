@@ -10,3 +10,4 @@ export * from './rides/index.js';
 export * from './devices/index.js';
 export * from './admin/index.js';
 export * from './platform/index.js';
+export * from './laundry';

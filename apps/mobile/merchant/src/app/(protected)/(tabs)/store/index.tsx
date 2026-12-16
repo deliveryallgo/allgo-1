@@ -40,6 +40,7 @@ export default function MerchantStoreScreen() {
   const [stores, setStores] = useState<MerchantStoreRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [merchantId, setMerchantId] = useState<string | null>(null);
   const [showAddBranch, setShowAddBranch] = useState(false);
   const [branchName, setBranchName] = useState('');
@@ -54,11 +55,10 @@ export default function MerchantStoreScreen() {
   const [creatingBranch, setCreatingBranch] = useState(false);
 
   const loadStoreProfile = useCallback(async () => {
+    setLoadError(null);
     try {
       const me = identity ?? (await refreshIdentity());
-      const accounts = await mobileMerchantApi
-        .request<MerchantAccountRecord[]>('/merchants/mine')
-        .catch(() => []);
+      const accounts = await mobileMerchantApi.request<MerchantAccountRecord[]>('/merchants/mine');
       const primaryAccount = accounts[0] ?? null;
       setAccount(primaryAccount);
 
@@ -71,17 +71,19 @@ export default function MerchantStoreScreen() {
       setMerchantId(resolvedMerchantId);
 
       if (resolvedMerchantId) {
-        const list = await mobileMerchantApi
-          .request<MerchantStoreRecord[]>(`/merchants/${resolvedMerchantId}/stores`)
-          .catch(() => []);
+        const list = await mobileMerchantApi.request<MerchantStoreRecord[]>(
+          `/merchants/${resolvedMerchantId}/stores`,
+        );
         setStores(list);
       } else {
         setStores([]);
       }
     } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to load merchant store details';
+      setLoadError(message);
       showToast({
         title: 'Store profile unavailable',
-        description: err instanceof Error ? err.message : 'Unable to load merchant store details',
+        description: message,
         tone: 'danger',
       });
     }
@@ -96,6 +98,27 @@ export default function MerchantStoreScreen() {
     return (
       <View className="flex-1 items-center justify-center bg-background">
         <ActivityIndicator size="large" />
+      </View>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <View className="flex-1 justify-center bg-background p-4">
+        <AppEmptyState
+          title="Store profile unavailable"
+          description={loadError}
+          action={
+            <Button
+              onPress={() => {
+                setLoading(true);
+                void loadStoreProfile().finally(() => setLoading(false));
+              }}
+            >
+              <Button.Label>Retry</Button.Label>
+            </Button>
+          }
+        />
       </View>
     );
   }

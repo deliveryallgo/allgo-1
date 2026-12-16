@@ -59,6 +59,33 @@ export function verifyWebhookSignature(
   return timingSafeEqual(expectedBuf, actualBuf);
 }
 
+export function verifyProviderWebhookSignature(
+  provider: string,
+  payload: string,
+  signature: string,
+  secret: string,
+): boolean {
+  if (!payload || !signature || !secret) {
+    return false;
+  }
+  if (provider === 'stripe') {
+    const parts = Object.fromEntries(
+      signature.split(',').map((part) => {
+        const [k, v] = part.split('=');
+        return [k?.trim(), v?.trim()];
+      }),
+    );
+    const timestamp = parts['t'];
+    const v1 = parts['v1'];
+    if (!timestamp || !v1) {
+      return false;
+    }
+    const signedPayload = `${timestamp}.${payload}`;
+    return verifyWebhookSignature(signedPayload, v1, secret);
+  }
+  return verifyWebhookSignature(payload, signature, secret);
+}
+
 export class UnsupportedPaymentProviderError extends Error {
   readonly provider: string;
 

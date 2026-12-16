@@ -67,7 +67,7 @@ function AdminVerifyOtpContent() {
               router.replace('/forbidden');
               return;
             }
-            appToast.success('Verified', 'Signed in to AllGo QAdmin');
+            appToast.success('Verified', 'Signed in to MERVHAT Admin');
             router.replace(safeNext);
           }}
           onResend={async () => {

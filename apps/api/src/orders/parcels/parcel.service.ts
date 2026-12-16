@@ -97,6 +97,9 @@ export class ParcelService {
     if (!identity.customerProfile) {
       throw new BadRequestException('Customer profile required');
     }
+    if (!body.imageUrl?.trim()) {
+      throw new BadRequestException('Parcel image (imageUrl) is required');
+    }
     const customerId = identity.customerProfile.id;
     const db = getDb();
     const env = getServerEnv();
@@ -218,7 +221,7 @@ export class ParcelService {
         status: DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT,
         latitude: body.pickupLatitude,
         longitude: body.pickupLongitude,
-        note: `parcel_size:${body.packageSize}|${body.packageDescription ?? ''}`,
+        note: `parcel_size:${body.packageSize}|image:${body.imageUrl.trim()}|${body.packageDescription ?? ''}`,
       });
 
       return job;
@@ -455,20 +458,6 @@ export class ParcelService {
     const walletPayment = job.paymentMethod === 'wallet' && job.paymentStatus === 'captured';
     const refundPending = job.paymentMethod !== 'wallet' && job.paymentStatus === 'captured';
     const [cancelled] = await db.transaction(async (tx) => {
-      if (walletPayment) {
-        await this.walletService.creditUser(
-          {
-            userId: identity.userId,
-            amountPaise: Math.round(Number.parseFloat(job.feeAmount ?? '0') * 100),
-            type: 'credit_refund',
-            idempotencyKey: `refund:parcel:${job.id}`,
-            description: 'Refund for cancelled parcel delivery',
-            referenceType: 'parcel',
-            referenceId: job.id,
-          },
-          tx,
-        );
-      }
       const [updated] = await tx
         .update(deliveryJobs)
         .set({
@@ -484,6 +473,21 @@ export class ParcelService {
 
       if (!updated) {
         throw new BadRequestException('Parcel status changed concurrently; please refresh');
+      }
+
+      if (walletPayment) {
+        await this.walletService.creditUser(
+          {
+            userId: identity.userId,
+            amountPaise: Math.round(Number.parseFloat(job.feeAmount ?? '0') * 100),
+            type: 'credit_refund',
+            idempotencyKey: `refund:parcel:${job.id}`,
+            description: 'Refund for cancelled parcel delivery',
+            referenceType: 'parcel',
+            referenceId: job.id,
+          },
+          tx,
+        );
       }
 
       await tx.insert(deliveryTrackingEvents).values({

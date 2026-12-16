@@ -3,11 +3,13 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   APP_IDS,
   DELIVERY_JOB_STATUSES,
   PARTNER_CAPABILITIES,
+  PAYMENT_STATUSES,
   RIDE_STATUSES,
   type RideStatus,
 } from '@org/constants';
@@ -39,6 +41,7 @@ import {
   rideSafetyEvents,
   rideStatusHistory,
   rideTrips,
+  sql,
   user,
 } from '@org/database';
 import {
@@ -62,6 +65,7 @@ import {
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { RealtimeService } from '../notifications/realtime.service';
+import { WalletService } from '../wallet/wallet.service';
 
 const safetyEventSchema = z.object({
   eventType: z.enum(['sos', 'route_deviation', 'support_alert']),
@@ -80,6 +84,20 @@ const ACTIVE_RIDE_STATUSES = [
   RIDE_STATUSES.IN_PROGRESS,
 ] as const;
 
+const ACTIVE_PARTNER_TRIP_STATUSES = [
+  RIDE_STATUSES.PARTNER_ASSIGNED,
+  RIDE_STATUSES.PARTNER_ARRIVING,
+  RIDE_STATUSES.PARTNER_ARRIVED,
+  RIDE_STATUSES.IN_PROGRESS,
+] as const;
+
+async function lockEntityInTx(tx: unknown, entityKey: string) {
+  const txWithExec = tx as { execute?: (query: unknown) => Promise<unknown> };
+  if (typeof txWithExec.execute === 'function') {
+    await txWithExec.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${entityKey}))`);
+  }
+}
+
 export function computeRideCancellationFee(status: string, estimatedFare: string): number {
   if (status === RIDE_STATUSES.PARTNER_ARRIVING || status === RIDE_STATUSES.PARTNER_ARRIVED) {
     const fare = Number.parseFloat(estimatedFare);
@@ -94,7 +112,10 @@ const cancelRideSchema = z.object({
 });
 @Injectable()
 export class RidesService {
-  constructor(private readonly realtime: RealtimeService) {}
+  constructor(
+    private readonly realtime: RealtimeService,
+    @Optional() private readonly walletService?: WalletService,
+  ) {}
 
   async listCategories() {
     const db = getDb();
@@ -267,25 +288,62 @@ export class RidesService {
       durationMin,
     );
 
-    const [request] = await db
-      .insert(rideRequests)
-      .values({
-        idempotencyKey: scopedKey,
-        customerId,
-        categoryId: category.id,
-        pickupAddress: body.pickupAddress,
-        pickupLatitude: body.pickupLatitude,
-        pickupLongitude: body.pickupLongitude,
-        dropoffAddress: body.dropoffAddress,
-        dropoffLatitude: body.dropoffLatitude,
-        dropoffLongitude: body.dropoffLongitude,
-        estimatedDistanceKm: distanceKm,
-        estimatedDurationMin: durationMin,
-        estimatedFare: toMoneyString(fare.totalFare),
-        paymentMethod: body.paymentMethod,
-        status: RIDE_STATUSES.SEARCHING_PARTNER,
-      })
-      .returning();
+    const { request, isDuplicate } = await db.transaction(async (tx) => {
+      await lockEntityInTx(tx, `ride_request:customer:${customerId}`);
+
+      const [txExisting] = await tx
+        .select()
+        .from(rideRequests)
+        .where(
+          and(eq(rideRequests.customerId, customerId), eq(rideRequests.idempotencyKey, scopedKey)),
+        )
+        .limit(1);
+
+      if (txExisting) {
+        return { request: txExisting, isDuplicate: true };
+      }
+
+      const [txActive] = await tx
+        .select({ id: rideRequests.id, status: rideRequests.status })
+        .from(rideRequests)
+        .where(
+          and(
+            eq(rideRequests.customerId, customerId),
+            inArray(rideRequests.status, [...ACTIVE_RIDE_STATUSES]),
+          ),
+        )
+        .limit(1);
+
+      if (txActive) {
+        throw new BadRequestException('You already have an active ride request');
+      }
+
+      const [inserted] = await tx
+        .insert(rideRequests)
+        .values({
+          idempotencyKey: scopedKey,
+          customerId,
+          categoryId: category.id,
+          pickupAddress: body.pickupAddress,
+          pickupLatitude: body.pickupLatitude,
+          pickupLongitude: body.pickupLongitude,
+          dropoffAddress: body.dropoffAddress,
+          dropoffLatitude: body.dropoffLatitude,
+          dropoffLongitude: body.dropoffLongitude,
+          estimatedDistanceKm: distanceKm,
+          estimatedDurationMin: durationMin,
+          estimatedFare: toMoneyString(fare.totalFare),
+          paymentMethod: body.paymentMethod,
+          status: RIDE_STATUSES.SEARCHING_PARTNER,
+        })
+        .returning();
+
+      return { request: inserted, isDuplicate: false };
+    });
+
+    if (isDuplicate) {
+      return request;
+    }
 
     try {
       await this.realtime.broadcastToOnlinePartners({
@@ -417,28 +475,65 @@ export class RidesService {
       .where(eq(mobilityPartnerProfiles.id, job.partnerId))
       .limit(1);
 
-    const [request] = await db
-      .insert(rideRequests)
-      .values({
-        idempotencyKey: scopedKey,
-        customerId,
-        categoryId: category.id,
-        sourceDeliveryJobId: job.id,
-        preferredPartnerId: job.partnerId,
-        handoffExpiresAt: job.rideHandoffExpiresAt,
-        pickupAddress: 'Delivery dropoff location',
-        pickupLatitude: job.dropoffLatitude,
-        pickupLongitude: job.dropoffLongitude,
-        dropoffAddress: body.dropoffAddress,
-        dropoffLatitude: body.dropoffLatitude,
-        dropoffLongitude: body.dropoffLongitude,
-        estimatedDistanceKm: distanceKm,
-        estimatedDurationMin: durationMin,
-        estimatedFare: toMoneyString(fare.totalFare),
-        paymentMethod: body.paymentMethod,
-        status: RIDE_STATUSES.HANDOFF_OFFERED,
-      })
-      .returning();
+    const { request, isDuplicate } = await db.transaction(async (tx) => {
+      await lockEntityInTx(tx, `ride_request:customer:${customerId}`);
+
+      const [txExisting] = await tx
+        .select()
+        .from(rideRequests)
+        .where(
+          and(eq(rideRequests.customerId, customerId), eq(rideRequests.idempotencyKey, scopedKey)),
+        )
+        .limit(1);
+
+      if (txExisting) {
+        return { request: txExisting, isDuplicate: true };
+      }
+
+      const [txActive] = await tx
+        .select({ id: rideRequests.id, status: rideRequests.status })
+        .from(rideRequests)
+        .where(
+          and(
+            eq(rideRequests.customerId, customerId),
+            inArray(rideRequests.status, [...ACTIVE_RIDE_STATUSES]),
+          ),
+        )
+        .limit(1);
+
+      if (txActive) {
+        throw new BadRequestException('You already have an active ride request');
+      }
+
+      const [inserted] = await tx
+        .insert(rideRequests)
+        .values({
+          idempotencyKey: scopedKey,
+          customerId,
+          categoryId: category.id,
+          sourceDeliveryJobId: job.id,
+          preferredPartnerId: job.partnerId,
+          handoffExpiresAt: job.rideHandoffExpiresAt,
+          pickupAddress: 'Delivery dropoff location',
+          pickupLatitude: job.dropoffLatitude,
+          pickupLongitude: job.dropoffLongitude,
+          dropoffAddress: body.dropoffAddress,
+          dropoffLatitude: body.dropoffLatitude,
+          dropoffLongitude: body.dropoffLongitude,
+          estimatedDistanceKm: distanceKm,
+          estimatedDurationMin: durationMin,
+          estimatedFare: toMoneyString(fare.totalFare),
+          paymentMethod: body.paymentMethod,
+          status: RIDE_STATUSES.HANDOFF_OFFERED,
+        })
+        .returning();
+
+      return { request: inserted, isDuplicate: false };
+    });
+
+    if (isDuplicate) {
+      return request;
+    }
 
     if (partner) {
       try {
@@ -494,23 +589,51 @@ export class RidesService {
     const withinWindow = isRideHandoffWindowActive(reqRow.handoffExpiresAt, now);
 
     if (!body.accept || !withinWindow) {
-      const [fallbackReq] = await db
-        .update(rideRequests)
-        .set({ status: RIDE_STATUSES.SEARCHING_PARTNER })
-        .where(eq(rideRequests.id, reqRow.id))
-        .returning();
+      return db.transaction(async (tx) => {
+        const [fallbackReq] = await tx
+          .update(rideRequests)
+          .set({ status: RIDE_STATUSES.SEARCHING_PARTNER })
+          .where(
+            and(
+              eq(rideRequests.id, reqRow.id),
+              eq(rideRequests.status, RIDE_STATUSES.HANDOFF_OFFERED),
+            ),
+          )
+          .returning();
 
-      await db.insert(rideAssignments).values({
-        rideRequestId: reqRow.id,
-        partnerId,
-        status: withinWindow ? 'declined' : 'expired',
-        respondedAt: now,
+        if (!fallbackReq) {
+          throw new BadRequestException('Ride handoff offer is no longer pending');
+        }
+
+        await tx.insert(rideAssignments).values({
+          rideRequestId: reqRow.id,
+          partnerId,
+          status: withinWindow ? 'declined' : 'expired',
+          respondedAt: now,
+        });
+
+        return { accepted: false, fallbackToPool: true, request: fallbackReq };
       });
-
-      return { accepted: false, fallbackToPool: true, request: fallbackReq };
     }
 
     return db.transaction(async (tx) => {
+      await lockEntityInTx(tx, `ride_accept:partner:${partnerId}`);
+
+      const [existingActive] = await tx
+        .select({ id: rideTrips.id })
+        .from(rideTrips)
+        .where(
+          and(
+            eq(rideTrips.partnerId, partnerId),
+            inArray(rideTrips.status, [...ACTIVE_PARTNER_TRIP_STATUSES]),
+          ),
+        )
+        .limit(1);
+
+      if (existingActive) {
+        throw new BadRequestException('Complete or cancel your active ride before accepting another');
+      }
+
       const [updatedReq] = await tx
         .update(rideRequests)
         .set({ status: RIDE_STATUSES.PARTNER_ASSIGNED })
@@ -711,27 +834,27 @@ export class RidesService {
     if (!rideCap) {
       throw new ForbiddenException('Ride capability is not enabled for this partner');
     }
-    const [existingActive] = await db
-      .select({ id: rideTrips.id })
-      .from(rideTrips)
-      .where(
-        and(
-          eq(rideTrips.partnerId, partnerId),
-          inArray(rideTrips.status, [
-            RIDE_STATUSES.PARTNER_ASSIGNED,
-            RIDE_STATUSES.PARTNER_ARRIVING,
-            RIDE_STATUSES.PARTNER_ARRIVED,
-            RIDE_STATUSES.IN_PROGRESS,
-          ]),
-        ),
-      )
-      .limit(1);
-    if (existingActive) {
-      throw new BadRequestException('Complete or cancel your active ride before accepting another');
-    }
 
     return db
       .transaction(async (tx) => {
+        await lockEntityInTx(tx, `ride_accept:partner:${partnerId}`);
+
+        const [existingActive] = await tx
+          .select({ id: rideTrips.id })
+          .from(rideTrips)
+          .where(
+            and(
+              eq(rideTrips.partnerId, partnerId),
+              inArray(rideTrips.status, [...ACTIVE_PARTNER_TRIP_STATUSES]),
+            ),
+          )
+          .limit(1);
+        if (existingActive) {
+          throw new BadRequestException(
+            'Complete or cancel your active ride before accepting another',
+          );
+        }
+
         const [reqRow] = await tx
           .update(rideRequests)
           .set({ status: RIDE_STATUSES.PARTNER_ASSIGNED })
@@ -929,7 +1052,10 @@ export class RidesService {
     identity: AuthenticatedIdentity,
     tripId: string,
 
-    body?: z.infer<typeof completeRideTripSchema>,
+    body?: z.infer<typeof completeRideTripSchema> & {
+      cashCollected?: boolean;
+      providerTransactionId?: string;
+    },
   ) {
     if (!identity.mobilityPartner) {
       throw new BadRequestException('Partner profile required');
@@ -987,6 +1113,12 @@ export class RidesService {
       ? Math.max(1, Math.round((Date.now() - trip.startedAt.getTime()) / 60000))
       : (body?.actualDurationMin ?? reqRow.estimatedDurationMin);
 
+    const waitingMinutes = body?.waitingMinutes ?? 0;
+    const waitingFare =
+      Math.round(
+        Math.max(0, waitingMinutes) * Number.parseFloat(category.waitingChargePerMinute) * 100,
+      ) / 100;
+
     const fare = calculateRideFare(
       {
         categoryId: category.id,
@@ -1002,7 +1134,7 @@ export class RidesService {
       },
       actualDistanceKm,
       actualDurationMin,
-      body?.waitingMinutes ?? 0,
+      waitingMinutes,
     );
 
     return db
@@ -1040,28 +1172,86 @@ export class RidesService {
           baseFare: toMoneyString(fare.baseFare),
           distanceFare: toMoneyString(fare.distanceFare),
           timeFare: toMoneyString(fare.timeFare),
+          waitingFare: toMoneyString(waitingFare),
           platformCommission: toMoneyString(fare.platformCommission),
           partnerEarnings: toMoneyString(fare.partnerEarnings),
           totalFare: toMoneyString(fare.totalFare),
+          currency: fare.currency,
         });
 
-        await tx.insert(ridePayments).values({
+        let paymentStatus: string = PAYMENT_STATUSES.PENDING;
+        let providerTransactionId: string | null = null;
+
+        if (reqRow.paymentMethod === 'cash') {
+          paymentStatus =
+            body?.cashCollected === true ? PAYMENT_STATUSES.CAPTURED : PAYMENT_STATUSES.PENDING;
+        } else if (reqRow.paymentMethod === 'wallet') {
+          if (this.walletService) {
+            const [cust] = await tx
+              .select({ userId: customerProfiles.userId })
+              .from(customerProfiles)
+              .where(eq(customerProfiles.id, trip.customerId))
+              .limit(1);
+            if (!cust) {
+              paymentStatus = PAYMENT_STATUSES.FAILED;
+            } else {
+              try {
+                const ledgerEntry = await this.walletService.debitUser(
+                  {
+                    userId: cust.userId,
+                    amountPaise: Math.round(fare.totalFare * 100),
+                    idempotencyKey: `ride-trip-wallet:${trip.id}`,
+                    description: `AllGo Ride ${trip.id}`,
+                    referenceType: 'ride_trip',
+                    referenceId: trip.id,
+                  },
+                  tx as never,
+                );
+                paymentStatus = PAYMENT_STATUSES.CAPTURED;
+                providerTransactionId = ledgerEntry.id;
+              } catch (err) {
+                if (err instanceof BadRequestException || err instanceof NotFoundException) {
+                  paymentStatus = PAYMENT_STATUSES.FAILED;
+                } else {
+                  throw err;
+                }
+              }
+            }
+          } else {
+            paymentStatus = PAYMENT_STATUSES.PENDING;
+          }
+        } else if (reqRow.paymentMethod === 'online') {
+          const verifiedTxId = body?.providerTransactionId?.trim();
+          if (verifiedTxId) {
+            paymentStatus = PAYMENT_STATUSES.CAPTURED;
+            providerTransactionId = verifiedTxId;
+          } else {
+            paymentStatus = PAYMENT_STATUSES.PENDING;
+          }
+        }
+
+        const paymentValues = {
           rideTripId: trip.id,
           paymentMethod: reqRow.paymentMethod,
           amount: toMoneyString(fare.totalFare),
-          status: 'captured',
-        });
+          status: paymentStatus,
+          providerTransactionId,
+        };
+        await tx.insert(ridePayments).values(paymentValues);
 
-        await tx.insert(partnerEarnings).values({
-          partnerId: trip.partnerId!,
-          sourceType: 'ride',
-          sourceId: trip.id,
-          grossAmount: toMoneyString(fare.totalFare),
-          platformCommission: toMoneyString(fare.platformCommission),
-          netAmount: toMoneyString(fare.partnerEarnings),
-        });
+        if (paymentStatus === PAYMENT_STATUSES.CAPTURED) {
+          await tx.insert(partnerEarnings).values({
+            partnerId: trip.partnerId!,
+            sourceType: 'ride',
+            sourceId: trip.id,
+            grossAmount: toMoneyString(fare.totalFare),
+            platformCommission: toMoneyString(fare.platformCommission),
+            netAmount: toMoneyString(fare.partnerEarnings),
+            currency: fare.currency,
+          });
+        }
 
-        return { trip: updated, fare };
+        return { trip: updated, fare, payment: paymentValues };
       })
       .then(async (result) => {
         const [cust] = await db
@@ -1080,11 +1270,165 @@ export class RidesService {
               tripId: trip.id,
               status: RIDE_STATUSES.COMPLETED,
               finalFare: toMoneyString(result.fare.totalFare),
+              paymentStatus: result.payment.status,
             },
           });
         }
         return result;
       });
+  }
+
+  async confirmRidePayment(
+    identity: AuthenticatedIdentity,
+    tripId: string,
+    body?: { cashCollected?: boolean; providerTransactionId?: string },
+  ) {
+    const db = getDb();
+
+    return db.transaction(async (tx) => {
+      await lockEntityInTx(tx, `ride_payment:${tripId}`);
+
+      const [trip] = await tx
+        .select()
+        .from(rideTrips)
+        .where(eq(rideTrips.id, tripId))
+        .limit(1);
+
+      if (!trip) {
+        throw new NotFoundException('Trip not found');
+      }
+
+      if (trip.status !== RIDE_STATUSES.COMPLETED) {
+        throw new BadRequestException('Payment can only be confirmed for completed rides');
+      }
+
+      const isCustomer = identity.customerProfile?.id === trip.customerId;
+      const isPartner = Boolean(trip.partnerId && identity.mobilityPartner?.id === trip.partnerId);
+      const isAdmin =
+        identity.role === 'admin' || identity.platformStaff?.status === 'active';
+      if (!isCustomer && !isPartner && !isAdmin) {
+        throw new ForbiddenException('You are not authorized to confirm payment for this trip');
+      }
+
+      const [payment] = await tx
+        .select()
+        .from(ridePayments)
+        .where(eq(ridePayments.rideTripId, trip.id))
+        .limit(1);
+
+      if (!payment) {
+        throw new NotFoundException('Ride payment record not found');
+      }
+
+      if (payment.status === PAYMENT_STATUSES.CAPTURED) {
+        return { payment, alreadyCaptured: true };
+      }
+
+      let resolvedProviderTxId = payment.providerTransactionId ?? null;
+
+      if (payment.paymentMethod === 'cash') {
+        if (!isPartner && !isAdmin) {
+          throw new ForbiddenException(
+            'Only the assigned driver or admin can confirm cash collection',
+          );
+        }
+        if (body?.cashCollected !== true) {
+          throw new BadRequestException(
+            'Cash collection confirmation (cashCollected: true) is required',
+          );
+        }
+      } else if (payment.paymentMethod === 'online') {
+        const verifiedTxId = body?.providerTransactionId?.trim() || payment.providerTransactionId;
+        if (!verifiedTxId) {
+          throw new BadRequestException(
+            'Verified providerTransactionId is required to confirm online payment',
+          );
+        }
+        resolvedProviderTxId = verifiedTxId;
+      } else if (payment.paymentMethod === 'wallet') {
+        if (!this.walletService) {
+          throw new BadRequestException('Wallet service is unavailable');
+        }
+        const [cust] = await tx
+          .select({ userId: customerProfiles.userId })
+          .from(customerProfiles)
+          .where(eq(customerProfiles.id, trip.customerId))
+          .limit(1);
+        if (!cust) {
+          throw new NotFoundException('Customer profile not found');
+        }
+        const amountPaise = Math.round(Number.parseFloat(payment.amount) * 100);
+        const ledgerEntry = await this.walletService.debitUser(
+          {
+            userId: cust.userId,
+            amountPaise,
+            idempotencyKey: `ride-trip-wallet:${trip.id}`,
+            description: `AllGo Ride ${trip.id}`,
+            referenceType: 'ride_trip',
+            referenceId: trip.id,
+          },
+          tx as never,
+        );
+        resolvedProviderTxId = ledgerEntry.id;
+      } else {
+        throw new BadRequestException(`Unsupported payment method: ${payment.paymentMethod}`);
+      }
+
+      const [updatedPayment] = await tx
+        .update(ridePayments)
+        .set({
+          status: PAYMENT_STATUSES.CAPTURED,
+          providerTransactionId: resolvedProviderTxId,
+        })
+        .where(
+          and(
+            eq(ridePayments.id, payment.id),
+            inArray(ridePayments.status, [
+              PAYMENT_STATUSES.PENDING,
+              PAYMENT_STATUSES.AUTHORIZED,
+              PAYMENT_STATUSES.FAILED,
+            ]),
+          ),
+        )
+        .returning();
+
+      if (!updatedPayment) {
+        throw new BadRequestException('Ride payment status changed concurrently');
+      }
+
+      if (trip.partnerId) {
+        const [fareRow] = await tx
+          .select()
+          .from(rideFares)
+          .where(eq(rideFares.rideTripId, trip.id))
+          .limit(1);
+
+        const [existingEarning] = await tx
+          .select({ id: partnerEarnings.id })
+          .from(partnerEarnings)
+          .where(
+            and(
+              eq(partnerEarnings.sourceType, 'ride'),
+              eq(partnerEarnings.sourceId, trip.id),
+            ),
+          )
+          .limit(1);
+
+        if (fareRow && !existingEarning) {
+          await tx.insert(partnerEarnings).values({
+            partnerId: trip.partnerId,
+            sourceType: 'ride',
+            sourceId: trip.id,
+            grossAmount: fareRow.totalFare,
+            platformCommission: fareRow.platformCommission,
+            netAmount: fareRow.partnerEarnings,
+            currency: fareRow.currency,
+          });
+        }
+      }
+
+      return { payment: updatedPayment, alreadyCaptured: false };
+    });
   }
 
   async cancelTripByPartner(

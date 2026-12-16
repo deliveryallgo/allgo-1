@@ -74,32 +74,39 @@ export function useDriverLocation(isOnline: boolean): UseDriverLocationResult {
         return;
       }
 
-      subscription = await Location.watchPositionAsync(
-        {
-          accuracy: Location.Accuracy.High,
-          timeInterval: 10_000,
-          distanceInterval: 15,
-        },
-        async (loc) => {
-          if (cancelled) return;
-          setAccuracy(loc.coords.accuracy ?? null);
-          try {
-            await mobileDriverApi.request('/partners/location', {
-              method: 'POST',
-              body: JSON.stringify({
-                latitude: loc.coords.latitude,
-                longitude: loc.coords.longitude,
-              }),
-            });
+      try {
+        subscription = await Location.watchPositionAsync(
+          {
+            accuracy: Location.Accuracy.High,
+            timeInterval: 10_000,
+            distanceInterval: 15,
+          },
+          async (loc) => {
             if (cancelled) return;
-            setLocationStatus('tracking');
-            setLastUpdatedAt(new Date());
-          } catch {
-            if (cancelled) return;
-            setLocationStatus('error');
-          }
-        },
-      );
+            setAccuracy(loc.coords.accuracy ?? null);
+            try {
+              await mobileDriverApi.request('/partners/location', {
+                method: 'POST',
+                body: JSON.stringify({
+                  latitude: loc.coords.latitude,
+                  longitude: loc.coords.longitude,
+                }),
+              });
+              if (cancelled) return;
+              setLocationStatus('tracking');
+              setLastUpdatedAt(new Date());
+            } catch {
+              if (cancelled) return;
+              setLocationStatus('error');
+            }
+          },
+        );
+      } catch {
+        if (!cancelled) {
+          setLocationStatus('error');
+        }
+        return;
+      }
 
       if (cancelled) {
         subscription.remove();

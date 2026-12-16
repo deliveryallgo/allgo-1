@@ -167,7 +167,12 @@ export default function MerchantSupportScreen() {
             {data.config.chatUrl ? (
               <ListRow
                 title="Chat with support"
-                onPress={() => void Linking.openURL(data.config.chatUrl!)}
+                onPress={() => {
+                  const url = data.config.chatUrl;
+                  if (url && /^https?:\/\//i.test(url)) {
+                    void Linking.openURL(url);
+                  }
+                }}
               />
             ) : null}
             {data.config.phone ? (
@@ -176,7 +181,13 @@ export default function MerchantSupportScreen() {
                 subtitle="Call support"
                 onPress={() => void Linking.openURL(`tel:${data.config.phone}`)}
               />
-            ) : null}
+            ) : (
+              <ListRow
+                title="+91 6383364683"
+                subtitle="MERVHAT Merchant Support"
+                onPress={() => void Linking.openURL('tel:+916383364683')}
+              />
+            )}
             {data.config.email ? (
               <ListRow
                 title={data.config.email}

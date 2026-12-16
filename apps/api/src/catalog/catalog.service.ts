@@ -56,14 +56,17 @@ export class CatalogService {
         currency: catalogItems.currency,
         isAvailable: catalogItems.isAvailable,
         isFeatured: catalogItems.isFeatured,
-        quantityOnHand: inventory.quantityOnHand,
       })
       .from(catalogItems)
-      .leftJoin(
-        inventory,
-        and(eq(inventory.catalogItemId, catalogItems.id), isNull(inventory.variantId)),
-      )
-      .where(and(eq(catalogItems.storeId, storeId), isNull(catalogItems.deletedAt)));
+      .innerJoin(stores, eq(catalogItems.storeId, stores.id))
+      .where(
+        and(
+          eq(catalogItems.storeId, storeId),
+          isNull(stores.deletedAt),
+          eq(catalogItems.isAvailable, true),
+          isNull(catalogItems.deletedAt),
+        ),
+      );
   }
 
   async getCustomerMenu(storeId: string) {
@@ -297,6 +300,9 @@ export class CatalogService {
   }
 
   async createItem(identity: AuthenticatedIdentity, body: z.infer<typeof createCatalogItemSchema>) {
+    if (!body.imageUrl?.trim()) {
+      throw new BadRequestException('Product image (imageUrl) is required');
+    }
     const db = getDb();
     const [store] = await db.select().from(stores).where(eq(stores.id, body.storeId)).limit(1);
 
@@ -344,6 +350,13 @@ export class CatalogService {
           reservedQuantity: 0,
         })
         .returning();
+
+      await tx.insert(productImages).values({
+        catalogItemId: item.id,
+        url: body.imageUrl.trim(),
+        altText: body.name,
+        sortOrder: 0,
+      });
 
       return { item, inventory: inv };
     });
@@ -662,9 +675,27 @@ export class CatalogService {
   async listStoreOffers(storeId: string) {
     const db = getDb();
     return db
-      .select()
+      .select({
+        id: offers.id,
+        storeId: offers.storeId,
+        code: offers.code,
+        title: offers.title,
+        discountType: offers.discountType,
+        discountValue: offers.discountValue,
+        minOrderAmount: offers.minOrderAmount,
+        startsAt: offers.startsAt,
+        endsAt: offers.endsAt,
+        isActive: offers.isActive,
+      })
       .from(offers)
-      .where(and(eq(offers.storeId, storeId), eq(offers.isActive, true)));
+      .innerJoin(stores, eq(offers.storeId, stores.id))
+      .where(
+        and(
+          eq(offers.storeId, storeId),
+          isNull(stores.deletedAt),
+          eq(offers.isActive, true),
+        ),
+      );
   }
 
   async createOffer(identity: AuthenticatedIdentity, body: z.infer<typeof createOfferSchema>) {

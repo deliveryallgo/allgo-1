@@ -27,9 +27,11 @@ export default function MerchantOffersScreen() {
   const [discountValue, setDiscountValue] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const loadOffers = useCallback(async () => {
+    setLoadError(null);
     try {
       let sid = storeId;
       if (!sid) {
@@ -58,9 +60,11 @@ export default function MerchantOffersScreen() {
       );
       setOffers(list);
     } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to fetch store offers';
+      setLoadError(message);
       showToast({
         title: 'Failed to load offers',
-        description: err instanceof Error ? err.message : 'Unable to fetch store offers',
+        description: message,
         tone: 'danger',
       });
     }
@@ -75,6 +79,27 @@ export default function MerchantOffersScreen() {
     return (
       <View className="flex-1 items-center justify-center bg-background">
         <ActivityIndicator size="large" />
+      </View>
+    );
+  }
+
+  if (loadError && offers.length === 0) {
+    return (
+      <View className="flex-1 justify-center bg-background p-4">
+        <AppEmptyState
+          title="Unable to load offers"
+          description={loadError}
+          action={
+            <Button
+              onPress={() => {
+                setLoading(true);
+                void loadOffers().finally(() => setLoading(false));
+              }}
+            >
+              <Button.Label>Retry</Button.Label>
+            </Button>
+          }
+        />
       </View>
     );
   }

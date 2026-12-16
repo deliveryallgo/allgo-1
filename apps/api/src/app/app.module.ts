@@ -18,6 +18,7 @@ import { PlatformModule } from '../platform/platform.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { SupportModule } from '../support/support.module';
 import { LocationsModule } from '../locations/locations.module';
+import { LaundryModule } from '../laundry/laundry.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 
@@ -40,6 +41,7 @@ import { AppService } from './app.service';
     WalletModule,
     SupportModule,
     LocationsModule,
+    LaundryModule,
   ],
   controllers: [AppController],
   providers: [AppService, { provide: APP_GUARD, useClass: ThrottlerGuard }],

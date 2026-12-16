@@ -160,7 +160,7 @@ export function SmartBundlePanel({
         idempotencyKey: `bundle-web-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
       });
 
-      appToast.success('Combo Bundle Placed!', 'One AllGo partner will pick up from all stores in a single route.');
+      appToast.success('Combo Bundle Placed!', 'One MERVHAT partner will pick up from all stores in a single route.');
       setNotes('');
       await loadCarts();
       await onBundleCreated();
@@ -179,7 +179,7 @@ export function SmartBundlePanel({
           <div className="flex flex-col justify-center gap-3 p-6 md:col-span-7">
             <div className="flex flex-wrap items-center gap-2">
               <Chip size="sm" color="accent" variant="soft">
-                AllGo Innovation
+                MERVHAT Innovation
               </Chip>
               <Chip size="sm" color="success" variant="soft">
                 1 Partner · 1 Delivery Fee
@@ -190,14 +190,14 @@ export function SmartBundlePanel({
             </h2>
             <p className="text-sm text-muted">
               Combine dinner from your favorite restaurant with fresh groceries or home-cooked meals
-              from 2–3 nearby stores. One AllGo partner completes the multi-stop pickup in a single trip.
+              from 2–3 nearby stores. One MERVHAT partner completes the multi-stop pickup in a single trip.
             </p>
             <MultiCheckoutBanner storeCount={carts.length} />
           </div>
           <div className="relative min-h-[180px] md:col-span-5">
             <img
               src="/images/innovation-bundle-ride.jpg"
-              alt="AllGo Food and Grocery Smart Bundle"
+              alt="MERVHAT Food and Grocery Smart Bundle"
               className="h-full w-full object-cover"
             />
           </div>
@@ -367,7 +367,7 @@ export function SmartBundlePanel({
                   options={[
                     { value: 'online', label: 'Online (UPI / Card)' },
                     { value: 'cod', label: 'Cash on Delivery' },
-                    { value: 'wallet', label: 'AllGo Wallet' },
+                    { value: 'wallet', label: 'MERVHAT Wallet' },
                   ]}
                 />
 

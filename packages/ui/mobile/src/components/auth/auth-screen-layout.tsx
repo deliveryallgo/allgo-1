@@ -14,7 +14,7 @@ const appIconDark = require('../../assets/app-icon-dark.png');
 
 export interface AuthScreenLayoutProps {
   brandName: string;
-  tagline: [string, string];
+  tagline?: [string, string];
   children: ReactNode;
 }
 
@@ -107,7 +107,7 @@ export const AuthScreenLayout = memo(function AuthScreenLayout({
                 align="center"
                 className="max-w-sm"
               >
-                {tagline.join(' ')}
+                {tagline?.join(' ') ?? ''}
               </Typography.Paragraph>
             </View>
           </Animated.View>

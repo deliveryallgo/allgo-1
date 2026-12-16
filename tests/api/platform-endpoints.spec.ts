@@ -18,6 +18,7 @@ const mockDb = {
 };
 
 function makeIdentity(overrides: Partial<AuthenticatedIdentity> = {}): AuthenticatedIdentity {
+  const platformRole = (overrides as { platformRole?: string }).platformRole ?? 'super_admin';
   return {
     userId: 'user_1',
     sessionId: 'sess_1',
@@ -25,7 +26,13 @@ function makeIdentity(overrides: Partial<AuthenticatedIdentity> = {}): Authentic
     name: 'Test User',
     phoneNumber: '+919876543210',
     phoneNumberVerified: true,
-    platformRole: 'super_admin',
+    platformRole,
+    platformStaff: {
+      id: 'staff_1',
+      role: platformRole as never,
+      department: null,
+      status: 'active',
+    },
     appId: 'admin',
     appAccess: [],
     customerProfile: { id: 'cust_1', displayName: 'Test User' },

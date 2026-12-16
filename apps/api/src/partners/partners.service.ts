@@ -1,3 +1,4 @@
+import { createHash, randomInt } from 'node:crypto';
 import {
   BadRequestException,
   ForbiddenException,
@@ -38,6 +39,7 @@ import {
   partnerPayouts,
   partnerRatings,
   partnerServiceCapabilities,
+  partnerVehicleDocuments,
   partnerVehicles,
   rideTrips,
   sql,
@@ -74,6 +76,39 @@ const locationUpdateSchema = z.object({
 });
 @Injectable()
 export class PartnersService {
+  private readonly deliveryOtps = new Map<
+    string,
+    { hash: string; attempts: number; expiresAt: number }
+  >();
+  private static readonly MAX_OTP_ATTEMPTS = 5;
+
+  generateDeliveryOtp(jobId: string): { deliveryJobId: string; otp: string } {
+    const otp = String(randomInt(100000, 999999));
+    const hash = createHash('sha256').update(`${jobId}:${otp}`).digest('hex');
+    this.deliveryOtps.set(jobId, {
+      hash,
+      attempts: 0,
+      expiresAt: Date.now() + 30 * 60 * 1000,
+    });
+    return { deliveryJobId: jobId, otp };
+  }
+
+  verifyDeliveryOtp(jobId: string, submittedOtp: string): boolean {
+    const record = this.deliveryOtps.get(jobId);
+    if (!record || Date.now() > record.expiresAt) {
+      throw new BadRequestException('Delivery OTP is missing or expired');
+    }
+    if (record.attempts >= PartnersService.MAX_OTP_ATTEMPTS) {
+      throw new BadRequestException('Maximum delivery OTP verification attempts exceeded');
+    }
+    record.attempts += 1;
+    const submittedHash = createHash('sha256').update(`${jobId}:${submittedOtp}`).digest('hex');
+    if (submittedHash !== record.hash) {
+      throw new BadRequestException('Invalid delivery OTP');
+    }
+    this.deliveryOtps.delete(jobId);
+    return true;
+  }
   constructor(private readonly realtime: RealtimeService) {}
 
   getMyPartnerProfile(identity: AuthenticatedIdentity) {
@@ -85,6 +120,13 @@ export class PartnersService {
 
     body: z.infer<typeof partnerOnboardingSchema>,
   ) {
+    if (!body.avatarUrl?.trim() || !body.vehicleImageUrl?.trim() || !body.documents?.length) {
+      throw new BadRequestException(
+        'Driver profile photo (avatarUrl), vehicle photo (vehicleImageUrl), and verification documents are required',
+      );
+    }
+    const avatarUrl = body.avatarUrl.trim();
+    const vehicleImageUrl = body.vehicleImageUrl.trim();
     const db = getDb();
     return db.transaction(async (tx) => {
       const [partner] = await tx
@@ -92,6 +134,7 @@ export class PartnersService {
         .values({
           userId: identity.userId,
           fullName: body.fullName,
+          profileImageUrl: avatarUrl,
           city: body.city,
           serviceLatitude: body.serviceLatitude,
           serviceLongitude: body.serviceLongitude,
@@ -102,6 +145,7 @@ export class PartnersService {
           target: mobilityPartnerProfiles.userId,
           set: {
             fullName: body.fullName,
+            profileImageUrl: avatarUrl,
             city: body.city,
             serviceLatitude: body.serviceLatitude,
             serviceLongitude: body.serviceLongitude,
@@ -135,6 +179,25 @@ export class PartnersService {
         })
         .onConflictDoNothing()
         .returning();
+
+      if (vehicle) {
+        await tx.insert(partnerVehicleDocuments).values({
+          vehicleId: vehicle.id,
+          documentType: 'vehicle_photo',
+          documentUrl: vehicleImageUrl,
+          status: 'pending',
+        });
+      }
+
+      await tx.insert(partnerDocuments).values(
+        body.documents.map((doc) => ({
+          partnerId: partner.id,
+          documentType: doc.documentType,
+          documentNumber: doc.documentNumber ?? null,
+          documentUrl: doc.documentUrl.trim(),
+          status: 'pending',
+        })),
+      );
 
       await tx
         .insert(partnerAvailability)
@@ -820,11 +883,17 @@ export class PartnersService {
           throw new BadRequestException('Delivery job was already completed or updated');
         }
 
+        const submittedOtp = (body as { otp?: string }).otp;
+        const verifiedOtp =
+          typeof submittedOtp === 'string' && submittedOtp.trim().length > 0
+            ? String(this.verifyDeliveryOtp(job.id, submittedOtp.trim()))
+            : null;
+
         await tx.insert(deliveryProofs).values({
           deliveryJobId: job.id,
           recipientName: body.recipientName ?? null,
           photoUrl: body.photoUrl ?? null,
-          otpVerified: body.otpVerified ?? null,
+          otpVerified: verifiedOtp,
           notes: body.notes ?? null,
         });
 
@@ -971,6 +1040,16 @@ export class PartnersService {
     }
     assertPartnerOwnership(identity, job.partnerId);
 
+    const activeJobStatuses: DeliveryJobStatus[] = [
+      DELIVERY_JOB_STATUSES.ACCEPTED,
+      DELIVERY_JOB_STATUSES.ARRIVED_AT_MERCHANT,
+      DELIVERY_JOB_STATUSES.PICKED_UP,
+      DELIVERY_JOB_STATUSES.ARRIVED_AT_CUSTOMER,
+    ];
+    if (!activeJobStatuses.includes(job.status as DeliveryJobStatus)) {
+      throw new BadRequestException('Delivery job is not in an active state for stop completion');
+    }
+
     const [stop] = await db
       .select()
       .from(deliveryStops)
@@ -979,46 +1058,69 @@ export class PartnersService {
     if (!stop) {
       throw new NotFoundException('Delivery stop not found');
     }
+    if (stop.status === DELIVERY_STOP_STATUSES.COMPLETED) {
+      throw new BadRequestException('Delivery stop is already completed');
+    }
+    if (stop.status !== DELIVERY_STOP_STATUSES.PENDING) {
+      throw new BadRequestException('Delivery stop cannot be completed from its current state');
+    }
 
     const now = new Date();
     return db
       .transaction(async (tx) => {
+        const jobStops = await tx
+          .select()
+          .from(deliveryStops)
+          .where(eq(deliveryStops.deliveryJobId, job.id))
+          .orderBy(asc(deliveryStops.sequence));
+
+        const hasIncompletePriorStop = jobStops.some(
+          (s) => s.sequence < stop.sequence && s.status !== DELIVERY_STOP_STATUSES.COMPLETED,
+        );
+        if (hasIncompletePriorStop) {
+          throw new BadRequestException('Previous delivery stops must be completed first');
+        }
+
         const [updatedStop] = await tx
           .update(deliveryStops)
           .set({
             status: DELIVERY_STOP_STATUSES.COMPLETED,
             completedAt: now,
           })
-          .where(eq(deliveryStops.id, stop.id))
-          .returning();
-
-        if (stop.stopType === DELIVERY_STOP_TYPES.PICKUP && stop.orderId) {
-          await tx
-            .update(orders)
-            .set({ status: ORDER_STATUSES.PICKED_UP })
-            .where(eq(orders.id, stop.orderId));
-
-          await tx.insert(orderStatusHistory).values({
-            orderId: stop.orderId,
-            fromStatus: ORDER_STATUSES.PARTNER_ASSIGNED,
-            toStatus: ORDER_STATUSES.PICKED_UP,
-            changedByUserId: identity.userId,
-          });
-        }
-
-        const remainingPickups = await tx
-          .select()
-          .from(deliveryStops)
           .where(
             and(
+              eq(deliveryStops.id, stop.id),
               eq(deliveryStops.deliveryJobId, job.id),
-              eq(deliveryStops.stopType, DELIVERY_STOP_TYPES.PICKUP),
+              eq(deliveryStops.status, DELIVERY_STOP_STATUSES.PENDING),
             ),
-          );
+          )
+          .returning();
 
-        const allPickupsDone = remainingPickups.every(
-          (s) => s.id === stop.id || s.status === DELIVERY_STOP_STATUSES.COMPLETED,
-        );
+        if (!updatedStop) {
+          throw new BadRequestException('Delivery stop has already been completed or updated');
+        }
+
+        if (stop.stopType === DELIVERY_STOP_TYPES.PICKUP && stop.orderId) {
+          const [updatedOrder] = await tx
+            .update(orders)
+            .set({ status: ORDER_STATUSES.PICKED_UP })
+            .where(and(eq(orders.id, stop.orderId), ne(orders.status, ORDER_STATUSES.PICKED_UP)))
+            .returning();
+
+          if (updatedOrder) {
+            await tx.insert(orderStatusHistory).values({
+              orderId: stop.orderId,
+              fromStatus: ORDER_STATUSES.PARTNER_ASSIGNED,
+              toStatus: ORDER_STATUSES.PICKED_UP,
+              changedByUserId: identity.userId,
+            });
+          }
+        }
+
+        const allPickupsDone = jobStops
+          .filter((s) => s.stopType === DELIVERY_STOP_TYPES.PICKUP)
+          .every((s) => s.id === stop.id || s.status === DELIVERY_STOP_STATUSES.COMPLETED);
+
         if (
           allPickupsDone &&
           (job.status === DELIVERY_JOB_STATUSES.ACCEPTED ||

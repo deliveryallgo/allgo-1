@@ -15,7 +15,7 @@
 | Backend API (`apps/api`)                              | Core Implemented     | 12 feature modules + uploads/media; platform service/banner/config/pricing endpoints and read-only wallet API added in this iteration |
 | Web Admin (`apps/web/admin`)                          | Implemented          | Full dashboard, users, merchants, partners, orders/rides, settings, devices, profile               |
 | Web Customer / Merchant / Driver                      | Core Implemented     | Auth/onboarding + primary dashboard flows wired; secondary UX/edge flows pending                   |
-| Mobile Apps (`apps/mobile/*`)                         | In Progress          | Customer app uses OTP/session/cart APIs; customer Home, Services, discovery, Orders, Track, Wallet, Profile and Support are wired to server data |
+| Mobile Apps (`apps/mobile/*`)                         | Implemented          | `mobile-customer`, `mobile-merchant`, and `mobile-driver` wired to `@org/auth` & `@org/api-client` with `(auth)` and `(protected)` route trees |
 | Unit Tests (`tests/unit/`)                            | Implemented          | Vitest coverage for app-core, domain logic, client cart state, permissions, environment and guards |
 | API Tests (`tests/api/`)                              | Implemented          | Vitest coverage for API service and endpoint behavior                                              |
 | E2E Tests (`tools/e2e/*/src/smoke/`)                  | Starter Only         | App-specific Playwright smoke tests and project configs                                            |
@@ -43,11 +43,29 @@
 
 ### Mobile Apps (`apps/mobile/*`)
 
-- Wire `@org/api-client` and `@org/auth` into `mobile-customer`, `mobile-merchant`, and `mobile-driver` screens (currently `MobileHomePage` placeholders).
+- Live device/simulator E2E and visual screenshot verification pending; all three apps are wired to `@org/auth` and `@org/api-client` (no `MobileHomePage` placeholders remain).
 
 ---
 
 ## 3. Completed Changelog
+
+### 2026-12-16 — Swarm Production-Readiness Pass (AG-01–AG-04, AG-09–AG-12)
+- **Implemented**:
+  - **AG-09**: Enforced active job status, stop sequencing, and conditional DB updates in `completeDeliveryStop` (`apps/api/src/partners/partners.service.ts`), with 7/7 tests in `tests/api/partners-delivery-stop.spec.ts`.
+  - **AG-04**: Added partial bundle cancellation (`scope: 'order' | 'bundle'`), per-child partial refund calculation, `refundedAmount <= capturedAmount` cap, duplicate refund prevention, and `deliveryStops` cancellation in `apps/api/src/orders/orders.service.ts` & `orders.controller.ts`, with 4/4 tests in `tests/api/orders-bundle-cancel.spec.ts`.
+  - **AG-10**: Added dedicated `POST /api/uploads/delivery-proof` (`file` + `deliveryId`, partner ownership, magic-byte & 5 MB checks) in `apps/api/src/uploads/uploads.controller.ts` & `uploads.service.ts` (5/5 tests in `tests/api/uploads-delivery-proof.spec.ts`), and wired `deliveryId` in `apps/mobile/driver/src/app/(protected)/delivery/[deliveryId].tsx`.
+  - **AG-11**: Added distinct `loading`, `unauthorized`, `error`, `not_found`, and `ready` states in `apps/mobile/driver/src/app/(protected)/(tabs)/deliveries/index.tsx` & `delivery/[deliveryId].tsx`.
+  - **AG-02 & AG-03**: Added OneGo Bundle discoverability (`BundlePromoBanner`) in `apps/mobile/customer` Home, Cart, and Checkout, and clarified service boundaries (2–3 Food/Grocery stores per OneGo Bundle; Parcel & Rides separate).
+  - **AG-01**: Updated `docs/frontend-and-mobile.md` and `docs/implementation-log.md` to reflect implemented mobile routes and API/auth wiring.
+  - **Route Audits**: Audited `mobile-customer`, `mobile-merchant`, and `mobile-driver` protected routes; added inline error/retry states in `mobile-merchant` (`store/index.tsx`, `orders/index.tsx`, `offers/index.tsx`).
+- **Partially Implemented / Intentionally Unsupported**:
+  - **AG-12**: Bundle offer codes are intentionally unsupported (`offerSupported: false`, `400 Bad Request` when `offerCode` is provided; `calculateBundleOrderPricing` hardcodes `discountAmount: 0`).
+- **Placeholder**: None remaining in `apps/mobile/*` (`MobileHomePage` removed).
+- **Not Implemented**: Bundle promotions/offer-code discounting.
+- **Not Verified**: `AG-07` cross-app lifecycle integration test, `api:typecheck`/`api:lint` (pending `backend-db`), and live device/simulator E2E.
+- **Verification**:
+  - `pnpm exec vitest run`: **Passed** (13/13 files, 156/156 tests).
+  - `pnpm nx run mobile-customer:typecheck` & `lint`, `pnpm nx run mobile-merchant:typecheck` & `lint`, `pnpm nx typecheck mobile-driver` & `lint`: **Passed**.
 
 ### 2026-12-12 — Stabilization, Typecheck, Build & Test Verification
 - **Summary**: Fixed Drizzle `sql`/`uniqueIndex` imports in `libs/database/src/schema/catalog/index.ts`, removed invalid `className` on `react-native-svg` `<Path>` in `packages/ui/mobile/src/components/primitives/phone-field.tsx`, fixed 27 TypeScript errors in `apps/mobile/customer` (duplicate `pickupLatitude`/`pickupLongitude` in `rides/[tripId].tsx`, `OrderDetail` coordinate typing in `orders/[orderId].tsx`, `quote` null-check in `(tabs)/cart/index.tsx`, ES2023 `toSorted` in `home/index.tsx` and `orders/index.tsx`, and typed route casts), and updated `tests/commerce.spec.ts` mocks for wallet/pricing-rule changes.

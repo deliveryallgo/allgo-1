@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MERCHANT_BUSINESS_TYPES, MERCHANT_ROLES, SUBSCRIPTION_TARGET_TYPES } from '@org/constants';
-import { phoneNumberSchema } from './auth';
+import { imageUrlSchema, phoneNumberSchema } from './auth';
 
 export const merchantOnboardingSchema = z.object({
   ownerName: z.string().trim().min(2).max(120),
@@ -15,6 +15,8 @@ export const merchantOnboardingSchema = z.object({
   ]),
   contactEmail: z.string().trim().email().optional().or(z.literal('')),
   description: z.string().trim().max(1000).optional(),
+  imageUrl: imageUrlSchema,
+  coverImageUrl: imageUrlSchema,
   storeName: z.string().trim().min(2).max(160),
   addressLine1: z.string().trim().min(3).max(200),
   city: z.string().trim().min(2).max(80),
@@ -38,6 +40,8 @@ export const createStoreSchema = z.object({
   brandId: z.string().uuid().optional(),
   name: z.string().trim().min(2).max(160),
   description: z.string().trim().max(1000).optional(),
+  imageUrl: imageUrlSchema,
+  coverImageUrl: imageUrlSchema,
   phone: phoneNumberSchema.optional(),
   addressLine1: z.string().trim().min(3).max(200),
   city: z.string().trim().min(2).max(80),

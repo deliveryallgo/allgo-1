@@ -88,7 +88,7 @@ export default function CustomerCompleteProfilePage() {
                 longitude,
               },
             });
-            appToast.success('Profile saved', 'Welcome to AllGo!');
+            appToast.success('Profile saved', 'Welcome to MERVHAT!');
             router.replace('/dashboard');
           }}
         />

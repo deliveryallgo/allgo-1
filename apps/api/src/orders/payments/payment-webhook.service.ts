@@ -16,10 +16,11 @@ import {
   orders,
   orderStatusHistory,
   paymentTransactions,
+  refunds,
 } from '@org/database';
 import { assertOrderTransition } from '@org/domain';
 import { getServerEnv } from '@org/env';
-import { verifyWebhookSignature } from '@org/payments';
+import { verifyProviderWebhookSignature } from '@org/payments';
 import { toMoneyString } from '@org/utils';
 import { paymentWebhookSchema } from '@org/validation';
 import { z } from 'zod';
@@ -41,15 +42,17 @@ export class PaymentWebhookService {
     body: z.infer<typeof paymentWebhookSchema>,
   ) {
     const env = getServerEnv();
-    const secret =
-      env.PAYMENT_WEBHOOK_SECRET || (env.NODE_ENV === 'test' ? 'allgo-dev-webhook-secret' : '');
+    const secret = env.PAYMENT_WEBHOOK_SECRET;
     if (!secret) {
       throw new UnauthorizedException('Payment webhook secret is not configured');
     }
 
+    if (!req.rawBody && env.NODE_ENV !== 'test') {
+      throw new BadRequestException('Raw request body is required for webhook signature verification');
+    }
     const rawPayload = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(body);
 
-    if (!signature || !verifyWebhookSignature(rawPayload, signature, secret)) {
+    if (!signature || !verifyProviderWebhookSignature(provider, rawPayload, signature, secret)) {
       throw new UnauthorizedException('Invalid webhook signature');
     }
 
@@ -93,7 +96,12 @@ export class PaymentWebhookService {
         const { targetOrders, bundle, orderPayment } = await resolveOrderPaymentTarget(tx, order);
         const expectedAmount = bundle ? bundle.totalAmount : order.totalAmount;
 
-        if (body.amount === undefined || toMoneyString(body.amount) !== expectedAmount) {
+        if (body.status === 'refunded') {
+          const parsedAmount = body.amount ?? 0;
+          if (parsedAmount <= 0 || parsedAmount > Number.parseFloat(expectedAmount)) {
+            throw new BadRequestException('Webhook refund amount is invalid for order total');
+          }
+        } else if (body.amount === undefined || toMoneyString(body.amount) !== expectedAmount) {
           throw new BadRequestException('Webhook amount does not match order total');
         }
 
@@ -227,6 +235,35 @@ export class PaymentWebhookService {
 
             // oxlint-disable-next-line eslint/no-await-in-loop
             await restockOrReleaseOrderInventoryInTx(tx, target.id, false);
+          }
+        } else if (body.status === 'refunded') {
+          const [pendingRefund] = await tx
+            .select()
+            .from(refunds)
+            .where(and(eq(refunds.orderId, order.id), eq(refunds.status, 'pending')))
+            .limit(1);
+
+          if (pendingRefund) {
+            await tx
+              .update(refunds)
+              .set({ status: 'processed' })
+              .where(and(eq(refunds.id, pendingRefund.id), eq(refunds.status, 'pending')));
+          } else if (order.paymentStatus === 'refunded') {
+            return { received: true, deduplicated: true };
+          }
+
+          if (bundle) {
+            await tx
+              .update(orderBundles)
+              .set({ paymentStatus: 'refunded' })
+              .where(eq(orderBundles.id, bundle.id));
+          }
+          for (const target of targetOrders) {
+            // oxlint-disable-next-line eslint/no-await-in-loop
+            await tx
+              .update(orders)
+              .set({ paymentStatus: 'refunded' })
+              .where(eq(orders.id, target.id));
           }
         } else {
           if (order.paymentStatus === 'captured' || order.paymentStatus === 'refunded') {

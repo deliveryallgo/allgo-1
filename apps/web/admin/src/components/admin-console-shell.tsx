@@ -26,6 +26,7 @@ const ADMIN_NAV_GROUPS: AdminSidebarNavGroup[] = [
       { href: '/merchants', label: 'Merchants & Chefs', icon: 'merchants' },
       { href: '/partners', label: 'Mobility Partners', icon: 'partners' },
       { href: '/orders', label: 'Orders & Rides', icon: 'orders' },
+      { href: '/laundry', label: 'Laundry', icon: 'orders' },
       { href: '/payouts', label: 'Partner Payouts', icon: 'verified' },
       { href: '/safety', label: 'Safety & SOS', icon: 'alert' },
     ],
@@ -67,6 +68,11 @@ const ROUTE_META: Array<{ match: (path: string) => boolean; title: string; descr
       match: (path) => path.startsWith('/orders'),
       title: 'Orders & Rides',
       description: 'Monitor live marketplace orders and ride requests across zones.',
+    },
+    {
+      match: (path) => path.startsWith('/laundry'),
+      title: 'Laundry Shops & Bookings',
+      description: 'Monitor registered laundry shops, pickup/delivery legs, and booking statuses.',
     },
     {
       match: (path) => path.startsWith('/payouts'),
@@ -111,7 +117,7 @@ export function AdminConsoleShell({
   const router = useRouter();
 
   const meta = ROUTE_META.find((entry) => entry.match(pathname)) ?? {
-    title: 'AllGo QAdmin',
+    title: 'MERVHAT Admin',
     description: 'Centralized platform administration.',
   };
 
@@ -123,7 +129,7 @@ export function AdminConsoleShell({
 
   return (
     <AdminSidebarShell
-      appName="AllGo QAdmin"
+      appName="MERVHAT Admin"
       brandSubtitle="Platform Console"
       badgeText={identity.platformStaff?.role || 'staff'}
       userName={identity.name}

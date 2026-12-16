@@ -217,7 +217,7 @@ export default function MobilityPartnerPage() {
   if (!identity) {
     return (
       <AuthLayout
-        brandName="AllGo Mobility Partner"
+        brandName="MERVHAT Mobility Partner"
         brandBadge="Delivery & Rides"
         asideTitle="Deliver orders & drive passengers on your schedule."
         asideDescription="Sign in with your partner phone number via OTP."
@@ -773,6 +773,12 @@ export default function MobilityPartnerPage() {
           }}
         />
       ) : null}
+      <footer className="mt-8 border-t border-border pt-4 text-center text-xs text-muted">
+        MERVHAT Partner Support:{' '}
+        <a href="tel:+916383364683" className="font-medium text-foreground underline">
+          +91 6383364683
+        </a>
+      </footer>
     </AppShell>
   );
 }

@@ -15,6 +15,7 @@ export default function ProtectedLayout() {
         <Stack.Screen name="analytics/index" options={{ headerShown: true, title: 'Analytics' }} />
         <Stack.Screen name="earnings/index" options={{ headerShown: true, title: 'Earnings' }} />
         <Stack.Screen name="inventory/index" options={{ headerShown: true, title: 'Inventory' }} />
+        <Stack.Screen name="laundry/index" options={{ headerShown: true, title: 'Laundry' }} />
         <Stack.Screen name="offers/index" />
         <Stack.Screen name="orders/[orderId]" options={{ headerShown: true, title: 'Order Details' }} />
         <Stack.Screen name="products/[productId]" options={{ headerShown: true, title: 'Product Details' }} />

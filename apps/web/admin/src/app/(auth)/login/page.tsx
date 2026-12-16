@@ -20,7 +20,7 @@ function AdminLoginContent() {
       router.replace('/forbidden');
       return;
     }
-    appToast.success('Signed in', 'Welcome to AllGo QAdmin');
+    appToast.success('Signed in', 'Welcome to MERVHAT Admin');
     router.replace(safeNext);
   }
 

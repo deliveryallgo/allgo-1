@@ -29,8 +29,9 @@ services:
       NODE_OPTIONS: --max-old-space-size=256
       SWAGGER_ENABLED: "false"
       DB_POOL_MAX: "5"
+    # Bind to localhost only; terminate TLS via an external reverse proxy (e.g. Nginx/Caddy/Traefik)
     ports:
-      - "${API_PORT:-3000}:3000"
+      - "127.0.0.1:${API_PORT:-3000}:3000"
     mem_limit: 320m
 
   web-customer:

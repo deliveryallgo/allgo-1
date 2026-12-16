@@ -159,29 +159,31 @@ export default function CustomerSupportScreen() {
             ) : null}
           </View>
           <View className="gap-2 rounded-3xl border border-border bg-surface p-4">
-            <Text className="text-base font-bold text-foreground">Contact us</Text>
+            <Text className="text-base font-bold text-foreground">Contact MERVHAT Support</Text>
             {data.config.chatUrl ? (
               <ListRow
                 title="Chat with support"
-                onPress={() => void Linking.openURL(data.config.chatUrl!)}
+                onPress={() => {
+                  const url = data.config.chatUrl;
+                  if (url && /^https?:\/\//i.test(url)) {
+                    void Linking.openURL(url);
+                  }
+                }}
               />
             ) : null}
-            {data.config.phone ? (
-              <ListRow
-                title={data.config.phone}
-                subtitle="Call support"
-                onPress={() => void Linking.openURL(`tel:${data.config.phone}`)}
-              />
-            ) : null}
+            <ListRow
+              title={data.config.phone || '+91 6383364683'}
+              subtitle="Call MERVHAT support"
+              onPress={() =>
+                void Linking.openURL(`tel:${(data.config.phone || '+916383364683').replace(/\s+/g, '')}`)
+              }
+            />
             {data.config.email ? (
               <ListRow
                 title={data.config.email}
                 subtitle="Email support"
                 onPress={() => void Linking.openURL(`mailto:${data.config.email}`)}
               />
-            ) : null}
-            {!data.config.phone && !data.config.email && !data.config.chatUrl ? (
-              <Text className="text-sm text-muted">No contact channels are configured.</Text>
             ) : null}
           </View>
           <View className="gap-2">

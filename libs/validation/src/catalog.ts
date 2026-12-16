@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { imageUrlSchema } from './auth';
 
 export const createCatalogItemSchema = z.object({
   storeId: z.string().uuid(),
@@ -6,6 +7,7 @@ export const createCatalogItemSchema = z.object({
   name: z.string().trim().min(2).max(160),
   description: z.string().trim().max(1500).optional(),
   itemType: z.enum(['food', 'grocery', 'product', 'home_food']),
+  imageUrl: imageUrlSchema,
   basePrice: z.number().nonnegative(),
   sku: z.string().trim().max(64).optional(),
   stockQuantity: z.number().int().min(0).default(100),

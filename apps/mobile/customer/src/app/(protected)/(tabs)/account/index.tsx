@@ -3,9 +3,11 @@ import { Alert, ScrollView, Text, View } from 'react-native';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { Button, Card, Input } from 'heroui-native';
+import type { MobileFileAsset } from '@org/app-core';
 import type { DeviceSessionSummary } from '@org/types';
 import {
   DeviceSessionsList,
+  FileUpload,
   MobileThemeSwitch,
   ProfileHeader,
   SettingsList,
@@ -22,6 +24,33 @@ export default function CustomerAccountScreen() {
   const [editName, setEditName] = useState(identity?.customerProfile?.displayName ?? '');
   const [editEmail, setEditEmail] = useState(identity?.customerProfile?.contactEmail ?? '');
   const [savingProfile, setSavingProfile] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+
+  const handleUploadAvatar = async (asset: MobileFileAsset) => {
+    setUploadingAvatar(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', {
+        uri: asset.uri,
+        name: asset.name,
+        type: asset.type,
+      } as unknown as Blob);
+      await mobileCustomerApi.request<{ url: string }>('/uploads/avatar', {
+        method: 'POST',
+        body: formData,
+      });
+      await refreshIdentity();
+      showToast({ title: 'Profile photo updated', tone: 'success' });
+    } catch (err) {
+      showToast({
+        title: 'Upload failed',
+        description: err instanceof Error ? err.message : 'Unable to upload profile photo',
+        tone: 'danger',
+      });
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
 
   useEffect(() => {
     if (identity?.customerProfile) {
@@ -51,12 +80,21 @@ export default function CustomerAccountScreen() {
       <ProfileHeader
         name={displayName}
         phone={phone}
+        avatarUri={null}
         verificationStatus={identity?.phoneNumberVerified ? 'approved' : 'pending'}
       />
 
       <Card className="rounded-3xl border border-border bg-surface p-4">
         <View className="gap-3">
           <Text className="text-sm font-semibold text-foreground">Edit Profile</Text>
+          <FileUpload
+            label="Profile Photo"
+            accept="image/jpeg"
+            maxSizeMb={5}
+            value={undefined}
+            isUploading={uploadingAvatar}
+            onUpload={(file) => handleUploadAvatar(file as MobileFileAsset)}
+          />
           <Input value={editName} onChangeText={setEditName} placeholder="Full name" />
           <Input
             value={editEmail}

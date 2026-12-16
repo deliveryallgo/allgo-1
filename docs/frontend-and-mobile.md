@@ -22,12 +22,13 @@ All 4 web apps use Next.js 16 App Router, `proxy.ts` cookie/session checks, RSC 
 
 ## 3. Mobile Applications (`apps/mobile/*` & `packages/ui/mobile`)
 
-- **Shared Mobile UI (`@org/ui-mobile`)**: Built with **HeroUI Native** (`^1.1.1`), **Uniwind** (`^1.14.0`), Tailwind CSS v4, and `oklch` light/dark theme tokens (`MobileProviders`, `MobileRootLayout`, `MobileThemeSwitch`, `MobileHomePage`, `useMobileStackScreenOptions`, `useMobileTabScreenOptions`).
+- **Shared Mobile UI (`@org/ui-mobile`)**: Built with **HeroUI Native** (`^1.1.1`), **Uniwind** (`^1.14.0`), Tailwind CSS v4, and `oklch` light/dark theme tokens (`MobileProviders`, `MobileRootLayout`, `MobileThemeSwitch`, `useMobileStackScreenOptions`, `useMobileTabScreenOptions`).
 - **Apps**:
-  - `mobile-customer` (`allgo-customer`): `(tabs)` (`home`, `explore`, `cart`, `account`), `(auth)` (`login`, `register`), `products/[productId]`, `checkout`.
-  - `mobile-merchant` (`allgo-merchant`): `(tabs)` (`dashboard`, `orders`, `products`, `store`, `account`), `(auth)` (`login`, `register`), `analytics`, `inventory`.
-  - `mobile-driver` (`allgo-driver`): `(tabs)` (`home`, `deliveries`, `map`, `earnings`, `profile`), `(auth)` (`login`, `register`), `delivery/[deliveryId]`.
-- **Status**: Navigation skeletons and Expo/Uniwind/EAS build configs (`tools/scripts/eas-build-*.mjs`) are in place; all screens currently render `MobileHomePage` placeholders without API or auth wiring.
+  - `mobile-customer` (`allgo-customer`): `(auth)` (`login`, `signup`, `verify-otp`, `session-expired`), `(protected)` (`register`, `(tabs)` [`index`, `account`, `cart`, `orders`, `profile`, `track`, `wallet`], `addresses`, `bundle`, `cart`, `checkout`, `content/[slug]`, `notifications`, `offers`, `orders/[orderId]`, `parcel`, `parcel/[id]`, `products/[productId]`, `rides`, `rides/[tripId]`, `search`, `services`, `stores`, `stores/[storeId]`, `support`, `support/tickets/[ticketId]`).
+  - `mobile-merchant` (`allgo-merchant`): `(auth)` (`login`, `signup`, `verify-otp`, `session-expired`), `(protected)` (`register`, `(tabs)` [`index`, `account`, `orders`, `products`, `store`], `analytics`, `content/[slug]`, `earnings`, `inventory`, `notifications`, `offers`, `orders/[orderId]`, `products/[productId]`, `support`, `support/tickets/[ticketId]`).
+  - `mobile-driver` (`allgo-driver`): `(auth)` (`login`, `signup`, `verify-otp`, `session-expired`), `(protected)` (`register`, `(tabs)` [`index`, `deliveries`, `earnings`, `map`, `profile`], `content/[slug]`, `delivery/[deliveryId]`, `notifications`, `performance`, `rides`, `support`, `support/tickets/[ticketId]`).
+- **Status**: All three apps have Expo/Uniwind/EAS build configs (`tools/scripts/eas-build-*.mjs`), `@org/auth` & `@org/api-client` session wiring (`_layout.tsx`, `store/session.tsx`), and implemented `(auth)` and `(protected)` route trees.
+- **OneGo Bundle & Service Boundaries (AG-03, AG-12)**: OneGo Bundles combine 2–3 Food or Grocery stores with 1 shared delivery fee; Parcel and Rides are separate workflows. Offer codes are intentionally unsupported on bundled orders (`offerSupported: false`, `400 Bad Request` if `offerCode` is supplied).
 
 ## 4. Testing, Linting & CI
 

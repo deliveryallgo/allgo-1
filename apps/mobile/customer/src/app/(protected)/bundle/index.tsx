@@ -342,6 +342,10 @@ export default function CustomerBundleCheckoutScreen() {
       }
     >
       <BrandHeader subtitle="BUNDLE FOOD + GROCERIES • 1 DELIVERY FEE" />
+      <Text className="text-xs text-muted">
+        Combine 2–3 Food or Grocery stores in one delivery. Offer codes are not supported on
+        bundles; Parcel &amp; Rides are booked separately.
+      </Text>
 
       <Text className="text-base font-bold text-foreground">
         Select 2–3 Stores with Active Carts ({activeCarts.length} ready)

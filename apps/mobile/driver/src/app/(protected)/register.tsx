@@ -45,6 +45,14 @@ export default function DriverRegisterScreen() {
   const [isLocating, setIsLocating] = useState(false);
   const [capabilities, setCapabilities] = useState<PartnerCapability[]>([PARTNER_CAPABILITIES.DELIVERY]);
   const [vehicle, setVehicle] = useState<Partial<VehicleFormValues>>({});
+  const [profilePhoto, setProfilePhoto] = useState<{ url: string | null; previewUri: string | null; uploading?: boolean }>({
+    url: null,
+    previewUri: null,
+  });
+  const [vehiclePhoto, setVehiclePhoto] = useState<{ url: string | null; previewUri: string | null; uploading?: boolean }>({
+    url: null,
+    previewUri: null,
+  });
 
   const [documents, setDocuments] = useState<
     Record<PartnerDocumentType, { url: string | null; previewUri: string | null; number: string; uploading?: boolean }>
@@ -188,9 +196,77 @@ export default function DriverRegisterScreen() {
     }
   };
 
+  const pickAndUploadPhoto = async (target: 'profile' | 'vehicle') => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      showToast({
+        title: 'Permission required',
+        description: `Allow photo library access to upload your ${target} photo.`,
+        tone: 'warning',
+      });
+      return;
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      quality: 0.85,
+    });
+
+    if (result.canceled || !result.assets?.[0]) {
+      return;
+    }
+
+    const asset = result.assets[0];
+    const setTarget = target === 'profile' ? setProfilePhoto : setVehiclePhoto;
+    setTarget((prev) => ({ ...prev, previewUri: asset.uri, uploading: true }));
+
+    try {
+      const apiBase = process.env['EXPO_PUBLIC_API_URL'] || (__DEV__ ? 'http://localhost:3000' : '');
+      const formData = new FormData();
+      formData.append('file', {
+        uri: asset.uri,
+        name: asset.fileName ?? `${target}-${Date.now()}.jpg`,
+        type: asset.mimeType ?? 'image/jpeg',
+      } as unknown as Blob);
+
+      const cookie = await mobileDriverAuthClient.getCookie();
+      const deviceId = await mobileDriverAuthClient.getDeviceId();
+      const headers: Record<string, string> = {};
+      if (cookie) headers['Cookie'] = cookie;
+      if (deviceId) headers['x-device-id'] = deviceId;
+
+      const response = await fetch(`${apiBase}/uploads/avatar`, {
+        method: 'POST',
+        headers,
+        body: formData,
+      });
+
+      if (!response.ok) {
+        throw new Error(`Upload failed (${response.status})`);
+      }
+
+      const data = (await response.json()) as { url?: string };
+      setTarget({ url: data.url ?? asset.uri, previewUri: asset.uri, uploading: false });
+      showToast({ title: `${target === 'profile' ? 'Profile' : 'Vehicle'} photo uploaded`, tone: 'success' });
+    } catch (err) {
+      setTarget((prev) => ({ ...prev, uploading: false }));
+      showToast({
+        title: 'Upload failed',
+        description: err instanceof Error ? err.message : 'Unable to upload photo',
+        tone: 'danger',
+      });
+    }
+  };
+
   const handleSubmitAll = async () => {
     if (!fullName.trim() || !city.trim()) {
       showToast({ title: 'Missing profile details', description: 'Enter your full name and city.', tone: 'warning' });
+      setCurrentStep(0);
+      return;
+    }
+    if (!profilePhoto.url) {
+      showToast({ title: 'Profile photo required', description: 'Upload your profile photo to continue.', tone: 'warning' });
       setCurrentStep(0);
       return;
     }
@@ -199,8 +275,18 @@ export default function DriverRegisterScreen() {
       setCurrentStep(1);
       return;
     }
-    if (!documents.driving_license.url) {
-      showToast({ title: 'Missing license', description: 'Upload your driving license to continue.', tone: 'warning' });
+    if (!vehiclePhoto.url) {
+      showToast({ title: 'Vehicle photo required', description: 'Upload a photo of your vehicle to continue.', tone: 'warning' });
+      setCurrentStep(1);
+      return;
+    }
+    if (!documents.driving_license.url || !documents.national_id.url || !documents.police_clearance.url) {
+      showToast({
+        title: 'Verification documents required',
+        description: 'Upload your driving license, national ID, and police clearance to continue.',
+        tone: 'warning',
+      });
+      setCurrentStep(2);
       return;
     }
 
@@ -446,18 +532,66 @@ export default function DriverRegisterScreen() {
                 })}
               </View>
             </View>
+            <View className="gap-2 rounded-lg border border-border bg-surface p-3">
+              <Text className="text-sm font-medium text-foreground">Profile Photo (Required)</Text>
+              {profilePhoto.previewUri ? (
+                <Image
+                  source={{ uri: profilePhoto.previewUri }}
+                  className="h-32 w-full rounded-lg bg-background"
+                  resizeMode="cover"
+                />
+              ) : null}
+              <PressableFeedback
+                isDisabled={profilePhoto.uploading}
+                onPress={() => void pickAndUploadPhoto('profile')}
+                className="items-center rounded-lg border border-accent bg-accent/10 px-3 py-2"
+              >
+                <Text className="text-xs font-semibold text-accent">
+                  {profilePhoto.uploading
+                    ? 'Uploading...'
+                    : profilePhoto.url
+                      ? 'Profile Photo Uploaded (Tap to Replace)'
+                      : 'Upload Profile Photo'}
+                </Text>
+              </PressableFeedback>
+            </View>
           </View>
         )}
 
         {currentStep === 1 && (
-          <VehicleForm
-            initialValues={vehicle}
-            isSubmitting={isSubmitting}
-            onSubmit={(values) => {
-              setVehicle(values);
-              setCurrentStep(2);
-            }}
-          />
+          <View className="gap-4">
+            <VehicleForm
+              initialValues={vehicle}
+              isSubmitting={isSubmitting}
+              onSubmit={(values) => {
+                setVehicle(values);
+                setCurrentStep(2);
+              }}
+            />
+            <View className="gap-2 rounded-lg border border-border bg-surface p-3">
+              <Text className="text-sm font-medium text-foreground">Vehicle Photo (Required)</Text>
+              {vehiclePhoto.previewUri ? (
+                <Image
+                  source={{ uri: vehiclePhoto.previewUri }}
+                  className="h-32 w-full rounded-lg bg-background"
+                  resizeMode="cover"
+                />
+              ) : null}
+              <PressableFeedback
+                isDisabled={vehiclePhoto.uploading}
+                onPress={() => void pickAndUploadPhoto('vehicle')}
+                className="items-center rounded-lg border border-accent bg-accent/10 px-3 py-2"
+              >
+                <Text className="text-xs font-semibold text-accent">
+                  {vehiclePhoto.uploading
+                    ? 'Uploading...'
+                    : vehiclePhoto.url
+                      ? 'Vehicle Photo Uploaded (Tap to Replace)'
+                      : 'Upload Vehicle Photo'}
+                </Text>
+              </PressableFeedback>
+            </View>
+          </View>
         )}
 
         {currentStep === 2 && (
@@ -465,8 +599,8 @@ export default function DriverRegisterScreen() {
             {(
               [
                 { type: 'driving_license', label: 'Driver License (Required)' },
-                { type: 'national_id', label: 'National ID (Optional)' },
-                { type: 'police_clearance', label: 'Police Clearance (Optional)' },
+                { type: 'national_id', label: 'National ID (Required)' },
+                { type: 'police_clearance', label: 'Police Clearance (Required)' },
               ] as const
             ).map(({ type, label }) => {
               const doc = documents[type];

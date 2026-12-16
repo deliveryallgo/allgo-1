@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 const mobileUiRequire = createRequire(resolve(process.cwd(), 'packages/ui/mobile/package.json'));
 const mockTarget = (specifier: string, factory: () => unknown) => {
   const resolved = mobileUiRequire.resolve(specifier);
+  vi.doMock(specifier, factory);
   vi.doMock(resolved, factory);
   vi.doMock(pathToFileURL(resolved).href, factory);
 };
@@ -15,9 +16,38 @@ mockTarget('react-native', () => ({
 }));
 mockTarget('react-native-svg', () => ({
   default: () => null,
+  Svg: () => null,
+  Path: () => null,
   Circle: () => null,
   Rect: () => null,
+  Ellipse: () => null,
+  G: () => null,
+  Line: () => null,
+  Polygon: () => null,
+  Polyline: () => null,
 }));
+mockTarget('@hugeicons/react-native', () => ({
+  HugeiconsIcon: () => null,
+}));
+mockTarget('react-native-keyboard-controller', () => ({
+  KeyboardAwareScrollView: () => null,
+  useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }),
+}));
+mockTarget('react-native-reanimated', () => ({
+  default: { View: () => null },
+  FadeInDown: { duration: () => ({ delay: () => ({}) }) },
+  interpolate: () => 0,
+  useAnimatedStyle: () => ({}),
+}));
+mockTarget('uniwind', () => ({
+  useUniwind: () => ({ theme: 'light' }),
+}));
+const authScreenLayoutPath = resolve(
+  process.cwd(),
+  'packages/ui/mobile/src/components/auth/auth-screen-layout.tsx',
+);
+vi.doMock(authScreenLayoutPath, () => ({ AuthScreenLayout: () => null }));
+vi.doMock(pathToFileURL(authScreenLayoutPath).href, () => ({ AuthScreenLayout: () => null }));
 mockTarget('expo-router', () => ({
   router: { push: vi.fn(), replace: vi.fn(), back: vi.fn() },
 }));
@@ -72,7 +102,7 @@ const { getResendLabel, RESEND_COOLDOWN_SECONDS } =
 
 describe('mobile auth UI helpers', () => {
   it('sanitizePhone strips non-digits and caps at 10 digits', () => {
-    expect(sanitizePhone('+91 98765-43210')).toBe('9198765432');
+    expect(sanitizePhone('+91 98765-43210')).toBe('9876543210');
     expect(sanitizePhone('98765 43210')).toBe('9876543210');
     expect(sanitizePhone('abc123def456')).toBe('123456');
   });

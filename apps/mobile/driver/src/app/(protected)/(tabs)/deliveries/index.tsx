@@ -5,16 +5,29 @@ import { Button, Card } from 'heroui-native';
 import type { DeliveryJobSummary } from '@org/types';
 import { AppEmptyState, DeliveryJobCard, SearchBar, SegmentedControl, useLivePolling, useToast } from '@org/ui-mobile';
 import { mobileDriverApi } from '../../../../lib/auth';
+import { useSession } from '../../../../store/session';
 
 type DeliveryTab = 'all' | 'active' | 'available';
+type LoadState = 'loading' | 'ready' | 'error' | 'unauthorized';
+
+function isUnauthorizedError(err: unknown): boolean {
+  if (typeof err === 'object' && err !== null && 'status' in err) {
+    const status = (err as { status?: unknown }).status;
+    if (status === 401 || status === 403) return true;
+  }
+  const message = err instanceof Error ? err.message.toLowerCase() : '';
+  return message.includes('401') || message.includes('403') || message.includes('unauthorized');
+}
 
 export default function DriverDeliveriesScreen() {
   const { showToast } = useToast();
+  const { identity } = useSession();
+  const isOnline = Boolean((identity?.mobilityPartner as { isOnline?: boolean } | null)?.isOnline);
   const [activeJobs, setActiveJobs] = useState<DeliveryJobSummary[]>([]);
   const [jobs, setJobs] = useState<DeliveryJobSummary[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTab, setSelectedTab] = useState<DeliveryTab>('all');
-  const [loading, setLoading] = useState(true);
+  const [loadState, setLoadState] = useState<LoadState>('loading');
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -22,35 +35,53 @@ export default function DriverDeliveriesScreen() {
     try {
       setLoadError(null);
       const [activeList, availableList] = await Promise.all([
-        mobileDriverApi
-          .request<DeliveryJobSummary[]>('/partners/deliveries/active')
-          .catch(() => []),
-        mobileDriverApi.request<DeliveryJobSummary[]>('/partners/deliveries/available'),
+        mobileDriverApi.request<DeliveryJobSummary[]>('/partners/deliveries/active'),
+        isOnline
+          ? mobileDriverApi.request<DeliveryJobSummary[]>('/partners/deliveries/available')
+          : Promise.resolve([]),
       ]);
       setActiveJobs(activeList);
       setJobs(availableList);
+      setLoadState('ready');
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to fetch deliveries';
       setLoadError(message);
+      setLoadState(isUnauthorizedError(err) ? 'unauthorized' : 'error');
       showToast({
-        title: 'Failed to load deliveries',
+        title: isUnauthorizedError(err) ? 'Session expired' : 'Failed to load deliveries',
         description: message,
         tone: 'danger',
       });
     }
-  }, [showToast]);
+  }, [isOnline, showToast]);
 
   useEffect(() => {
-    setLoading(true);
-    void loadDeliveries().finally(() => setLoading(false));
+    setLoadState('loading');
+    void loadDeliveries();
   }, [loadDeliveries]);
 
-  useLivePolling(loadDeliveries, 10_000, true);
+  useLivePolling(loadDeliveries, 10_000, loadState !== 'unauthorized');
 
-  if (loading) {
+  if (loadState === 'loading') {
     return (
       <View className="flex-1 items-center justify-center bg-background">
         <ActivityIndicator size="large" />
+      </View>
+    );
+  }
+
+  if (loadState === 'unauthorized') {
+    return (
+      <View className="flex-1 justify-center bg-background p-4">
+        <AppEmptyState
+          title="Unauthorized access"
+          description={loadError ?? 'Your driver session is no longer valid. Please sign in again.'}
+          action={
+            <Button onPress={() => router.replace('/(auth)/login')}>
+              <Button.Label>Sign In</Button.Label>
+            </Button>
+          }
+        />
       </View>
     );
   }
@@ -100,15 +131,15 @@ export default function DriverDeliveriesScreen() {
         onChange={setSelectedTab}
       />
 
-      {loadError ? (
+      {loadState === 'error' && loadError ? (
         <AppEmptyState
           title="Unable to load deliveries"
           description={loadError}
           action={
             <Button
               onPress={() => {
-                setLoading(true);
-                void loadDeliveries().finally(() => setLoading(false));
+                setLoadState('loading');
+                void loadDeliveries();
               }}
             >
               <Button.Label>Retry</Button.Label>

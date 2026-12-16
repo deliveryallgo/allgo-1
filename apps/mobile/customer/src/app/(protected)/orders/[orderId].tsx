@@ -100,7 +100,9 @@ export default function OrderDetailScreen() {
     if (!orderId) return;
     setLoadError(null);
     try {
-      const found = await mobileCustomerApi.request<OrderDetail>(`/orders/${orderId}`);
+      const found = await mobileCustomerApi.request<OrderDetail>(
+        `/orders/${encodeURIComponent(orderId)}`,
+      );
       setOrder(found);
 
       if (found?.status === 'delivered' && found.deliveryJobId) {

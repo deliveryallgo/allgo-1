@@ -60,6 +60,13 @@ export class MerchantsService {
     identity: AuthenticatedIdentity,
     body: z.infer<typeof merchantOnboardingSchema>,
   ) {
+    if (!body.imageUrl?.trim() || !body.coverImageUrl?.trim()) {
+      throw new BadRequestException(
+        'Shop profile image (imageUrl) and cover image (coverImageUrl) are required',
+      );
+    }
+    const imageUrl = body.imageUrl.trim();
+    const coverImageUrl = body.coverImageUrl.trim();
     const db = getDb();
     return db.transaction(async (tx) => {
       const slugBase = slugify(body.businessName) || 'merchant';
@@ -90,6 +97,8 @@ export class MerchantsService {
             name: body.businessName,
             slug: `${slugify(body.businessName)}-brand-${Date.now().toString(36)}`,
             description: body.description ?? null,
+            logoUrl: imageUrl,
+            coverImageUrl,
           })
           .returning();
         brand = createdBrand;
@@ -103,6 +112,7 @@ export class MerchantsService {
           name: body.storeName,
           slug: `${slugify(body.storeName)}-${Date.now().toString(36)}`,
           description: body.description ?? null,
+          coverImageUrl,
           phone: identity.phoneNumber,
           serviceRadiusKm: body.serviceRadiusKm,
           verificationStatus: 'pending',
@@ -205,6 +215,11 @@ export class MerchantsService {
     merchantId: string,
     body: z.infer<typeof createStoreSchema>,
   ) {
+    if (!body.imageUrl?.trim() || !body.coverImageUrl?.trim()) {
+      throw new BadRequestException(
+        'Shop profile image (imageUrl) and cover image (coverImageUrl) are required',
+      );
+    }
     assertMerchantAccess(identity, merchantId, 'store:create', {
       brandId: body.brandId ?? null,
     });
@@ -218,6 +233,7 @@ export class MerchantsService {
           name: body.name,
           slug: `${slugify(body.name)}-${Date.now().toString(36)}`,
           description: body.description ?? null,
+          coverImageUrl: body.coverImageUrl.trim(),
           phone: body.phone ?? null,
           serviceRadiusKm: body.serviceRadiusKm,
           preparationTimeMinutes: body.preparationTimeMinutes,

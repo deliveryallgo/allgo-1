@@ -11,6 +11,7 @@ const optionalNestLazyImports = new Set([
 ]);
 
 module.exports = {
+  ignoreWarnings: [/Failed to parse source map/],
   output: {
     path: join(__dirname, 'dist'),
     clean: true,

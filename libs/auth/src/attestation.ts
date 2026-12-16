@@ -42,12 +42,7 @@ export async function verifyMobileAttestation(
     return { ok: true };
   }
 
-  // Browser-originated requests from trusted web origins are gated by CORS + trustedOrigins.
-  const origin = headers?.get('origin');
   const platform = (headers?.get('x-app-platform') ?? '').toLowerCase();
-  if (origin && platform !== 'ios' && platform !== 'android') {
-    return { ok: true };
-  }
 
   const attestationToken = headers?.get('x-app-attestation')?.trim() ?? '';
   if (!attestationToken) {
@@ -100,22 +95,12 @@ export async function verifyMobileAttestation(
     if (!env.APPLE_APP_ATTEST_TEAM_ID || allowedBundles.size === 0) {
       return { ok: false, reason: 'iOS App Attest verification is not configured.' };
     }
-    try {
-      const decoded = JSON.parse(
-        Buffer.from(attestationToken, 'base64url').toString('utf8'),
-      ) as { teamId?: string; bundleId?: string; attestation?: string };
-      if (
-        decoded.teamId !== env.APPLE_APP_ATTEST_TEAM_ID ||
-        !decoded.bundleId ||
-        !allowedBundles.has(decoded.bundleId) ||
-        !decoded.attestation
-      ) {
-        return { ok: false, reason: 'Invalid iOS App Attest payload.' };
-      }
-      return { ok: true };
-    } catch {
-      return { ok: false, reason: 'Malformed iOS App Attest token.' };
-    }
+    // Fail closed: raw base64 JSON payloads are forgeable without Apple App Attest
+    // CBOR/X.509 certificate chain and challenge signature verification.
+    return {
+      ok: false,
+      reason: 'iOS App Attest cryptographic verification is required and not yet enabled.',
+    };
   }
 
   return { ok: false, reason: 'Unsupported mobile attestation platform.' };

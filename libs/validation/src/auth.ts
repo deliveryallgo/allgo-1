@@ -1,6 +1,16 @@
 import { z } from 'zod';
 import { APP_IDS, PLATFORM_ROLES } from '@org/constants';
 
+export const imageUrlSchema = z
+  .string()
+  .trim()
+  .min(1, 'Image URL or path is required')
+  .max(2048)
+  .refine(
+    (val) => val.startsWith('/') || /^https?:\/\/.+/i.test(val),
+    'Image must be a valid http(s) URL or relative path',
+  );
+
 export const phoneNumberSchema = z
   .string()
   .trim()
@@ -47,6 +57,7 @@ export const acceptInvitationSchema = z.object({
 
 export const customerOnboardingSchema = z.object({
   displayName: z.string().trim().min(2).max(120),
+  avatarUrl: imageUrlSchema,
   contactEmail: z.string().trim().email().optional().or(z.literal('')),
   defaultAddress: z
     .object({

@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { getAuthServer } from '@org/auth';
 import { buildCorsConfig, getServerEnv } from '@org/env';
 import { toNodeHandler } from 'better-auth/node';
@@ -15,9 +16,11 @@ async function bootstrap() {
   const env = getServerEnv();
   const corsConfig = buildCorsConfig(env);
 
-  const app = await NestFactory.create(AppModule, {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     bodyParser: false,
   });
+
+  app.set('trust proxy', 1);
 
   app.use(helmet());
 
@@ -30,6 +33,17 @@ async function bootstrap() {
 
   const authHandler = toNodeHandler(getAuthServer());
   app.use((req: Request, res: Response, next: NextFunction) => {
+    const normalizedPath = (req.path || req.url.split('?')[0] || '').replace(/\/+/g, '/');
+    if (normalizedPath === '/api/auth/admin' || normalizedPath.startsWith('/api/auth/admin/')) {
+      res.status(403).json({
+        success: false,
+        error: {
+          code: 'FORBIDDEN',
+          message: 'Better Auth admin endpoints are disabled. Use the Admin API instead.',
+        },
+      });
+      return;
+    }
     if (req.url.startsWith('/api/auth')) {
       Promise.resolve(authHandler(req, res)).catch((err: unknown) => {
         Logger.error('Auth handler failed', err instanceof Error ? err.stack : String(err));

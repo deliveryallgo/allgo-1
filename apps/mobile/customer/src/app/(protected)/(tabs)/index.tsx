@@ -15,6 +15,7 @@ import { Button, Card, PressableFeedback, Typography } from 'heroui-native';
 import type { NearbyStoreResult, OrderSummary } from '@org/types';
 import {
   AppEmptyState,
+  BundlePromoBanner,
   CartFloatingBar,
   OrderCard,
   SkeletonCard,
@@ -367,6 +368,41 @@ export default function CustomerHomeScreen() {
           ) : null}
         </View>
 
+        <BundlePromoBanner
+          badgeLabel="ONEGO MULTI-STORE BUNDLE • 1 FEE"
+          title="Bundle Food & Grocery Stores"
+          description="Combine 2–3 nearby Food or Grocery stores into one delivery with 1 shared fee. Parcel & Rides are booked separately."
+          ctaLabel="Build OneGo Bundle →"
+          onPress={() => router.push('/bundle')}
+        />
+
+        <PressableFeedback
+          onPress={() => router.push('/laundry' as never)}
+          accessibilityRole="button"
+          accessibilityLabel="MERVHAT Laundry Service"
+          className="flex-row items-center justify-between gap-3 rounded-3xl border border-border bg-surface p-4"
+        >
+          <View className="flex-1 gap-1">
+            <Typography className="text-xs font-bold uppercase text-accent">
+              MERVHAT Laundry
+            </Typography>
+            <Typography className="text-base font-bold text-foreground">
+              Wash, Iron &amp; Dry Clean
+            </Typography>
+            <Typography className="text-xs text-muted">
+              Schedule doorstep pickup &amp; delivery from nearby laundry shops.
+            </Typography>
+          </View>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="rounded-full"
+            onPress={() => router.push('/laundry' as never)}
+          >
+            <Button.Label>Book →</Button.Label>
+          </Button>
+        </PressableFeedback>
+
         {recentOrders.length > 0 ? (
           <View className="gap-2">
             <View className="flex-row items-center justify-between">
@@ -382,11 +418,12 @@ export default function CustomerHomeScreen() {
             </View>
             <View className="gap-3">
               {recentOrders.map((order) => (
-                <OrderCard
+                <PressableFeedback
                   key={order.id}
-                  order={order}
                   onPress={() => router.push(`/orders/${order.id}`)}
-                />
+                >
+                  <OrderCard order={order} />
+                </PressableFeedback>
               ))}
             </View>
           </View>

@@ -156,7 +156,7 @@ test('verifyMobileAttestation enforces token when required and allows disabled m
   );
   assert.equal(missingToken.ok, false);
 
-  const validIosPayload = Buffer.from(
+  const forgedIosPayload = Buffer.from(
     JSON.stringify({
       teamId: 'TEAM123',
       bundleId: 'com.allgodelivery.mobilecustomer',
@@ -165,11 +165,11 @@ test('verifyMobileAttestation enforces token when required and allows disabled m
     'utf8',
   ).toString('base64url');
 
-  const validIos = await verifyMobileAttestation(
+  const forgedIos = await verifyMobileAttestation(
     new Headers({
       'x-app-id': 'customer',
       'x-app-platform': 'ios',
-      'x-app-attestation': validIosPayload,
+      'x-app-attestation': forgedIosPayload,
     }),
     {
       MOBILE_ATTESTATION_REQUIRED: true,
@@ -179,7 +179,7 @@ test('verifyMobileAttestation enforces token when required and allows disabled m
       GOOGLE_PLAY_INTEGRITY_API_KEY: '',
     },
   );
-  assert.equal(validIos.ok, true);
+  assert.equal(forgedIos.ok, false);
 });
 
 test('resolveSessionDeviceMetadata identifies mobile iOS and Android sessions instead of Browser Session', () => {

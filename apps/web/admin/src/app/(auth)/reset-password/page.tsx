@@ -62,7 +62,7 @@ function AdminResetPasswordContent() {
       <Card.Header className="flex flex-col gap-1 pb-2">
         <Card.Title className="text-xl font-semibold tracking-tight">Set new password</Card.Title>
         <Card.Description className="text-sm text-muted">
-          Choose a strong new password for your AllGo QAdmin account.
+          Choose a strong new password for your MERVHAT Admin account.
         </Card.Description>
       </Card.Header>
       <Card.Content>

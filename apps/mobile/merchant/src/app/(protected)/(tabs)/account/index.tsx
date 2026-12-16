@@ -70,6 +70,11 @@ export default function MerchantAccountScreen() {
             onPress: () => router.push('/inventory'),
           },
           {
+            title: 'Laundry Services',
+            subtitle: 'Manage wash, ironing & bookings',
+            onPress: () => router.push('/laundry' as never),
+          },
+          {
             title: 'Earnings',
             subtitle: 'Payouts and settlement history',
             onPress: () => router.push('/earnings' as never),
@@ -81,7 +86,7 @@ export default function MerchantAccountScreen() {
           },
           {
             title: 'Help & Support',
-            subtitle: 'FAQs, contact, and support tickets',
+            subtitle: 'FAQs, +91 6383364683, and support tickets',
             onPress: () => router.push('/support' as never),
           },
         ]}
@@ -136,7 +141,7 @@ export default function MerchantAccountScreen() {
       />
 
       <Text className="pb-4 text-center text-xs text-muted">
-        Version {Constants.expoConfig?.version ?? '1.0.0'}
+        MERVHAT Merchant · Version {Constants.expoConfig?.version ?? '1.0.0'}
       </Text>
     </ScrollView>
   );

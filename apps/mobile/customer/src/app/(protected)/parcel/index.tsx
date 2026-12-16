@@ -3,10 +3,12 @@ import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from
 import { router } from 'expo-router';
 import { Button, Card, Input, PressableFeedback } from 'heroui-native';
 import { PARCEL_SIZES, type ParcelSize } from '@org/constants';
+import type { MobileFileAsset } from '@org/app-core';
 import {
   AppEmptyState,
   BrandHeader,
   DriverInfoCard,
+  FileUpload,
   SegmentedControl,
   detectCurrentLocation,
   mobileAppName,
@@ -62,6 +64,8 @@ export default function CustomerParcelScreen() {
   const [recipientName, setRecipientName] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
   const [packageDescription, setPackageDescription] = useState('');
+  const [parcelImageUrl, setParcelImageUrl] = useState<string | undefined>(undefined);
+  const [uploadingParcelImage, setUploadingParcelImage] = useState(false);
   const [packageSize, setPackageSize] = useState<ParcelSize>(PARCEL_SIZES.SMALL);
   const [paymentMethod, setPaymentMethod] = useState<'online' | 'cod'>('online');
   const [estimate, setEstimate] = useState<ParcelEstimateResponse | null>(null);
@@ -182,7 +186,40 @@ export default function CustomerParcelScreen() {
     }
   };
 
+  const handleUploadParcelImage = async (asset: MobileFileAsset) => {
+    setUploadingParcelImage(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', {
+        uri: asset.uri,
+        name: asset.name,
+        type: asset.type || 'image/jpeg',
+      } as unknown as Blob);
+      const uploaded = await mobileCustomerApi.request<{ url: string }>('/uploads/parcel', {
+        method: 'POST',
+        body: formData,
+      });
+      setParcelImageUrl(uploaded.url);
+    } catch (err) {
+      showToast({
+        title: 'Upload failed',
+        description: err instanceof Error ? err.message : 'Unable to upload parcel photo.',
+        tone: 'danger',
+      });
+    } finally {
+      setUploadingParcelImage(false);
+    }
+  };
+
   const handleRequestParcel = async () => {
+    if (!parcelImageUrl) {
+      showToast({
+        title: 'Parcel photo required',
+        description: 'Please upload a photo of the parcel before requesting pickup.',
+        tone: 'warning',
+      });
+      return;
+    }
     if (
       !pickupAddress.trim() ||
       !dropoffAddress.trim() ||
@@ -380,6 +417,15 @@ export default function CustomerParcelScreen() {
             value={packageDescription}
             onChangeText={setPackageDescription}
             placeholder="Package note (e.g. Keys, Documents, Fragile)"
+          />
+
+          <FileUpload
+            label="Parcel Photo *"
+            accept="image/jpeg"
+            maxSizeMb={5}
+            value={parcelImageUrl}
+            isUploading={uploadingParcelImage}
+            onUpload={(file) => handleUploadParcelImage(file as MobileFileAsset)}
           />
 
           <View className="flex-row flex-wrap gap-2 pt-1">

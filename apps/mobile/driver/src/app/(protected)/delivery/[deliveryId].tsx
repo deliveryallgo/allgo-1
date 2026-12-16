@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Platform, RefreshControl, ScrollView, Text, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { PressableFeedback } from 'heroui-native';
+import { Button, PressableFeedback } from 'heroui-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
+  AppEmptyState,
   BrandHeader,
   BundleDeliveryCard,
   DeliveryActionBar,
@@ -37,12 +38,30 @@ interface DeliveryStopItem {
   longitude?: number | string | null;
 }
 
+type DeliveryLoadState = 'loading' | 'ready' | 'error' | 'unauthorized' | 'not_found';
+
+function getErrorStatus(err: unknown): number | undefined {
+  if (typeof err === 'object' && err !== null && 'status' in err) {
+    const status = (err as { status?: unknown }).status;
+    if (typeof status === 'number') return status;
+  }
+  return undefined;
+}
+
+function isUnauthorizedError(err: unknown): boolean {
+  const status = getErrorStatus(err);
+  if (status === 401 || status === 403) return true;
+  const message = err instanceof Error ? err.message.toLowerCase() : '';
+  return message.includes('401') || message.includes('403') || message.includes('unauthorized');
+}
+
 export default function DeliveryDetailScreen() {
   const { deliveryId } = useLocalSearchParams<{ deliveryId: string }>();
   const { showToast } = useToast();
   const [job, setJob] = useState<DeliveryJobDetail | null>(null);
   const [stops, setStops] = useState<DeliveryStopItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loadState, setLoadState] = useState<DeliveryLoadState>('loading');
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [podPhotoUri, setPodPhotoUri] = useState<string | null>(null);
@@ -50,32 +69,52 @@ export default function DeliveryDetailScreen() {
   const [uploadingPod, setUploadingPod] = useState(false);
 
   const loadDelivery = useCallback(async () => {
-    if (!deliveryId) return;
+    if (!deliveryId) {
+      setJob(null);
+      setStops([]);
+      setLoadError('Missing delivery ID.');
+      setLoadState('not_found');
+      return;
+    }
     try {
-      const [activeJobs, stopList] = await Promise.all([
-        mobileDriverApi.request<DeliveryJobDetail[]>('/partners/deliveries/active').catch(() => []),
-        mobileDriverApi
-          .request<DeliveryStopItem[]>(`/partners/deliveries/${deliveryId}/stops`)
-          .catch(() => []),
-      ]);
+      setLoadError(null);
+      const activeJobs = await mobileDriverApi.request<DeliveryJobDetail[]>('/partners/deliveries/active');
       const found = activeJobs.find((j) => j.id === deliveryId) ?? null;
+      if (!found) {
+        setJob(null);
+        setStops([]);
+        setLoadState('not_found');
+        return;
+      }
+
+      const stopList = await mobileDriverApi
+        .request<DeliveryStopItem[]>(`/partners/deliveries/${deliveryId}/stops`)
+        .catch((err: unknown) => {
+          if (getErrorStatus(err) === 404) return [];
+          throw err;
+        });
+
       setJob(found);
       setStops(stopList);
+      setLoadState('ready');
     } catch (err) {
+      const message = err instanceof Error ? err.message : 'Please try again';
+      setLoadError(message);
+      setLoadState(isUnauthorizedError(err) ? 'unauthorized' : 'error');
       showToast({
-        title: 'Unable to load delivery',
-        description: err instanceof Error ? err.message : 'Please try again',
+        title: isUnauthorizedError(err) ? 'Session expired' : 'Unable to load delivery',
+        description: message,
         tone: 'danger',
       });
     }
   }, [deliveryId, showToast]);
 
   useEffect(() => {
-    setLoading(true);
-    void loadDelivery().finally(() => setLoading(false));
+    setLoadState('loading');
+    void loadDelivery();
   }, [loadDelivery]);
 
-  useLivePolling(loadDelivery, 10_000, Boolean(deliveryId));
+  useLivePolling(loadDelivery, 10_000, Boolean(deliveryId) && loadState !== 'unauthorized');
 
   const openMaps = (destination: { latitude: number; longitude: number }) => {
     const coords = `${destination.latitude},${destination.longitude}`;
@@ -114,6 +153,11 @@ export default function DeliveryDetailScreen() {
 
     if (result.canceled || !result.assets?.[0]) return;
 
+    if (!deliveryId) {
+      showToast({ title: 'Missing delivery ID', tone: 'danger' });
+      return;
+    }
+
     const asset = result.assets[0];
     setPodPhotoUri(asset.uri);
     setUploadingPod(true);
@@ -121,9 +165,10 @@ export default function DeliveryDetailScreen() {
     try {
       const apiBase = process.env['EXPO_PUBLIC_API_URL'] || (__DEV__ ? 'http://localhost:3000' : '');
       const formData = new FormData();
+      formData.append('deliveryId', deliveryId);
       formData.append('file', {
         uri: asset.uri,
-        name: asset.fileName ?? `pod-${deliveryId ?? 'delivery'}-${Date.now()}.jpg`,
+        name: asset.fileName ?? `pod-${deliveryId}-${Date.now()}.jpg`,
         type: asset.mimeType ?? 'image/jpeg',
       } as unknown as Blob);
 
@@ -133,7 +178,7 @@ export default function DeliveryDetailScreen() {
       if (cookie) headers['Cookie'] = cookie;
       if (deviceId) headers['x-device-id'] = deviceId;
 
-      const response = await fetch(`${apiBase}/uploads/avatar`, {
+      const response = await fetch(`${apiBase}/uploads/delivery-proof`, {
         method: 'POST',
         headers,
         body: formData,
@@ -157,10 +202,74 @@ export default function DeliveryDetailScreen() {
     }
   };
 
-  if (loading) {
+  if (loadState === 'loading') {
     return (
       <View className="flex-1 items-center justify-center bg-background">
         <ActivityIndicator size="large" />
+      </View>
+    );
+  }
+
+  if (loadState === 'unauthorized') {
+    return (
+      <View className="flex-1 justify-center bg-background p-4">
+        <AppEmptyState
+          title="Unauthorized access"
+          description={loadError ?? 'Your driver session is no longer valid. Please sign in again.'}
+          action={
+            <Button onPress={() => router.replace('/(auth)/login')}>
+              <Button.Label>Sign In</Button.Label>
+            </Button>
+          }
+        />
+      </View>
+    );
+  }
+
+  if (loadState === 'error') {
+    return (
+      <View className="flex-1 justify-center bg-background p-4">
+        <AppEmptyState
+          title="Unable to load delivery"
+          description={loadError ?? 'A network or server error occurred.'}
+          action={
+            <Button
+              onPress={() => {
+                setLoadState('loading');
+                void loadDelivery();
+              }}
+            >
+              <Button.Label>Retry</Button.Label>
+            </Button>
+          }
+        />
+      </View>
+    );
+  }
+
+  if (loadState === 'not_found' || !job) {
+    return (
+      <View className="flex-1 justify-center bg-background p-4">
+        <AppEmptyState
+          title="Delivery not found"
+          description="This delivery may have been completed, reassigned, or does not exist."
+          action={
+            <View className="flex-row gap-3">
+              <Button
+                variant="secondary"
+                onPress={() => {
+                  setLoadState('loading');
+                  void loadDelivery();
+                }}
+              >
+                <Button.Label>Retry</Button.Label>
+              </Button>
+              <Button onPress={() => router.replace('/(protected)/(tabs)/deliveries')}>
+                <Button.Label>Back to Deliveries</Button.Label>
+              </Button>
+            </View>
+          }
+        />
       </View>
     );
   }

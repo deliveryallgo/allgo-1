@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
-import { Button, Card, Input, Spinner, Typography } from 'heroui-native';
+import { Button, Card, Chip, Input, Spinner, Typography } from 'heroui-native';
 import { ORDER_STATUSES, type OrderStatus } from '@org/constants';
 import type { OrderSummary } from '@org/types';
 import {
@@ -31,6 +31,14 @@ interface OrderDetailResponse extends OrderSummary {
   customerPhone?: string | null;
   deliveryAddress?: string | null;
   notes?: string | null;
+  bundleId?: string | null;
+  bundleStopIndex?: number | null;
+  bundleTotalStops?: number | null;
+  bundle?: {
+    id: string;
+    bundleNumber?: string | null;
+    status?: string | null;
+  } | null;
 }
 
 const REJECTION_REASONS = [
@@ -56,7 +64,9 @@ export default function MerchantOrderDetailScreen() {
     if (!orderId) return;
     setLoadError(null);
     try {
-      const data = await mobileMerchantApi.request<OrderDetailResponse>(`/orders/${orderId}`);
+      const data = await mobileMerchantApi.request<OrderDetailResponse>(
+        `/orders/${encodeURIComponent(orderId)}`,
+      );
       setOrder(data);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to load order details');
@@ -182,6 +192,31 @@ export default function MerchantOrderDetailScreen() {
         }
       >
         <OrderDetailHeader order={order} />
+
+        {order.bundleId ? (
+          <Card variant="secondary" className="gap-2 rounded-3xl border border-accent/30 p-4">
+            <View className="flex-row items-center justify-between gap-2">
+              <Chip size="sm" variant="secondary" color="accent">
+                <Chip.Label>OneGo Bundle Child Order</Chip.Label>
+              </Chip>
+              {typeof order.bundleStopIndex === 'number' ? (
+                <Text className="text-xs font-semibold text-foreground">
+                  Stop {order.bundleStopIndex + 1}
+                  {typeof order.bundleTotalStops === 'number'
+                    ? ` of ${order.bundleTotalStops}`
+                    : ''}
+                </Text>
+              ) : null}
+            </View>
+            <Text className="text-xs text-muted">
+              Bundle Ref: {order.bundle?.bundleNumber ? `#${order.bundle.bundleNumber}` : order.bundleId}
+              {order.bundle?.status ? ` • ${order.bundle.status.replaceAll('_', ' ')}` : ''}
+            </Text>
+            <Text className="text-xs text-muted">
+              This order is part of a multi-store OneGo Bundle. Fulfill and mark ready for pickup as usual.
+            </Text>
+          </Card>
+        ) : null}
 
         <OrderActionBar
           status={order.status}

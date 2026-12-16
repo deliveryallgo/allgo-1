@@ -414,6 +414,8 @@ describe('Environment, CORS, Payments & Validation', () => {
         ownerName: 'Meera',
         businessName: 'Meera Home Kitchen',
         businessType: MERCHANT_BUSINESS_TYPES.HOME_KITCHEN,
+        imageUrl: 'https://cdn.example.com/shop-profile.jpg',
+        coverImageUrl: 'https://cdn.example.com/shop-cover.jpg',
         storeName: 'Meera Kitchen Indiranagar',
         addressLine1: '12th Main',
         city: 'Bengaluru',

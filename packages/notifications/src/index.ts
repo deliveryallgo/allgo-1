@@ -27,16 +27,7 @@ export async function sendOtpSms(
   const env = getServerEnv();
 
   if (env.SMS_PROVIDER === 'console') {
-    if (env.NODE_ENV === 'production') {
-      throw new Error('Console SMS delivery is only available outside production.');
-    }
-
-    console.info(`[SMS:console] OTP for ${maskPhone(phoneNumber)}: ${code}`);
-    return {
-      channel: NOTIFICATION_CHANNELS.SMS,
-      delivered: false,
-      provider: 'console',
-    };
+    throw new Error('SMS delivery is disabled in console mode. Configure SMS_PROVIDER=twilio to send OTPs.');
   }
 
   if (env.SMS_PROVIDER !== 'twilio') {

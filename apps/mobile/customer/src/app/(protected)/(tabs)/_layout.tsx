@@ -43,7 +43,6 @@ export default function CustomerTabLayout() {
       />
       <Tabs.Screen name="cart" options={{ href: null }} />
       <Tabs.Screen name="account" options={{ href: null }} />
-      <Tabs.Screen name="explore" options={{ href: null }} />
     </Tabs>
   );
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, View } from 'react-native';
+import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
+import { Input } from 'heroui-native';
 import { useRouter } from 'expo-router';
 import { resolveIdentityRoute } from '@org/auth/client';
 import type { VerificationStatus } from '@org/constants';
@@ -42,6 +43,9 @@ export default function MerchantRegisterScreen() {
   const [merchantId, setMerchantId] = useState<string | null>(null);
   const [verificationStatus, setVerificationStatus] = useState<VerificationStatus>('pending');
   const [uploadedDocName, setUploadedDocName] = useState<string | undefined>(undefined);
+  const [shopProfileImageUrl, setShopProfileImageUrl] = useState('');
+  const [shopCoverImageUrl, setShopCoverImageUrl] = useState('');
+  const [imageValidationError, setImageValidationError] = useState<string | null>(null);
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -86,6 +90,20 @@ export default function MerchantRegisterScreen() {
       setStep(0);
       return;
     }
+
+    const profileImg = shopProfileImageUrl.trim();
+    const coverImg = shopCoverImageUrl.trim();
+    if (!profileImg.startsWith('https://') || !coverImg.startsWith('https://')) {
+      const msg = 'Both shop profile image and cover image (https://) are required.';
+      setImageValidationError(msg);
+      showToast({
+        title: 'Mandatory Images Required',
+        description: msg,
+        tone: 'danger',
+      });
+      return;
+    }
+    setImageValidationError(null);
 
     setStore(storeValues);
     setIsSubmitting(true);
@@ -242,13 +260,43 @@ export default function MerchantRegisterScreen() {
         ) : null}
 
         {step === 1 ? (
-          <StoreForm
-            initialValues={store}
-            isSubmitting={isSubmitting}
-            onSubmit={(values) => {
-              void handleOnboardSubmit(values);
-            }}
-          />
+          <View className="gap-4">
+            <View className="gap-3 rounded-3xl border border-border bg-surface p-4">
+              <Text className="text-sm font-bold text-foreground">
+                Shop Images (Required)
+              </Text>
+              <Input
+                value={shopProfileImageUrl}
+                onChangeText={(text) => {
+                  setShopProfileImageUrl(text);
+                  if (imageValidationError) setImageValidationError(null);
+                }}
+                placeholder="Shop profile image URL (https://...)"
+                autoCapitalize="none"
+                keyboardType="url"
+              />
+              <Input
+                value={shopCoverImageUrl}
+                onChangeText={(text) => {
+                  setShopCoverImageUrl(text);
+                  if (imageValidationError) setImageValidationError(null);
+                }}
+                placeholder="Shop cover image URL (https://...)"
+                autoCapitalize="none"
+                keyboardType="url"
+              />
+              {imageValidationError ? (
+                <Text className="text-xs text-danger">{imageValidationError}</Text>
+              ) : null}
+            </View>
+            <StoreForm
+              initialValues={store}
+              isSubmitting={isSubmitting}
+              onSubmit={(values) => {
+                void handleOnboardSubmit(values);
+              }}
+            />
+          </View>
         ) : null}
 
         {step === 2 ? (

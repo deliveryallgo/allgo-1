@@ -548,7 +548,7 @@ export class AdminController {
   }
 
   @Get('audit-logs')
-  @RequirePlatformPermission('admin:dashboard:read')
+  @RequirePlatformPermission('settings:read')
   async listAuditLogs(
     @Query(new ZodValidationPipe(paginationQuerySchema))
     query: z.infer<typeof paginationQuerySchema>,
@@ -586,7 +586,7 @@ export class AdminController {
   }
 
   @Patch('safety-events/:eventId')
-  @RequirePlatformPermission('rides:read')
+  @RequirePlatformPermission('rides:manage')
   async updateSafetyEvent(
     @CurrentIdentity() identity: AuthenticatedIdentity,
     @Param('eventId', ParseUUIDPipe) eventId: string,

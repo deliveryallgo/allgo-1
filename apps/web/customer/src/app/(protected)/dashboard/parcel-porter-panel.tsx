@@ -176,7 +176,7 @@ export function ParcelPorterPanel() {
       idempotencyKeyRef.current = null;
       setEstimate(null);
       setPackageDescription('');
-      appToast.success('Parcel booked', 'Searching for the nearest AllGo courier partner.');
+      appToast.success('Parcel booked', 'Searching for the nearest MERVHAT courier partner.');
       await loadParcels();
     } catch (err) {
       appToast.danger('Booking failed', err instanceof Error ? err.message : 'Unable to book parcel');
@@ -309,7 +309,7 @@ export function ParcelPorterPanel() {
               options={[
                 { value: 'online', label: 'Online / UPI' },
                 { value: 'cod', label: 'Cash on Delivery' },
-                { value: 'wallet', label: 'AllGo Wallet' },
+                { value: 'wallet', label: 'MERVHAT Wallet' },
               ]}
             />
           </div>

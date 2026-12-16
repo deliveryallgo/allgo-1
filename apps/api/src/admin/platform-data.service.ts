@@ -446,6 +446,11 @@ export class PlatformDataService {
         .where(eq(supportTickets.id, id));
       return inserted;
     });
+    await this.audit(identity, 'support_ticket.replied', 'support_ticket', id, {
+      messageId: message.id,
+      previousStatus: ticket.status,
+      status: 'in_progress',
+    });
     return message;
   }
 }

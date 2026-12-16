@@ -17,6 +17,7 @@ import {
   OTP_EXPIRY_SECONDS,
   OTP_LENGTH,
   OTP_MAX_ATTEMPTS,
+  PLATFORM_ROLES,
 } from '@org/constants';
 import {
   deviceSecurityEvents,
@@ -203,6 +204,9 @@ export function createAuthServer() {
     advanced: {
       useSecureCookies: env.NODE_ENV === 'production',
       cookiePrefix: 'allgo',
+      ipAddress: {
+        ipAddressHeaders: ['cf-connecting-ip', 'true-client-ip', 'x-real-ip', 'x-forwarded-for'],
+      },
       defaultCookieAttributes: {
         sameSite: 'lax',
         httpOnly: true,
@@ -259,8 +263,8 @@ export function createAuthServer() {
             }
             const allowed = await isAuthorizedPlatformAdminEmail(body.email);
             if (!allowed) {
-              throw new APIError('FORBIDDEN', {
-                message: 'Access is restricted to authorized platform administrators.',
+              throw new APIError('UNAUTHORIZED', {
+                message: 'Invalid email or password.',
               });
             }
           }
@@ -271,8 +275,8 @@ export function createAuthServer() {
             }
             const authorizedPhone = await findAuthorizedPlatformAdminPhone(body.phoneNumber);
             if (!authorizedPhone) {
-              throw new APIError('FORBIDDEN', {
-                message: 'Access is restricted to authorized platform administrators.',
+              throw new APIError('UNAUTHORIZED', {
+                message: 'Invalid phone number or password.',
               });
             }
             body.phoneNumber = authorizedPhone;
@@ -295,7 +299,7 @@ export function createAuthServer() {
           }
         }
 
-        // Prevent Admin Portal OTP verification from auto-provisioning non-admin accounts
+        // Prevent Admin Portal OTP verification from auto-provisioning or enumerating non-admin accounts
         if (
           appHeader === APP_IDS.ADMIN &&
           (ctx.path === '/phone-number/send-otp' || ctx.path === '/phone-number/verify')
@@ -305,13 +309,16 @@ export function createAuthServer() {
           }
           const authorizedPhone = await findAuthorizedPlatformAdminPhone(body.phoneNumber);
           if (!authorizedPhone) {
-            throw new APIError('FORBIDDEN', {
-              message:
-                'Admin accounts are provisioned by the platform. Access is restricted to authorized administrators.',
+            if (ctx.path === '/phone-number/send-otp') {
+              return ctx.json({ message: 'Code sent' });
+            }
+            throw new APIError('BAD_REQUEST', {
+              message: 'Invalid or expired verification code.',
             });
           }
           body.phoneNumber = authorizedPhone;
         }
+        return undefined;
       }),
     },
     databaseHooks: {
@@ -442,10 +449,15 @@ export function createAuthServer() {
       admin({
         roles: {
           customer: userAc,
-          ...Object.fromEntries(ALL_PLATFORM_ROLES.map((role) => [role, adminAc])),
+          ...Object.fromEntries(
+            ALL_PLATFORM_ROLES.map((role) => [
+              role,
+              role === PLATFORM_ROLES.SUPER_ADMIN ? adminAc : userAc,
+            ]),
+          ),
         },
         defaultRole: 'customer',
-        adminRoles: [...ALL_PLATFORM_ROLES],
+        adminRoles: [PLATFORM_ROLES.SUPER_ADMIN],
       }),
       organization(),
       bearer(),

@@ -16,10 +16,10 @@
       "path": "../../../libs/auth"
     },
     {
-      "path": "../../../libs/api-client"
+      "path": "../../../libs/app-core"
     },
     {
-      "path": "../../../libs/app-core"
+      "path": "../../../libs/api-client"
     },
     {
       "path": "./tsconfig.app.json"

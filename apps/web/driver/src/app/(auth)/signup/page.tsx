@@ -18,7 +18,7 @@ export default function DriverSignupPage() {
   return (
     <AuthCard>
       <AuthHeader
-        title="Become an AllGo Partner"
+        title="Become a MERVHAT Partner"
         subtitle="Enter your mobile number to get started."
       />
       <Card.Content>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { Button, Chip } from 'heroui-native';
 import type { OrderSummary } from '@org/types';
 import {
   AppEmptyState,
@@ -17,6 +18,17 @@ import { useSession } from '../../../../store/session';
 
 type OrderFilter = 'all' | 'new' | 'preparing' | 'ready' | 'completed' | 'cancelled';
 
+interface MerchantOrderSummary extends OrderSummary {
+  bundleId?: string | null;
+  bundleStopIndex?: number | null;
+  bundleTotalStops?: number | null;
+  bundle?: {
+    id: string;
+    bundleNumber?: string | null;
+    status?: string | null;
+  } | null;
+}
+
 const ORDER_FILTER_OPTIONS: Array<{ value: OrderFilter; label: string }> = [
   { value: 'all', label: 'All' },
   { value: 'new', label: 'New' },
@@ -32,12 +44,13 @@ export default function MerchantOrdersScreen() {
   const [storeId, setStoreId] = useState<string | null>(
     (identity?.merchantMemberships[0] as { storeId?: string } | undefined)?.storeId ?? null,
   );
-  const [orders, setOrders] = useState<OrderSummary[]>([]);
+  const [orders, setOrders] = useState<MerchantOrderSummary[]>([]);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<OrderFilter>('all');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const resolveStoreId = useCallback(async () => {
     if (storeId) return storeId;
@@ -60,21 +73,24 @@ export default function MerchantOrdersScreen() {
   }, [identity, refreshIdentity, storeId]);
 
   const loadOrders = useCallback(async () => {
+    setLoadError(null);
     try {
       const sid = await resolveStoreId();
       if (!sid) {
         setOrders([]);
         return;
       }
-      const list = await mobileMerchantApi.request<OrderSummary[]>(`/orders/store/${sid}`);
+      const list = await mobileMerchantApi.request<MerchantOrderSummary[]>(`/orders/store/${sid}`);
       setOrders(list);
       if (list[0] && !selectedOrderId) {
         setSelectedOrderId(list[0].id);
       }
     } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to fetch store orders';
+      setLoadError(message);
       showToast({
         title: 'Failed to load orders',
-        description: err instanceof Error ? err.message : 'Unable to fetch store orders',
+        description: message,
         tone: 'danger',
       });
     }
@@ -128,6 +144,27 @@ export default function MerchantOrdersScreen() {
     return (
       <View className="flex-1 items-center justify-center bg-background">
         <ActivityIndicator size="large" />
+      </View>
+    );
+  }
+
+  if (loadError && orders.length === 0) {
+    return (
+      <View className="flex-1 justify-center bg-background p-4">
+        <AppEmptyState
+          title="Unable to load orders"
+          description={loadError}
+          action={
+            <Button
+              onPress={() => {
+                setLoading(true);
+                void loadOrders().finally(() => setLoading(false));
+              }}
+            >
+              <Button.Label>Retry</Button.Label>
+            </Button>
+          }
+        />
       </View>
     );
   }
@@ -194,14 +231,34 @@ export default function MerchantOrdersScreen() {
         />
       ) : (
         filteredOrders.map((order) => (
-          <OrderCard
-            key={order.id}
-            order={order}
-            onSelect={(id) => {
-              setSelectedOrderId(id);
-              router.push(`/orders/${id}` as never);
-            }}
-          />
+          <View key={order.id} className="gap-1.5">
+            {order.bundleId ? (
+              <View className="flex-row items-center gap-2 px-1">
+                <Chip size="sm" variant="secondary" color="accent">
+                  <Chip.Label>OneGo Bundle</Chip.Label>
+                </Chip>
+                {typeof order.bundleStopIndex === 'number' ? (
+                  <Text className="text-xs font-medium text-muted">
+                    Stop {order.bundleStopIndex + 1}
+                    {typeof order.bundleTotalStops === 'number'
+                      ? ` of ${order.bundleTotalStops}`
+                      : ''}
+                  </Text>
+                ) : order.bundle?.bundleNumber ? (
+                  <Text className="text-xs font-medium text-muted">
+                    #{order.bundle.bundleNumber}
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
+            <OrderCard
+              order={order}
+              onSelect={(id) => {
+                setSelectedOrderId(id);
+                router.push(`/orders/${id}` as never);
+              }}
+            />
+          </View>
         ))
       )}
     </ScrollView>
