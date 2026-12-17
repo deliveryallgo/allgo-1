@@ -25,6 +25,7 @@ export default function ProtectedLayout() {
         <Stack.Screen name="content/[slug]" options={{ headerShown: true, title: 'Information' }} />
       </Stack.Protected>
       <Stack.Screen name="register" options={{ title: 'Complete your profile' }} />
+      <Stack.Screen name="verification/index" options={{ headerShown: true, title: 'Business Verification' }} />
     </Stack>
   );
 }

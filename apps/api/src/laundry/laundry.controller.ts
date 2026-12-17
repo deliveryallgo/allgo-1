@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   UseGuards,
@@ -13,6 +14,7 @@ import type { AuthenticatedIdentity } from '@org/types';
 import {
   createLaundryBookingSchema,
   createLaundryServiceSchema,
+  intakeLaundryBookingSchema,
   rateLaundryBookingSchema,
   updateLaundryBookingStatusSchema,
   updateLaundryServiceSchema,
@@ -150,6 +152,27 @@ export class LaundryController {
     body: z.infer<typeof updateLaundryBookingStatusSchema>,
   ) {
     return this.laundryService.updateBookingStatus(identity, bookingId, body);
+  }
+
+  @Patch('bookings/:bookingId/intake')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  intakeBooking(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Body(new ZodValidationPipe(intakeLaundryBookingSchema))
+    body: z.infer<typeof intakeLaundryBookingSchema>,
+  ) {
+    return this.laundryService.intakeBooking(identity, bookingId, body);
+  }
+
+  @Get('driver/available')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  listAvailableDriverLegs(@CurrentIdentity() identity: AuthenticatedIdentity) {
+    return this.laundryService.listAvailableDriverLegs(identity);
   }
 
   @Post('bookings/:bookingId/driver/:leg/accept')

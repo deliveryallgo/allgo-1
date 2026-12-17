@@ -381,6 +381,14 @@ export default function DriverRegisterScreen() {
             void refreshIdentity();
           }}
         />
+        <PressableFeedback
+          onPress={() => router.push('/kyc' as never)}
+          className="items-center rounded-full border border-accent bg-accent/10 px-4 py-3"
+        >
+          <Text className="text-sm font-semibold text-accent">
+            Open KYC & Document Status
+          </Text>
+        </PressableFeedback>
         <SignOutButton
           onSignOut={async () => {
             await signOut();

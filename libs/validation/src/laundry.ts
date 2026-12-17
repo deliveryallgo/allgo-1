@@ -35,8 +35,12 @@ export const createLaundryBookingSchema = z.object({
   storeId: z.string().uuid(),
   pickupDate: z.string().trim().min(4).max(32),
   pickupSlot: z.string().trim().min(2).max(64),
+  pickupWindowStart: z.string().datetime().optional(),
+  pickupWindowEnd: z.string().datetime().optional(),
   deliveryDate: z.string().trim().min(4).max(32),
   deliverySlot: z.string().trim().min(2).max(64),
+  deliveryWindowStart: z.string().datetime().optional(),
+  deliveryWindowEnd: z.string().datetime().optional(),
   pickupAddress: z.string().trim().min(5).max(500),
   instructions: z.string().trim().max(500).optional(),
   paymentMethod: z.enum(['cod', 'wallet', 'online']).default('cod'),
@@ -59,3 +63,21 @@ export const rateLaundryBookingSchema = z.object({
   rating: z.number().int().min(1).max(5),
   reviewComment: z.string().trim().max(500).optional(),
 });
+
+export const intakeLaundryBookingSchema = z
+  .object({
+    actualWeightKg: z.number().positive().max(500).optional(),
+    adjustedTotalAmount: z.number().nonnegative().max(1000000).optional(),
+    garmentTagCode: z.string().trim().min(1).max(64).optional(),
+    inspectionPhotoUrls: z.array(z.string().trim().min(1).max(2048)).max(20).optional(),
+    processingStage: z.enum(LAUNDRY_PROCESSING_STAGES).optional(),
+  })
+  .refine(
+    (data) =>
+      data.actualWeightKg !== undefined ||
+      data.adjustedTotalAmount !== undefined ||
+      data.garmentTagCode !== undefined ||
+      data.inspectionPhotoUrls !== undefined ||
+      data.processingStage !== undefined,
+    { message: 'At least one intake field must be provided' },
+  );

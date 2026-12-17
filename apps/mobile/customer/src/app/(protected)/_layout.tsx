@@ -17,6 +17,19 @@ export default function ProtectedLayout() {
         <Stack.Screen name="cart/index" />
         <Stack.Screen name="checkout/index" options={{ headerShown: true, title: 'Checkout' }} />
         <Stack.Screen name="content/[slug]" options={{ headerShown: true, title: 'Information' }} />
+        <Stack.Screen name="dishes/index" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="laundry/index"
+          options={{ headerShown: true, title: 'MERVHAT Laundry' }}
+        />
+        <Stack.Screen
+          name="laundry/[storeId]"
+          options={{ headerShown: true, title: 'Schedule Laundry' }}
+        />
+        <Stack.Screen
+          name="laundry/bookings/[bookingId]"
+          options={{ headerShown: true, title: 'Laundry Tracking' }}
+        />
         <Stack.Screen name="notifications/index" />
         <Stack.Screen name="offers/index" options={{ headerShown: true, title: 'Offers & Coupons' }} />
         <Stack.Screen name="orders/[orderId]" options={{ headerShown: true, title: 'Order Details' }} />

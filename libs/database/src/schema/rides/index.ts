@@ -146,6 +146,8 @@ export const rideTrips = pgTable(
     actualDurationMin: integer('actual_duration_min'),
     finalFare: decimal('final_fare', { precision: 12, scale: 2 }),
     currency: text('currency').notNull().default('INR'),
+    rating: integer('rating'),
+    reviewComment: text('review_comment'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()

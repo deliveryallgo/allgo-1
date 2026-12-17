@@ -1,7 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react-native';
+import {
+  ArrowUpDownIcon,
+  Building01Icon,
+  Car01Icon,
+  CheckmarkCircle02Icon,
+  Clock01Icon,
+  Home01Icon,
+  Location01Icon,
+  Motorbike02Icon,
+  Navigation03Icon,
+  Scooter02Icon,
+  TaxiIcon,
+} from '@hugeicons/core-free-icons';
 import { Button, Card, Chip, Input, PressableFeedback } from 'heroui-native';
+import { useThemeColor } from 'heroui-native/hooks';
 import type { FareEstimateResult, RideTripSummary } from '@org/types';
 import {
   AppEmptyState,
@@ -19,14 +35,16 @@ import {
   useToast,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
-import { searchCustomerAddresses } from '../../../lib/geocoder';
+import { searchCustomerAddresses, type CustomerGeocodedLocation } from '../../../lib/geocoder';
 import { useSession } from '../../../store/session';
 
 interface RideCategory {
   id: string;
+  code?: string;
   name: string;
   vehicleType: string;
   baseFare?: string | number;
+  minimumFare?: string | number;
 }
 
 interface SavedAddressSummary {
@@ -55,10 +73,40 @@ const CANCEL_REASONS = [
   'Other',
 ] as const;
 
+function getSavedPlaceIcon(label: string): IconSvgElement {
+  const lower = label.trim().toLowerCase();
+  if (lower.includes('home')) return Home01Icon;
+  if (lower.includes('work') || lower.includes('office')) return Building01Icon;
+  return Location01Icon;
+}
+
+function getVehicleTierMeta(cat: RideCategory): {
+  icon: IconSvgElement;
+  capacityLabel: string;
+  badge: string;
+} {
+  const key = `${cat.code ?? ''} ${cat.vehicleType} ${cat.name}`.toLowerCase();
+  if (key.includes('bike') || key.includes('motor')) {
+    return { icon: Motorbike02Icon, capacityLabel: '1 seat • Quickest', badge: 'Fastest' };
+  }
+  if (key.includes('auto') || key.includes('scooter') || key.includes('rickshaw')) {
+    return { icon: Scooter02Icon, capacityLabel: '3 seats • Open air', badge: 'Value' };
+  }
+  if (key.includes('suv') || key.includes('xl')) {
+    return { icon: Car01Icon, capacityLabel: '6 seats • Extra room', badge: 'XL' };
+  }
+  if (key.includes('sedan')) {
+    return { icon: TaxiIcon, capacityLabel: '4 seats • Spacious', badge: 'Comfort' };
+  }
+  return { icon: TaxiIcon, capacityLabel: '4 seats • AC Cab', badge: 'Popular' };
+}
+
 export default function CustomerRidesScreen() {
+  const insets = useSafeAreaInsets();
   const { deliveryJobId } = useLocalSearchParams<{ deliveryJobId?: string }>();
   const { showToast } = useToast();
   const { identity } = useSession();
+  const [accent, muted] = useThemeColor(['accent', 'muted']);
 
   const [categories, setCategories] = useState<RideCategory[]>([]);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
@@ -68,6 +116,8 @@ export default function CustomerRidesScreen() {
   const [pickupAddress, setPickupAddress] = useState('Current Location');
   const [pickupCoords, setPickupCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [dropoffCoords, setDropoffCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [pickupSuggestions, setPickupSuggestions] = useState<CustomerGeocodedLocation[]>([]);
+  const [dropoffSuggestions, setDropoffSuggestions] = useState<CustomerGeocodedLocation[]>([]);
   const [paymentMethod, setPaymentMethod] = useState<RidePaymentMethod>('cash');
   const [pitStopEnabled, setPitStopEnabled] = useState(false);
   const [pitStopNote, setPitStopNote] = useState('');
@@ -98,9 +148,7 @@ export default function CustomerRidesScreen() {
       const detected = await detectCurrentLocation();
       if (active && detected) {
         setGpsPickup({ lat: detected.latitude, lng: detected.longitude });
-        setPickupAddress((prev) =>
-          prev === 'Current Location' ? detected.displayName : prev,
-        );
+        setPickupAddress((prev) => (prev === 'Current Location' ? detected.displayName : prev));
       }
     })();
     return () => {
@@ -136,6 +184,110 @@ export default function CustomerRidesScreen() {
   }, [loadData]);
 
   useLivePolling(loadData, 6_000, true);
+
+  useEffect(() => {
+    const trimmed = pickupAddress.trim();
+    if (
+      deliveryJobId ||
+      pickupCoords ||
+      trimmed.length < 3 ||
+      trimmed.toLowerCase() === 'current location'
+    ) {
+      setPickupSuggestions([]);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      void (async () => {
+        try {
+          const items = await searchCustomerAddresses(trimmed);
+          if (active) setPickupSuggestions(items.slice(0, 4));
+        } catch {
+          if (active) setPickupSuggestions([]);
+        }
+      })();
+    }, 350);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [deliveryJobId, pickupAddress, pickupCoords]);
+
+  useEffect(() => {
+    const trimmed = dropoffAddress.trim();
+    if (dropoffCoords || trimmed.length < 3) {
+      setDropoffSuggestions([]);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      void (async () => {
+        try {
+          const items = await searchCustomerAddresses(trimmed);
+          if (active) setDropoffSuggestions(items.slice(0, 4));
+        } catch {
+          if (active) setDropoffSuggestions([]);
+        }
+      })();
+    }, 350);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [dropoffAddress, dropoffCoords]);
+
+  const recentDestinations = useMemo(() => {
+    const savedTexts = new Set(
+      savedAddresses.map((addr) => `${addr.addressLine1}, ${addr.city}`.trim().toLowerCase()),
+    );
+    const seen = new Set<string>();
+    const results: Array<{
+      id: string;
+      shortLabel: string;
+      address: string;
+      coords: { lat: number; lng: number } | null;
+    }> = [];
+
+    for (const trip of trips) {
+      const cleaned = trip.dropoffAddress?.trim();
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (seen.has(key) || savedTexts.has(key)) continue;
+      seen.add(key);
+      const hasCoords =
+        typeof trip.dropoffLatitude === 'number' &&
+        typeof trip.dropoffLongitude === 'number' &&
+        isValidGeoPoint(trip.dropoffLatitude, trip.dropoffLongitude);
+      const shortLabel = cleaned.split(',')[0]?.trim() || cleaned;
+      results.push({
+        id: trip.id,
+        shortLabel: shortLabel.length > 22 ? `${shortLabel.slice(0, 22)}...` : shortLabel,
+        address: cleaned,
+        coords: hasCoords
+          ? { lat: trip.dropoffLatitude as number, lng: trip.dropoffLongitude as number }
+          : null,
+      });
+      if (results.length >= 3) break;
+    }
+    return results;
+  }, [savedAddresses, trips]);
+
+  const handleSwapLocations = () => {
+    if (deliveryJobId) return;
+    const prevPickupText = pickupAddress;
+    const prevDropoffText = dropoffAddress;
+    const prevPickupCoords =
+      pickupCoords ??
+      (prevPickupText.trim().toLowerCase() === 'current location' ? gpsPickup : null);
+    const prevDropoffCoords = dropoffCoords;
+
+    setPickupAddress(prevDropoffText || 'Current Location');
+    setDropoffAddress(prevPickupText === 'Current Location' ? '' : prevPickupText);
+    setPickupCoords(prevDropoffCoords);
+    setDropoffCoords(prevPickupText === 'Current Location' ? null : prevPickupCoords);
+    setPickupSuggestions([]);
+    setDropoffSuggestions([]);
+  };
 
   const resolveEndpoints = useCallback(async () => {
     const trimmedPickup = pickupAddress.trim();
@@ -223,9 +375,7 @@ export default function CustomerRidesScreen() {
 
   useEffect(() => {
     const hasPickup =
-      Boolean(pickupCoords) ||
-      Boolean(gpsPickup) ||
-      pickupAddress.trim().length >= 3;
+      Boolean(pickupCoords) || Boolean(gpsPickup) || pickupAddress.trim().length >= 3;
     const hasDropoff = Boolean(dropoffCoords) || dropoffAddress.trim().length >= 4;
     if (!hasPickup || !hasDropoff) {
       setFareEstimates([]);
@@ -403,344 +553,628 @@ export default function CustomerRidesScreen() {
   const activeTrip = trips.find(
     (t) => t.status !== 'completed' && !t.status.startsWith('cancelled'),
   );
+  const selectedCategory =
+    categories.find((c) => c.id === selectedCategoryId) ?? categories[0] ?? null;
   const selectedEstimate =
     fareEstimates.find((e) => e.categoryId === selectedCategoryId) ?? fareEstimates[0] ?? null;
+  const selectedTierMeta = selectedCategory ? getVehicleTierMeta(selectedCategory) : null;
+  const paymentLabel = PAYMENT_OPTIONS.find((opt) => opt.value === paymentMethod)?.label ?? 'Cash';
 
   return (
-    <ScrollView
-      className="flex-1 bg-background"
-      contentContainerClassName="gap-4 p-4 pb-10"
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={async () => {
-            setRefreshing(true);
-            await loadData();
-            setRefreshing(false);
-          }}
+    <View className="flex-1 bg-background">
+      <ScrollView
+        className="flex-1"
+        keyboardShouldPersistTaps="handled"
+        contentContainerClassName="gap-4 p-4"
+        contentContainerStyle={{
+          paddingBottom: selectedEstimate ? Math.max(148, insets.bottom + 132) : 40,
+        }}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={async () => {
+              setRefreshing(true);
+              await loadData();
+              setRefreshing(false);
+            }}
+          />
+        }
+      >
+        <BrandHeader
+          subtitle={deliveryJobId ? '3-MINUTE SAME-PARTNER HANDOFF' : 'BIKE, AUTO & CAR RIDES'}
         />
-      }
-    >
-      <BrandHeader
-        subtitle={deliveryJobId ? '3-MINUTE SAME-PARTNER HANDOFF' : 'BIKE, AUTO & CAR RIDES'}
-      />
 
-      <Card className="rounded-3xl border border-border bg-surface p-4">
-        <View className="gap-3">
-          <Text className="text-base font-bold text-foreground">
-            {deliveryJobId ? 'Book Ride with Same Delivery Partner' : 'Where are you headed?'}
-          </Text>
-          <Input
-            value={pickupAddress}
-            onChangeText={(text) => {
-              setPickupAddress(text);
-              setPickupCoords(null);
-            }}
-            placeholder="Pickup location"
-          />
-          {!deliveryJobId && (savedAddresses.length > 0 || gpsPickup) ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-1">
-              <View className="flex-row gap-1.5 px-1">
-                {gpsPickup ? (
-                  <Chip
-                    size="sm"
-                    variant="secondary"
-                    onPress={() => {
-                      setPickupAddress('Current Location');
-                      setPickupCoords(gpsPickup);
-                    }}
-                  >
-                    <Chip.Label>Current GPS</Chip.Label>
-                  </Chip>
-                ) : null}
-                {savedAddresses.map((addr) => (
-                  <Chip
-                    key={`pickup-${addr.id}`}
-                    size="sm"
-                    variant="secondary"
-                    onPress={() => {
-                      setPickupAddress(`${addr.addressLine1}, ${addr.city}`);
-                      setPickupCoords({ lat: addr.latitude, lng: addr.longitude });
-                    }}
-                  >
-                    <Chip.Label>{addr.label}</Chip.Label>
-                  </Chip>
-                ))}
-              </View>
-            </ScrollView>
-          ) : null}
-
-          <Input
-            value={dropoffAddress}
-            onChangeText={(text) => {
-              setDropoffAddress(text);
-              setDropoffCoords(null);
-            }}
-            placeholder="Enter dropoff destination"
-          />
-          {savedAddresses.length > 0 ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-1">
-              <View className="flex-row gap-1.5 px-1">
-                {savedAddresses.map((addr) => (
-                  <Chip
-                    key={`dropoff-${addr.id}`}
-                    size="sm"
-                    variant="secondary"
-                    onPress={() => {
-                      setDropoffAddress(`${addr.addressLine1}, ${addr.city}`);
-                      setDropoffCoords({ lat: addr.latitude, lng: addr.longitude });
-                    }}
-                  >
-                    <Chip.Label>{addr.label}</Chip.Label>
-                  </Chip>
-                ))}
-              </View>
-            </ScrollView>
-          ) : null}
-
-          {selectedEstimate ? (
-            <View className="flex-row items-center justify-between rounded-2xl bg-surface-secondary px-3.5 py-2.5">
-              <View className="gap-0.5">
-                <Text className="text-xs font-medium text-muted">
-                  {selectedEstimate.distanceKm.toFixed(1)} km • ~{selectedEstimate.estimatedDurationMin} min
+        <Card className="rounded-3xl border border-border bg-surface p-4 shadow-sm">
+          <View className="gap-3.5">
+            <View className="flex-row items-center justify-between gap-2">
+              <View className="flex-1">
+                <Text className="text-base font-extrabold text-foreground">
+                  {deliveryJobId ? 'Book Ride with Same Delivery Partner' : 'Where are you headed?'}
                 </Text>
-                <Text className="text-[11px] text-muted">{selectedEstimate.categoryName}</Text>
+                <Text className="text-xs text-muted">Instant pickup with upfront fares</Text>
               </View>
-              <Text className="text-base font-extrabold text-accent">
-                ₹{selectedEstimate.totalFare}
-              </Text>
+              {!deliveryJobId ? (
+                <PressableFeedback
+                  onPress={handleSwapLocations}
+                  accessibilityRole="button"
+                  accessibilityLabel="Swap pickup and dropoff locations"
+                  className="h-10 flex-row items-center gap-1.5 rounded-full border border-border bg-surface-secondary px-3"
+                >
+                  <HugeiconsIcon icon={ArrowUpDownIcon} size={15} color={accent} />
+                  <Text className="text-xs font-bold text-foreground">Swap</Text>
+                </PressableFeedback>
+              ) : null}
             </View>
-          ) : null}
 
-          {categories.length > 0 ? (
-            <View className="flex-row flex-wrap gap-2">
-              {categories.map((cat) => {
-                const selected = cat.id === selectedCategoryId;
+            {/* Route Inputs with Pickup -> Dropoff rail */}
+            <View className="gap-2.5 rounded-2xl border border-border bg-background p-3">
+              <View className="flex-row items-center gap-2.5">
+                <View className="items-center pt-1">
+                  <View className="h-3 w-3 rounded-full border-2 border-success bg-success/30" />
+                </View>
+                <View className="flex-1">
+                  <Text className="mb-1 text-[10px] font-bold tracking-wider text-muted uppercase">
+                    Pickup
+                  </Text>
+                  <Input
+                    value={pickupAddress}
+                    onChangeText={(text) => {
+                      setPickupAddress(text);
+                      setPickupCoords(null);
+                    }}
+                    placeholder="Pickup location"
+                  />
+                </View>
+              </View>
+
+              {pickupSuggestions.length > 0 ? (
+                <View className="ml-5 overflow-hidden rounded-2xl border border-border bg-surface">
+                  {pickupSuggestions.map((item) => (
+                    <PressableFeedback
+                      key={`pickup-sug-${item.id}`}
+                      onPress={() => {
+                        setPickupAddress(item.displayName);
+                        setPickupCoords({ lat: item.latitude, lng: item.longitude });
+                        setPickupSuggestions([]);
+                      }}
+                      className="border-b border-separator px-3 py-2.5"
+                    >
+                      <Text className="text-xs font-medium text-foreground" numberOfLines={2}>
+                        {item.displayName}
+                      </Text>
+                    </PressableFeedback>
+                  ))}
+                </View>
+              ) : null}
+
+              {!deliveryJobId && (savedAddresses.length > 0 || gpsPickup) ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} className="ml-5">
+                  <View className="flex-row gap-1.5">
+                    {gpsPickup ? (
+                      <Chip
+                        size="sm"
+                        variant={pickupAddress === 'Current Location' ? 'primary' : 'secondary'}
+                        color={pickupAddress === 'Current Location' ? 'accent' : 'default'}
+                        onPress={() => {
+                          setPickupAddress('Current Location');
+                          setPickupCoords(gpsPickup);
+                          setPickupSuggestions([]);
+                        }}
+                      >
+                        <HugeiconsIcon
+                          icon={Navigation03Icon}
+                          size={12}
+                          color={pickupAddress === 'Current Location' ? '#ffffff' : accent}
+                        />
+                        <Chip.Label>Current GPS</Chip.Label>
+                      </Chip>
+                    ) : null}
+                    {savedAddresses.map((addr) => {
+                      const formatted = `${addr.addressLine1}, ${addr.city}`;
+                      const isSelected = pickupAddress === formatted;
+                      return (
+                        <Chip
+                          key={`pickup-${addr.id}`}
+                          size="sm"
+                          variant={isSelected ? 'primary' : 'secondary'}
+                          color={isSelected ? 'accent' : 'default'}
+                          onPress={() => {
+                            setPickupAddress(formatted);
+                            setPickupCoords({ lat: addr.latitude, lng: addr.longitude });
+                            setPickupSuggestions([]);
+                          }}
+                        >
+                          <HugeiconsIcon
+                            icon={getSavedPlaceIcon(addr.label)}
+                            size={12}
+                            color={isSelected ? '#ffffff' : muted}
+                          />
+                          <Chip.Label>{addr.label}</Chip.Label>
+                        </Chip>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
+              ) : null}
+
+              <View className="ml-1.5 h-3 w-0.5 bg-border" />
+
+              <View className="flex-row items-center gap-2.5">
+                <View className="items-center pt-1">
+                  <View className="h-3 w-3 rounded-sm border-2 border-danger bg-danger/30" />
+                </View>
+                <View className="flex-1">
+                  <Text className="mb-1 text-[10px] font-bold tracking-wider text-muted uppercase">
+                    Dropoff
+                  </Text>
+                  <Input
+                    value={dropoffAddress}
+                    onChangeText={(text) => {
+                      setDropoffAddress(text);
+                      setDropoffCoords(null);
+                    }}
+                    placeholder="Where to? Enter destination"
+                  />
+                </View>
+              </View>
+
+              {dropoffSuggestions.length > 0 ? (
+                <View className="ml-5 overflow-hidden rounded-2xl border border-border bg-surface">
+                  {dropoffSuggestions.map((item) => (
+                    <PressableFeedback
+                      key={`dropoff-sug-${item.id}`}
+                      onPress={() => {
+                        setDropoffAddress(item.displayName);
+                        setDropoffCoords({ lat: item.latitude, lng: item.longitude });
+                        setDropoffSuggestions([]);
+                      }}
+                      className="border-b border-separator px-3 py-2.5"
+                    >
+                      <Text className="text-xs font-medium text-foreground" numberOfLines={2}>
+                        {item.displayName}
+                      </Text>
+                    </PressableFeedback>
+                  ))}
+                </View>
+              ) : null}
+
+              {savedAddresses.length > 0 || recentDestinations.length > 0 ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} className="ml-5">
+                  <View className="flex-row gap-1.5">
+                    {savedAddresses.map((addr) => {
+                      const formatted = `${addr.addressLine1}, ${addr.city}`;
+                      const isSelected = dropoffAddress === formatted;
+                      return (
+                        <Chip
+                          key={`dropoff-${addr.id}`}
+                          size="sm"
+                          variant={isSelected ? 'primary' : 'secondary'}
+                          color={isSelected ? 'accent' : 'default'}
+                          onPress={() => {
+                            setDropoffAddress(formatted);
+                            setDropoffCoords({ lat: addr.latitude, lng: addr.longitude });
+                            setDropoffSuggestions([]);
+                          }}
+                        >
+                          <HugeiconsIcon
+                            icon={getSavedPlaceIcon(addr.label)}
+                            size={12}
+                            color={isSelected ? '#ffffff' : muted}
+                          />
+                          <Chip.Label>{addr.label}</Chip.Label>
+                        </Chip>
+                      );
+                    })}
+                    {recentDestinations.map((recent) => {
+                      const isSelected = dropoffAddress === recent.address;
+                      return (
+                        <Chip
+                          key={`recent-${recent.id}`}
+                          size="sm"
+                          variant={isSelected ? 'primary' : 'secondary'}
+                          color={isSelected ? 'accent' : 'default'}
+                          onPress={() => {
+                            setDropoffAddress(recent.address);
+                            setDropoffCoords(recent.coords);
+                            setDropoffSuggestions([]);
+                          }}
+                        >
+                          <HugeiconsIcon
+                            icon={Clock01Icon}
+                            size={12}
+                            color={isSelected ? '#ffffff' : muted}
+                          />
+                          <Chip.Label>{recent.shortLabel}</Chip.Label>
+                        </Chip>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
+              ) : null}
+            </View>
+
+            {/* Vehicle Tier Cards */}
+            {categories.length > 0 ? (
+              <View className="gap-2">
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-xs font-bold tracking-wider text-muted uppercase">
+                    Choose Ride
+                  </Text>
+                  {selectedEstimate ? (
+                    <Text className="text-xs font-semibold text-accent">
+                      {selectedEstimate.distanceKm.toFixed(1)} km • ~
+                      {selectedEstimate.estimatedDurationMin} min
+                    </Text>
+                  ) : estimating ? (
+                    <View className="flex-row items-center gap-1.5">
+                      <ActivityIndicator size="small" />
+                      <Text className="text-xs text-muted">Checking fares...</Text>
+                    </View>
+                  ) : (
+                    <Text className="text-[11px] text-muted">Enter dropoff for live fares</Text>
+                  )}
+                </View>
+
+                <View className="gap-2">
+                  {categories.map((cat) => {
+                    const selected = cat.id === selectedCategoryId;
+                    const est = fareEstimates.find((e) => e.categoryId === cat.id);
+                    const meta = getVehicleTierMeta(cat);
+
+                    return (
+                      <PressableFeedback
+                        key={cat.id}
+                        onPress={() => setSelectedCategoryId(cat.id)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        accessibilityLabel={`${cat.name}, ${meta.capacityLabel}${est ? `, ₹${est.totalFare}` : ''}`}
+                        className={`min-h-16 flex-row items-center justify-between gap-3 rounded-2xl border p-3.5 ${
+                          selected ? 'border-accent bg-accent/10' : 'border-border bg-background'
+                        }`}
+                      >
+                        <View className="flex-1 flex-row items-center gap-3">
+                          <View
+                            className={`h-11 w-11 items-center justify-center rounded-2xl ${
+                              selected ? 'bg-accent' : 'bg-surface'
+                            }`}
+                          >
+                            <HugeiconsIcon
+                              icon={meta.icon}
+                              size={22}
+                              color={selected ? '#ffffff' : accent}
+                            />
+                          </View>
+
+                          <View className="flex-1 gap-0.5">
+                            <View className="flex-row items-center gap-2">
+                              <Text className="text-sm font-extrabold text-foreground">
+                                {cat.name}
+                              </Text>
+                              <View
+                                className={`rounded-full px-2 py-0.5 ${
+                                  selected ? 'bg-accent/20' : 'bg-surface-secondary'
+                                }`}
+                              >
+                                <Text
+                                  className={`text-[10px] font-bold uppercase ${
+                                    selected ? 'text-accent' : 'text-muted'
+                                  }`}
+                                >
+                                  {meta.badge}
+                                </Text>
+                              </View>
+                            </View>
+                            <Text className="text-xs text-muted">
+                              {est
+                                ? `${meta.capacityLabel} • ~${est.estimatedDurationMin} min`
+                                : meta.capacityLabel}
+                            </Text>
+                          </View>
+                        </View>
+
+                        <View className="items-end gap-1">
+                          {est ? (
+                            <Text className="text-base font-extrabold text-accent">
+                              ₹{est.totalFare}
+                            </Text>
+                          ) : estimating ? (
+                            <ActivityIndicator size="small" />
+                          ) : cat.minimumFare || cat.baseFare ? (
+                            <Text className="text-xs font-bold text-muted">
+                              From ₹{cat.minimumFare ?? cat.baseFare}
+                            </Text>
+                          ) : (
+                            <Text className="text-xs font-semibold text-muted">Select</Text>
+                          )}
+                          {selected ? (
+                            <HugeiconsIcon icon={CheckmarkCircle02Icon} size={16} color={accent} />
+                          ) : null}
+                        </View>
+                      </PressableFeedback>
+                    );
+                  })}
+                </View>
+              </View>
+            ) : null}
+
+            <View className="gap-1.5">
+              <Text className="text-xs font-semibold text-muted">Payment Method</Text>
+              <SegmentedControl
+                options={PAYMENT_OPTIONS}
+                value={paymentMethod}
+                onChange={setPaymentMethod}
+              />
+            </View>
+
+            <RidePitStopCard
+              enabled={pitStopEnabled}
+              onToggle={setPitStopEnabled}
+              pitStopNote={pitStopNote}
+              onChangeNote={setPitStopNote}
+            />
+
+            {!selectedEstimate ? (
+              <View className="flex-row gap-2">
+                <Button
+                  variant="secondary"
+                  isDisabled={estimating || submitting}
+                  onPress={() => void fetchEstimate(false)}
+                  className="flex-1 rounded-full"
+                >
+                  <Button.Label>{estimating ? 'Estimating...' : 'Get Fare Estimate'}</Button.Label>
+                </Button>
+                <Button
+                  isDisabled={submitting || !selectedCategoryId}
+                  onPress={() => void handleBookRide()}
+                  className="flex-1 rounded-full"
+                >
+                  <Button.Label>
+                    {submitting
+                      ? 'Requesting...'
+                      : deliveryJobId
+                        ? 'Request Handoff'
+                        : 'Request Ride'}
+                  </Button.Label>
+                </Button>
+              </View>
+            ) : (
+              <Button
+                variant="secondary"
+                size="sm"
+                isDisabled={estimating || submitting}
+                onPress={() => void fetchEstimate(false)}
+                className="rounded-full"
+              >
+                <Button.Label>
+                  {estimating ? 'Refreshing fare...' : 'Refresh Fare Estimate'}
+                </Button.Label>
+              </Button>
+            )}
+          </View>
+        </Card>
+
+        {activeTrip ? (
+          <View className="gap-3">
+            <Text className="text-base font-bold text-foreground">Active Ride</Text>
+            <TripStatusCard
+              trip={activeTrip}
+              onCancel={() => {
+                setCancelReason(CANCEL_REASONS[0]);
+                setCustomCancelReason('');
+                setCancelTargetId(activeTrip.id);
+              }}
+            />
+            {(activeTrip as unknown as { startPin?: string | null }).startPin ? (
+              <View className="flex-row items-center justify-between rounded-3xl border border-accent/25 bg-accent/10 px-4 py-3">
+                <Text className="text-xs font-bold text-foreground uppercase">
+                  Share Ride Start PIN
+                </Text>
+                <Text className="text-lg font-extrabold tracking-widest text-accent">
+                  {(activeTrip as unknown as { startPin: string }).startPin}
+                </Text>
+              </View>
+            ) : null}
+            {(
+              activeTrip as unknown as {
+                driver?: {
+                  name: string;
+                  latitude?: number | null;
+                  longitude?: number | null;
+                } | null;
+              }
+            ).driver ? (
+              <DriverInfoCard
+                name={(activeTrip as unknown as { driver: { name: string } }).driver.name}
+                vehicleLabel={
+                  (
+                    activeTrip as unknown as {
+                      driver: { latitude?: number | null; longitude?: number | null };
+                    }
+                  ).driver.latitude !== null &&
+                  (
+                    activeTrip as unknown as {
+                      driver: { latitude?: number | null; longitude?: number | null };
+                    }
+                  ).driver.latitude !== undefined
+                    ? `Live GPS: ${(activeTrip as unknown as { driver: { latitude: number } }).driver.latitude.toFixed(4)}, ${(activeTrip as unknown as { driver: { longitude: number } }).driver.longitude.toFixed(4)}`
+                    : `${mobileAppName} Ride Partner`
+                }
+              />
+            ) : null}
+            <SosButton
+              onPress={() => {
+                const targetTripId = (activeTrip as unknown as { tripId?: string | null }).tripId;
+                if (!targetTripId) {
+                  showToast({
+                    title: 'Trip not active yet',
+                    description: 'SOS is available once a driver is assigned to your trip.',
+                    tone: 'warning',
+                  });
+                  return;
+                }
+                Alert.alert(
+                  'Send Emergency SOS?',
+                  `This will immediately alert ${mobileAppName} safety support with your location.`,
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Send SOS',
+                      style: 'destructive',
+                      onPress: () => {
+                        void (async () => {
+                          try {
+                            await mobileCustomerApi.request(
+                              `/rides/trips/${targetTripId}/safety-event`,
+                              {
+                                method: 'POST',
+                                body: JSON.stringify({
+                                  eventType: 'sos',
+                                  latitude: gpsPickup?.lat,
+                                  longitude: gpsPickup?.lng,
+                                }),
+                              },
+                            );
+                            showToast({ title: 'Safety alert sent', tone: 'danger' });
+                          } catch (err) {
+                            showToast({
+                              title: 'SOS failed',
+                              description:
+                                err instanceof Error ? err.message : 'Unable to send safety alert',
+                              tone: 'danger',
+                            });
+                          }
+                        })();
+                      },
+                    },
+                  ],
+                );
+              }}
+            />
+          </View>
+        ) : null}
+
+        <Text className="text-base font-bold text-foreground">Recent Rides</Text>
+        {trips.length === 0 ? (
+          <AppEmptyState
+            title="No rides yet"
+            description="Book a bike, auto, or car ride anytime—or right after a delivery."
+          />
+        ) : (
+          trips.map((trip) => (
+            <PressableFeedback
+              key={trip.id}
+              onPress={() => router.push(`/rides/${trip.id}`)}
+              accessibilityRole="button"
+              accessibilityLabel={`View ride ${trip.id.slice(0, 8)}`}
+            >
+              <TripStatusCard trip={trip} />
+            </PressableFeedback>
+          ))
+        )}
+
+        <BottomSheet
+          visible={Boolean(cancelTargetId)}
+          title="Why are you cancelling?"
+          onClose={() => {
+            if (!cancelling) setCancelTargetId(null);
+          }}
+        >
+          <View className="gap-3">
+            <View className="gap-2">
+              {CANCEL_REASONS.map((reason) => {
+                const selected = cancelReason === reason;
                 return (
                   <Button
-                    key={cat.id}
+                    key={reason}
                     variant={selected ? 'primary' : 'secondary'}
                     size="sm"
-                    className="rounded-full"
-                    onPress={() => setSelectedCategoryId(cat.id)}
+                    className="justify-start rounded-2xl"
+                    onPress={() => setCancelReason(reason)}
                   >
-                    <Button.Label>{cat.name}</Button.Label>
+                    <Button.Label>{reason}</Button.Label>
                   </Button>
                 );
               })}
             </View>
-          ) : null}
 
-          <View className="gap-1.5">
-            <Text className="text-xs font-semibold text-muted">Payment Method</Text>
-            <SegmentedControl
-              options={PAYMENT_OPTIONS}
-              value={paymentMethod}
-              onChange={setPaymentMethod}
-            />
+            {cancelReason === 'Other' ? (
+              <Input
+                value={customCancelReason}
+                onChangeText={setCustomCancelReason}
+                placeholder="Tell us why you are cancelling"
+              />
+            ) : null}
+
+            <View className="flex-row gap-2 pt-1">
+              <Button
+                variant="secondary"
+                isDisabled={cancelling}
+                onPress={() => setCancelTargetId(null)}
+                className="flex-1 rounded-full"
+              >
+                <Button.Label>Keep Ride</Button.Label>
+              </Button>
+              <Button
+                variant="danger"
+                isDisabled={cancelling}
+                onPress={handleConfirmCancelRide}
+                className="flex-1 rounded-full"
+              >
+                <Button.Label>{cancelling ? 'Cancelling...' : 'Continue'}</Button.Label>
+              </Button>
+            </View>
           </View>
+        </BottomSheet>
+      </ScrollView>
 
-          <RidePitStopCard
-            enabled={pitStopEnabled}
-            onToggle={setPitStopEnabled}
-            pitStopNote={pitStopNote}
-            onChangeNote={setPitStopNote}
-          />
+      {selectedEstimate ? (
+        <View
+          className="absolute right-0 bottom-0 left-0 border-t border-border bg-surface px-4 pt-3 shadow-lg"
+          style={{ paddingBottom: Math.max(14, insets.bottom + 8) }}
+        >
+          <View className="gap-2.5">
+            <View className="flex-row items-center justify-between gap-3">
+              <View className="flex-1 flex-row items-center gap-2.5">
+                {selectedTierMeta ? (
+                  <View className="h-10 w-10 items-center justify-center rounded-2xl bg-accent/15">
+                    <HugeiconsIcon icon={selectedTierMeta.icon} size={20} color={accent} />
+                  </View>
+                ) : null}
+                <View className="flex-1">
+                  <Text className="text-sm font-extrabold text-foreground" numberOfLines={1}>
+                    {selectedEstimate.categoryName} • {paymentLabel}
+                  </Text>
+                  <Text className="text-xs text-muted">
+                    {selectedEstimate.distanceKm.toFixed(1)} km • ~
+                    {selectedEstimate.estimatedDurationMin} min
+                    {pitStopEnabled ? ' • Pit-Stop' : ''}
+                  </Text>
+                </View>
+              </View>
+              <View className="items-end">
+                <Text className="text-[11px] font-semibold text-muted uppercase">Est. Fare</Text>
+                <Text className="text-xl font-extrabold text-accent">
+                  ₹{selectedEstimate.totalFare}
+                </Text>
+              </View>
+            </View>
 
-          <View className="flex-row gap-2">
-            <Button
-              variant="secondary"
-              isDisabled={estimating || submitting}
-              onPress={() => void fetchEstimate(false)}
-              className="flex-1 rounded-full"
-            >
-              <Button.Label>{estimating ? 'Estimating...' : 'Get Fare Estimate'}</Button.Label>
-            </Button>
             <Button
               isDisabled={submitting || !selectedCategoryId}
               onPress={() => void handleBookRide()}
-              className="flex-1 rounded-full"
+              className="min-h-12 w-full rounded-full"
             >
               <Button.Label>
                 {submitting
-                  ? 'Requesting...'
+                  ? 'Requesting Ride...'
                   : deliveryJobId
-                    ? 'Request Handoff'
-                    : 'Request Ride'}
+                    ? `Book Handoff • ₹${selectedEstimate.totalFare}`
+                    : `Book ${selectedEstimate.categoryName} • ₹${selectedEstimate.totalFare}`}
               </Button.Label>
             </Button>
           </View>
         </View>
-      </Card>
-
-      {activeTrip ? (
-        <View className="gap-3">
-          <Text className="text-base font-bold text-foreground">Active Ride</Text>
-          <TripStatusCard
-            trip={activeTrip}
-            onCancel={() => {
-              setCancelReason(CANCEL_REASONS[0]);
-              setCustomCancelReason('');
-              setCancelTargetId(activeTrip.id);
-            }}
-          />
-          {(activeTrip as unknown as { startPin?: string | null }).startPin ? (
-            <View className="flex-row items-center justify-between rounded-3xl border border-accent/25 bg-accent/10 px-4 py-3">
-              <Text className="text-xs font-bold text-foreground uppercase">
-                Share Ride Start PIN
-              </Text>
-              <Text className="text-lg font-extrabold tracking-widest text-accent">
-                {(activeTrip as unknown as { startPin: string }).startPin}
-              </Text>
-            </View>
-          ) : null}
-          {(
-            activeTrip as unknown as {
-              driver?: { name: string; latitude?: number | null; longitude?: number | null } | null;
-            }
-          ).driver ? (
-            <DriverInfoCard
-              name={(activeTrip as unknown as { driver: { name: string } }).driver.name}
-              vehicleLabel={
-                (
-                  activeTrip as unknown as {
-                    driver: { latitude?: number | null; longitude?: number | null };
-                  }
-                ).driver.latitude !== null &&
-                (
-                  activeTrip as unknown as {
-                    driver: { latitude?: number | null; longitude?: number | null };
-                  }
-                ).driver.latitude !== undefined
-                  ? `Live GPS: ${(activeTrip as unknown as { driver: { latitude: number } }).driver.latitude.toFixed(4)}, ${(activeTrip as unknown as { driver: { longitude: number } }).driver.longitude.toFixed(4)}`
-                  : `${mobileAppName} Ride Partner`
-              }
-            />
-          ) : null}
-          <SosButton
-            onPress={() => {
-              const targetTripId = (activeTrip as unknown as { tripId?: string | null }).tripId;
-              if (!targetTripId) {
-                showToast({
-                  title: 'Trip not active yet',
-                  description: 'SOS is available once a driver is assigned to your trip.',
-                  tone: 'warning',
-                });
-                return;
-              }
-              Alert.alert(
-                'Send Emergency SOS?',
-                `This will immediately alert ${mobileAppName} safety support with your location.`,
-                [
-                  { text: 'Cancel', style: 'cancel' },
-                  {
-                    text: 'Send SOS',
-                    style: 'destructive',
-                    onPress: () => {
-                      void (async () => {
-                        try {
-                          await mobileCustomerApi.request(
-                            `/rides/trips/${targetTripId}/safety-event`,
-                            {
-                              method: 'POST',
-                              body: JSON.stringify({
-                                eventType: 'sos',
-                                latitude: gpsPickup?.lat,
-                                longitude: gpsPickup?.lng,
-                              }),
-                            },
-                          );
-                          showToast({ title: 'Safety alert sent', tone: 'danger' });
-                        } catch (err) {
-                          showToast({
-                            title: 'SOS failed',
-                            description:
-                              err instanceof Error ? err.message : 'Unable to send safety alert',
-                            tone: 'danger',
-                          });
-                        }
-                      })();
-                    },
-                  },
-                ],
-              );
-            }}
-          />
-        </View>
       ) : null}
-
-      <Text className="text-base font-bold text-foreground">Recent Rides</Text>
-      {trips.length === 0 ? (
-        <AppEmptyState
-          title="No rides yet"
-          description="Book a bike, auto, or car ride anytime—or right after a delivery."
-        />
-      ) : (
-        trips.map((trip) => (
-          <PressableFeedback
-            key={trip.id}
-            onPress={() => router.push(`/rides/${trip.id}`)}
-            accessibilityRole="button"
-            accessibilityLabel={`View ride ${trip.id.slice(0, 8)}`}
-          >
-            <TripStatusCard trip={trip} />
-          </PressableFeedback>
-        ))
-      )}
-
-      <BottomSheet
-        visible={Boolean(cancelTargetId)}
-        title="Why are you cancelling?"
-        onClose={() => {
-          if (!cancelling) setCancelTargetId(null);
-        }}
-      >
-        <View className="gap-3">
-          <View className="gap-2">
-            {CANCEL_REASONS.map((reason) => {
-              const selected = cancelReason === reason;
-              return (
-                <Button
-                  key={reason}
-                  variant={selected ? 'primary' : 'secondary'}
-                  size="sm"
-                  className="justify-start rounded-2xl"
-                  onPress={() => setCancelReason(reason)}
-                >
-                  <Button.Label>{reason}</Button.Label>
-                </Button>
-              );
-            })}
-          </View>
-
-          {cancelReason === 'Other' ? (
-            <Input
-              value={customCancelReason}
-              onChangeText={setCustomCancelReason}
-              placeholder="Tell us why you are cancelling"
-            />
-          ) : null}
-
-          <View className="flex-row gap-2 pt-1">
-            <Button
-              variant="secondary"
-              isDisabled={cancelling}
-              onPress={() => setCancelTargetId(null)}
-              className="flex-1 rounded-full"
-            >
-              <Button.Label>Keep Ride</Button.Label>
-            </Button>
-            <Button
-              variant="danger"
-              isDisabled={cancelling}
-              onPress={handleConfirmCancelRide}
-              className="flex-1 rounded-full"
-            >
-              <Button.Label>{cancelling ? 'Cancelling...' : 'Continue'}</Button.Label>
-            </Button>
-          </View>
-        </View>
-      </BottomSheet>
-    </ScrollView>
+    </View>
   );
 }

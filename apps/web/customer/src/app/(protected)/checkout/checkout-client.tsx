@@ -1,0 +1,413 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { Button, Card, Chip } from '@heroui/react';
+import {
+  AddressPicker,
+  AppButton,
+  AppEmptyState,
+  AppErrorState,
+  AppInput,
+  AppSelect,
+  AppSpinner,
+  CartLineItem,
+  MultiCheckoutBanner,
+  PriceSummary,
+  appToast,
+  inferBundleOrderType,
+} from '@org/ui-web';
+import { CustomerShell } from '../../../components/customer-shell';
+import { customerApi } from '../../../lib/auth';
+
+interface CartGroup {
+  cartId: string;
+  storeId: string;
+  storeName: string;
+  itemCount: number;
+  subtotal: string;
+  items: Array<{
+    id: string;
+    catalogItemId: string;
+    variantId: string | null;
+    quantity: number;
+    unitPrice: string;
+    notes: string | null;
+    itemName: string;
+    itemType: string;
+  }>;
+}
+
+interface CustomerAddress {
+  id: string;
+  label: string;
+  addressLine1: string;
+  city: string;
+  latitude: number;
+  longitude: number;
+  isDefault: boolean;
+}
+
+interface QuoteResponse {
+  subtotal: number;
+  deliveryFee: number;
+  platformFee?: number;
+  discountAmount: number;
+  taxAmount: number;
+  totalAmount: number;
+  currency?: string;
+}
+
+export default function CheckoutClient() {
+  const router = useRouter();
+  const [carts, setCarts] = useState<CartGroup[]>([]);
+  const [addresses, setAddresses] = useState<CustomerAddress[]>([]);
+  const [selectedAddressId, setSelectedAddressId] = useState<string>('');
+  const [paymentMethod, setPaymentMethod] = useState<'online' | 'cod' | 'wallet'>('online');
+  const [offerCode, setOfferCode] = useState('');
+  const [notes, setNotes] = useState('');
+  const [quote, setQuote] = useState<QuoteResponse | null>(null);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [placing, setPlacing] = useState(false);
+  const idempotencyRef = useRef<string | null>(null);
+
+  const loadCheckoutState = useCallback(async () => {
+    setError(null);
+    try {
+      const [cartRes, addrRes] = await Promise.all([
+        customerApi.get<CartGroup[]>('/cart/mine'),
+        customerApi.get<CustomerAddress[]>('/customers/addresses'),
+      ]);
+      const nextCarts = Array.isArray(cartRes) ? cartRes : [];
+      const nextAddrs = Array.isArray(addrRes) ? addrRes : [];
+      setCarts(nextCarts);
+      setAddresses(nextAddrs);
+      if (nextAddrs.length > 0) {
+        const defaultAddr = nextAddrs.find((a) => a.isDefault) ?? nextAddrs[0];
+        setSelectedAddressId((prev) => prev || defaultAddr.id);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load checkout');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadCheckoutState();
+  }, [loadCheckoutState]);
+
+  const isBundle = carts.length >= 2 && carts.length <= 3;
+
+  const refreshQuote = useCallback(async () => {
+    if (carts.length === 0 || !selectedAddressId) {
+      setQuote(null);
+      setQuoteError(null);
+      return;
+    }
+    setQuoteError(null);
+    try {
+      if (isBundle) {
+        const q = await customerApi.post<QuoteResponse>('/orders/bundle/quote', {
+          stores: carts.slice(0, 3).map((cart) => ({
+            storeId: cart.storeId,
+            orderType: inferBundleOrderType(undefined, cart.items[0]?.itemType),
+          })),
+          addressId: selectedAddressId,
+        });
+        setQuote(q);
+      } else if (carts.length === 1) {
+        const single = carts[0];
+        const q = await customerApi.post<QuoteResponse>('/orders/quote', {
+          storeId: single.storeId,
+          addressId: selectedAddressId,
+          ...(offerCode.trim() ? { offerCode: offerCode.trim() } : {}),
+        });
+        setQuote(q);
+      }
+    } catch (err) {
+      setQuote(null);
+      setQuoteError(err instanceof Error ? err.message : 'Unable to quote order');
+    }
+  }, [carts, isBundle, offerCode, selectedAddressId]);
+
+  useEffect(() => {
+    void refreshQuote();
+  }, [refreshQuote]);
+
+  const handleUpdateQty = async (cartItemId: string, nextQty: number) => {
+    try {
+      if (nextQty <= 0) {
+        await customerApi.delete(`/cart/items/${cartItemId}`);
+      } else {
+        await customerApi.patch(`/cart/items/${cartItemId}`, { quantity: nextQty });
+      }
+      await loadCheckoutState();
+    } catch (err) {
+      appToast.danger('Update failed', err instanceof Error ? err.message : 'Unable to update item');
+    }
+  };
+
+  const handlePlaceOrder = async () => {
+    if (carts.length === 0) return;
+    if (!selectedAddressId) {
+      appToast.warning('Delivery address required', 'Select or add a delivery address first.');
+      return;
+    }
+
+    setPlacing(true);
+    try {
+      if (!idempotencyRef.current) {
+        idempotencyRef.current = `checkout_${crypto.randomUUID()}`;
+      }
+
+      if (isBundle) {
+        const res = await customerApi.post<{
+          bundleId?: string;
+          orders?: Array<{ id: string }>;
+        }>('/orders/bundle', {
+          stores: carts.slice(0, 3).map((cart) => ({
+            storeId: cart.storeId,
+            orderType: inferBundleOrderType(undefined, cart.items[0]?.itemType),
+          })),
+          addressId: selectedAddressId,
+          paymentMethod,
+          notes: notes.trim() || undefined,
+          idempotencyKey: idempotencyRef.current,
+        });
+        idempotencyRef.current = null;
+        appToast.success('Combo Bundle Placed!', '1 partner assigned across your stops.');
+        const firstOrderId = res.orders?.[0]?.id;
+        router.push(firstOrderId ? `/orders/${firstOrderId}` : '/dashboard?tab=orders');
+        return;
+      }
+
+      if (carts.length > 3) {
+        appToast.warning('Max 3 stores', 'Clear extra store carts so at most 3 stores are bundled.');
+        return;
+      }
+
+      const primary = carts[0];
+      const itemType = primary.items[0]?.itemType ?? 'food';
+      const orderType = itemType === 'home_food' ? 'home_food' : itemType;
+      const created = await customerApi.post<{ id: string; orderNumber: string; status: string }>(
+        '/orders',
+        {
+          storeId: primary.storeId,
+          addressId: selectedAddressId,
+          orderType,
+          paymentMethod,
+          notes: notes.trim() || undefined,
+          ...(offerCode.trim() ? { offerCode: offerCode.trim() } : {}),
+          idempotencyKey: idempotencyRef.current,
+        },
+      );
+      idempotencyRef.current = null;
+
+      if (paymentMethod === 'online' && created.status === 'payment_pending') {
+        await customerApi.post(`/orders/${created.id}/payment/initiate`).catch(() => null);
+      }
+
+      appToast.success('Order Placed', `Order ${created.orderNumber} confirmed.`);
+      router.push(`/orders/${created.id}`);
+    } catch (err) {
+      appToast.danger('Checkout failed', err instanceof Error ? err.message : 'Unable to place order');
+    } finally {
+      setPlacing(false);
+    }
+  };
+
+  const fallbackSubtotal = carts.reduce((sum, c) => sum + Number(c.subtotal || 0), 0);
+
+  return (
+    <CustomerShell activeNav="checkout">
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 className="text-2xl font-bold text-foreground">Checkout</h1>
+            <p className="text-xs text-muted">
+              Review your cart, confirm delivery address, and place single or multi-store bundle orders.
+            </p>
+          </div>
+          <Button size="sm" variant="outline" onPress={() => router.push('/dashboard')}>
+            + Continue Shopping
+          </Button>
+        </div>
+
+        {loading ? (
+          <div className="flex justify-center py-12">
+            <AppSpinner label="Loading cart and addresses..." />
+          </div>
+        ) : error ? (
+          <AppErrorState
+            title="Could not load checkout"
+            message={error}
+            onRetry={() => void loadCheckoutState()}
+          />
+        ) : carts.length === 0 ? (
+          <AppEmptyState
+            title="Your cart is empty"
+            description="Browse nearby restaurants, grocery stores, and home chefs to add items."
+            actionLabel="Discover Stores"
+            onAction={() => router.push('/dashboard')}
+          />
+        ) : (
+          <div className="grid gap-6 lg:grid-cols-12">
+            <div className="space-y-4 lg:col-span-7">
+              <MultiCheckoutBanner
+                compact
+                storeCount={carts.length}
+                onAddStore={() => router.push('/dashboard?tab=bundle')}
+              />
+
+              {carts.map((cart) => (
+                <Card key={cart.cartId} className="rounded-2xl border border-border bg-surface p-2">
+                  <Card.Header>
+                    <div className="flex w-full items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Card.Title className="text-base font-semibold">{cart.storeName}</Card.Title>
+                        <Chip size="sm" variant="soft" color="default">
+                          {cart.itemCount} item(s)
+                        </Chip>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onPress={() => router.push(`/stores/${cart.storeId}`)}
+                        >
+                          Add Items
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="danger-soft"
+                          onPress={async () => {
+                            await customerApi.delete(`/cart/${cart.storeId}`);
+                            await loadCheckoutState();
+                          }}
+                        >
+                          Clear
+                        </Button>
+                      </div>
+                    </div>
+                  </Card.Header>
+                  <Card.Content>
+                    {cart.items.map((item) => (
+                      <CartLineItem
+                        key={item.id}
+                        item={{
+                          id: item.id,
+                          catalogItemId: item.catalogItemId,
+                          name: item.itemName,
+                          unitPrice: Number(item.unitPrice),
+                          quantity: item.quantity,
+                          notes: item.notes,
+                        }}
+                        onUpdateQuantity={(qty) => void handleUpdateQty(item.id, qty)}
+                        onRemove={() => void handleUpdateQty(item.id, 0)}
+                      />
+                    ))}
+                  </Card.Content>
+                </Card>
+              ))}
+
+              <Card className="rounded-2xl border border-border bg-surface p-2">
+                <Card.Header>
+                  <Card.Title className="text-base font-semibold">Delivery Address</Card.Title>
+                </Card.Header>
+                <Card.Content>
+                  <AddressPicker
+                    addresses={addresses.map((a) => ({
+                      id: a.id,
+                      label: a.label,
+                      addressLine1: a.addressLine1,
+                      city: a.city,
+                      latitude: Number(a.latitude ?? 0),
+                      longitude: Number(a.longitude ?? 0),
+                      isDefault: Boolean(a.isDefault),
+                    }))}
+                    selectedId={selectedAddressId}
+                    onSelect={setSelectedAddressId}
+                    onAddNew={() => router.push('/dashboard?tab=addresses')}
+                  />
+                </Card.Content>
+              </Card>
+            </div>
+
+            <div className="space-y-4 lg:col-span-5">
+              <Card className="rounded-2xl border border-border bg-surface p-2">
+                <Card.Header>
+                  <Card.Title className="text-base font-semibold">Payment &amp; Summary</Card.Title>
+                </Card.Header>
+                <Card.Content className="space-y-4">
+                  <AppSelect
+                    label="Payment Method"
+                    value={paymentMethod}
+                    onChange={(val) => setPaymentMethod(val as 'online' | 'cod' | 'wallet')}
+                    options={[
+                      { value: 'online', label: 'Online (UPI / Card / NetBanking)' },
+                      { value: 'cod', label: 'Cash on Delivery (COD)' },
+                      { value: 'wallet', label: 'MERVHAT Wallet' },
+                    ]}
+                  />
+
+                  {!isBundle ? (
+                    <AppInput
+                      name="offerCode"
+                      label="Promo / Offer Code"
+                      placeholder="Optional store promo code"
+                      value={offerCode}
+                      onChange={setOfferCode}
+                    />
+                  ) : null}
+
+                  <AppInput
+                    name="notes"
+                    label="Delivery Instructions"
+                    placeholder="Gate code, ring bell, leave at door..."
+                    value={notes}
+                    onChange={setNotes}
+                  />
+
+                  {quoteError ? (
+                    <p className="rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">
+                      {quoteError}
+                    </p>
+                  ) : null}
+
+                  <PriceSummary
+                    summary={
+                      quote ?? {
+                        subtotal: fallbackSubtotal,
+                        deliveryFee: 0,
+                        taxAmount: 0,
+                        discountAmount: 0,
+                        totalAmount: fallbackSubtotal,
+                      }
+                    }
+                    currency={quote?.currency ?? 'INR'}
+                  />
+
+                  <AppButton
+                    variant="primary"
+                    className="w-full"
+                    isLoading={placing}
+                    loadingText="Placing order..."
+                    isDisabled={!selectedAddressId || carts.length > 3}
+                    onPress={() => void handlePlaceOrder()}
+                  >
+                    {isBundle
+                      ? `Place ${carts.length}-Store Combo Bundle`
+                      : 'Place Order'}
+                  </AppButton>
+                </Card.Content>
+              </Card>
+            </div>
+          </div>
+        )}
+      </div>
+    </CustomerShell>
+  );
+}

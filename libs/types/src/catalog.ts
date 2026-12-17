@@ -10,6 +10,13 @@ export interface CatalogCategorySummary {
   createdAt: string;
 }
 
+export interface ComboItemEntry {
+  catalogItemId?: string;
+  name: string;
+  quantity: number;
+  unitLabel?: string;
+}
+
 export interface CatalogItemSummary {
   id: string;
   storeId: string;
@@ -24,7 +31,55 @@ export interface CatalogItemSummary {
   sku: string | null;
   isAvailable: boolean;
   isFeatured: boolean;
+  isCombo?: boolean;
+  comboItems?: ComboItemEntry[];
   quantityOnHand?: number | null;
+}
+
+export interface DishDiscoveryItem {
+  id: string;
+  storeId: string;
+  storeName: string;
+  storeRatingAverage: number;
+  storeRatingCount: number;
+  estimatedDeliveryMinutes: number;
+  distanceKm: number;
+  isOpen: boolean;
+  name: string;
+  description: string | null;
+  basePrice: string;
+  compareAtPrice: string | null;
+  isVegetarian: boolean;
+  isFeatured: boolean;
+  isCombo: boolean;
+  comboItems: ComboItemEntry[];
+  imageUrl: string | null;
+  categoryName: string | null;
+}
+
+export interface SpotlightRestaurant {
+  storeId: string;
+  storeName: string;
+  slug: string;
+  businessType: string;
+  coverImageUrl: string | null;
+  city: string;
+  publicArea: string;
+  distanceKm: number;
+  isOpen: boolean;
+  ratingAverage: number;
+  ratingCount: number;
+  estimatedDeliveryMinutes: number;
+  activeOfferTitle: string | null;
+  dishes: DishDiscoveryItem[];
+}
+
+export interface DishDiscoveryResponse {
+  items: DishDiscoveryItem[];
+  spotlightRestaurant: SpotlightRestaurant | null;
+  page: number;
+  limit: number;
+  total: number;
 }
 
 export interface ProductVariantSummary {

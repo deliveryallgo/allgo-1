@@ -1,7 +1,16 @@
 import { getSafeAppRedirectPath } from '@org/auth/client';
 import { NextResponse, type NextRequest } from 'next/server';
 
-const PROTECTED_PREFIXES = ['/dashboard', '/complete-profile'];
+const PROTECTED_PREFIXES = [
+  '/dashboard',
+  '/complete-profile',
+  '/stores',
+  '/checkout',
+  '/orders',
+  '/rides',
+  '/parcel',
+  '/laundry',
+];
 
 function hasBetterAuthSessionCookie(request: NextRequest): boolean {
   return Boolean(

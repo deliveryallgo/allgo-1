@@ -49,6 +49,11 @@ export default function DriverProfileScreen() {
         title="Driver Settings"
         items={[
           {
+            title: 'KYC & Vehicle Verification',
+            subtitle: 'Document status, license, and vehicle details',
+            onPress: () => router.push('/kyc' as never),
+          },
+          {
             title: 'Payouts & Earnings',
             subtitle: 'View daily payouts and trip ledger',
             onPress: () => router.push('/(protected)/(tabs)/earnings'),

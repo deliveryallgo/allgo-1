@@ -95,14 +95,33 @@ interface SubscriptionRow {
 const NAV_ITEMS = [
   { id: 'discover', label: 'Discover' },
   { id: 'bundle', label: 'Combo Bundle' },
+  { id: 'rides', label: 'Rides' },
   { id: 'parcel', label: 'Send Parcel' },
-  { id: 'rides', label: 'Book Ride' },
+  { id: 'laundry', label: 'Laundry' },
+  { id: 'checkout', label: 'Checkout' },
   { id: 'orders', label: 'Orders' },
   { id: 'addresses', label: 'Addresses' },
   { id: 'notifications', label: 'Alerts' },
   { id: 'subscriptions', label: 'Following' },
   { id: 'devices', label: 'Devices' },
 ];
+
+const DEDICATED_ROUTE_BY_NAV: Record<string, string> = {
+  rides: '/rides',
+  parcel: '/parcel',
+  laundry: '/laundry',
+  checkout: '/checkout',
+};
+
+const VALID_DASHBOARD_TABS = new Set([
+  'discover',
+  'bundle',
+  'orders',
+  'addresses',
+  'notifications',
+  'subscriptions',
+  'devices',
+]);
 
 async function geocodeAddress(
   query: string,
@@ -124,11 +143,13 @@ async function geocodeAddress(
   return { latitude: first.latitude, longitude: first.longitude };
 }
 
-export default function CustomerPage() {
+export default function CustomerPage({ initialTab }: { initialTab?: string }) {
   const router = useRouter();
   const [identity, setIdentity] = useState<AuthenticatedIdentity | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeNav, setActiveNav] = useState('discover');
+  const [activeNav, setActiveNav] = useState(
+    initialTab && VALID_DASHBOARD_TABS.has(initialTab) ? initialTab : 'discover',
+  );
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -279,6 +300,12 @@ export default function CustomerPage() {
       );
     }
   }, []);
+
+  useEffect(() => {
+    if (initialTab && VALID_DASHBOARD_TABS.has(initialTab)) {
+      setActiveNav(initialTab);
+    }
+  }, [initialTab]);
 
   useEffect(() => {
     void loadData();
@@ -577,7 +604,14 @@ export default function CustomerPage() {
       userLabel={identity.customerProfile.displayName}
       navItems={NAV_ITEMS}
       activeNav={activeNav}
-      onSelectNav={setActiveNav}
+      onSelectNav={(id) => {
+        const dedicatedRoute = DEDICATED_ROUTE_BY_NAV[id];
+        if (dedicatedRoute) {
+          router.push(dedicatedRoute);
+          return;
+        }
+        setActiveNav(id);
+      }}
       onSignOut={async () => {
         await customerAuthClient.signOut();
         setIdentity(null);
@@ -622,9 +656,11 @@ export default function CustomerPage() {
               } else if (action === 'grocery') {
                 setBusinessFilter('independent_store');
               } else if (action === 'rides' || action === 'pitstop') {
-                setActiveNav('rides');
+                router.push('/rides');
               } else if (action === 'parcel') {
-                setActiveNav('parcel');
+                router.push('/parcel');
+              } else if (action === 'laundry') {
+                router.push('/laundry');
               } else if (action === 'bundle') {
                 setActiveNav('bundle');
               }
@@ -687,9 +723,16 @@ export default function CustomerPage() {
                       {store.businessType} · {store.publicArea}
                     </p>
                   </div>
-                  <div className="mt-4 flex gap-2">
-                    <Button size="sm" variant="primary" onPress={() => handleOpenStore(store)}>
-                      Browse Menu
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onPress={() => router.push(`/stores/${store.storeId}`)}
+                    >
+                      Open Store
+                    </Button>
+                    <Button size="sm" variant="secondary" onPress={() => handleOpenStore(store)}>
+                      Quick Preview
                     </Button>
                     <Button size="sm" variant="outline" onPress={() => handleFollowStore(store)}>
                       Subscribe
@@ -1047,19 +1090,7 @@ export default function CustomerPage() {
                       <Button
                         size="sm"
                         variant="outline"
-                        onPress={async () => {
-                          setErrorMessage(null);
-                          try {
-                            const detail = await customerApi.get<WebOrderDetail>(
-                              `/orders/${ord.id}`,
-                            );
-                            setTrackedOrder(detail);
-                          } catch (err) {
-                            setErrorMessage(
-                              err instanceof Error ? err.message : 'Failed to load order details',
-                            );
-                          }
-                        }}
+                        onPress={() => router.push(`/orders/${ord.id}`)}
                       >
                         Track
                       </Button>

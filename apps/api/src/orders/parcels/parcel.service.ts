@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   APP_IDS,
@@ -32,6 +33,7 @@ import { createMockOrProviderPaymentIntent } from '@org/payments';
 import type { AuthenticatedIdentity } from '@org/types';
 import { haversineDistanceKm, roundMoney, toMoneyString } from '@org/utils';
 import { z } from 'zod';
+import { EventBusService } from '../../events/event-bus.interface';
 import { RealtimeService } from '../../notifications/realtime.service';
 import { scopeIdempotencyKey } from '../idempotency.util';
 import { WalletService } from '../../wallet/wallet.service';
@@ -68,6 +70,7 @@ export class ParcelService {
   constructor(
     private readonly realtime: RealtimeService,
     private readonly walletService: WalletService = new WalletService(),
+    @Optional() private readonly eventBus?: EventBusService,
   ) {}
 
   async estimateParcel(body: z.infer<typeof parcelEstimateSchema>) {
@@ -143,19 +146,19 @@ export class ParcelService {
       body.paymentMethod === 'wallet'
         ? this.createWalletPaymentResult(body.idempotencyKey, scopedKey, quote.fee)
         : body.paymentMethod === 'cod'
-        ? {
-            provider: 'cod',
-            providerTransactionId: `cod_pcl_${customerId.slice(0, 6)}_${Date.now()}`,
-            status: 'pending' as const,
-            amount: quote.fee,
-            currency: 'INR',
-          }
-        : await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
-            amount: quote.fee,
-            referenceId: `PCL_${customerId.slice(0, 6)}`,
-            idempotencyKey: scopedKey ?? `pcl_${customerId}_${Date.now()}`,
-            customerUserId: identity.userId,
-          });
+          ? {
+              provider: 'cod',
+              providerTransactionId: `cod_pcl_${customerId.slice(0, 6)}_${Date.now()}`,
+              status: 'pending' as const,
+              amount: quote.fee,
+              currency: 'INR',
+            }
+          : await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
+              amount: quote.fee,
+              referenceId: `PCL_${customerId.slice(0, 6)}`,
+              idempotencyKey: scopedKey ?? `pcl_${customerId}_${Date.now()}`,
+              customerUserId: identity.userId,
+            });
     if (paymentResult.status === 'failed') {
       throw new BadRequestException('Parcel payment failed');
     }
@@ -255,6 +258,25 @@ export class ParcelService {
       // Post-commit notification failure must not fail parcel creation.
     }
 
+    this.eventBus?.publish({
+      entityType: 'parcel',
+      entityId: created.id,
+      eventType: 'parcel.requested',
+      status: created.status,
+      previousStatus: null,
+      payload: {
+        deliveryJobId: created.id,
+        estimatedFee: toMoneyString(quote.fee),
+        packageSize: body.packageSize,
+      },
+      audience: {
+        userIds: [identity.userId],
+        customerIds: [customerId],
+        broadcastDrivers: true,
+        broadcastAdmins: true,
+      },
+    });
+
     return {
       deliveryJob: created,
       estimatedFee: toMoneyString(quote.fee),
@@ -314,8 +336,8 @@ export class ParcelService {
         if (partner) {
           driver = {
             name: partner.name,
-            latitude: isTerminalParcelStatus(job.status) ? null : partner.latitude ?? null,
-            longitude: isTerminalParcelStatus(job.status) ? null : partner.longitude ?? null,
+            latitude: isTerminalParcelStatus(job.status) ? null : (partner.latitude ?? null),
+            longitude: isTerminalParcelStatus(job.status) ? null : (partner.longitude ?? null),
           };
         }
       }
@@ -413,8 +435,8 @@ export class ParcelService {
           phone: partner.phone ?? null,
           vehicleType: vehicle?.vehicleType ?? null,
           vehicleNumber: vehicle?.registrationNumber ?? null,
-          latitude: isTerminalParcelStatus(job.status) ? null : partner.latitude ?? null,
-          longitude: isTerminalParcelStatus(job.status) ? null : partner.longitude ?? null,
+          latitude: isTerminalParcelStatus(job.status) ? null : (partner.latitude ?? null),
+          longitude: isTerminalParcelStatus(job.status) ? null : (partner.longitude ?? null),
         };
       }
     }
@@ -527,6 +549,21 @@ export class ParcelService {
       }
     }
 
+    this.eventBus?.publish({
+      entityType: 'parcel',
+      entityId: cancelled.id,
+      eventType: 'parcel.cancelled',
+      status: cancelled.status,
+      previousStatus: job.status,
+      payload: { deliveryJobId: cancelled.id },
+      audience: {
+        userIds: [identity.userId],
+        customerIds: cancelled.customerId ? [cancelled.customerId] : [],
+        partnerIds: job.partnerId ? [job.partnerId] : [],
+        broadcastAdmins: true,
+      },
+    });
+
     return cancelled;
   }
 
@@ -549,7 +586,5 @@ export class ParcelService {
 }
 
 function isTerminalParcelStatus(status: string) {
-  return (
-    status === DELIVERY_JOB_STATUSES.DELIVERED || status === DELIVERY_JOB_STATUSES.CANCELLED
-  );
+  return status === DELIVERY_JOB_STATUSES.DELIVERED || status === DELIVERY_JOB_STATUSES.CANCELLED;
 }

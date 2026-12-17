@@ -1,21 +1,42 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Image,
+  RefreshControl,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { HugeiconsIcon } from '@hugeicons/react-native';
-import { ArrowLeft01Icon, Location01Icon } from '@hugeicons/core-free-icons';
+import {
+  ArrowLeft01Icon,
+  Location01Icon,
+  Restaurant01Icon,
+  StarIcon,
+  Tag01Icon,
+} from '@hugeicons/core-free-icons';
 import { Button, PressableFeedback } from 'heroui-native';
 import { useThemeColor } from 'heroui-native/hooks';
-import type { NearbyStoreResult } from '@org/types';
+import type {
+  DishDiscoveryItem,
+  DishDiscoveryResponse,
+  NearbyStoreResult,
+  SpotlightRestaurant,
+} from '@org/types';
 import {
   AppEmptyState,
   CartFloatingBar,
   formatPaiseAsInr,
+  parseDecimalStringToPaise,
   SearchBar,
   SegmentedControl,
   SkeletonCard,
   StoreCard,
   detectCurrentLocation,
   isValidGeoPoint,
+  useToast,
 } from '@org/ui-mobile';
 import { LocationPickerSheet } from '../../../components/location-picker-sheet';
 import { mobileCustomerApi } from '../../../lib/auth';
@@ -56,8 +77,17 @@ const SORT_OPTIONS: Array<{ value: SortOption; label: string }> = [
 
 export default function StoreListingScreen() {
   const params = useLocalSearchParams<{ service?: string }>();
-  const [accent, foreground] = useThemeColor(['accent', 'foreground']);
-  const { identity, cartsByStore } = useSession();
+  const { showToast } = useToast();
+  const [accent, foreground, warning] = useThemeColor(['accent', 'foreground', 'warning']);
+  const {
+    identity,
+    cartsByStore,
+    activeCartStoreId,
+    setActiveCartStore,
+    addItemToCart,
+    updateLineQuantity,
+    clearStoreCart,
+  } = useSession();
   const serviceType = typeof params.service === 'string' ? params.service : '';
   const profileLat = identity?.customerProfile?.defaultLatitude;
   const profileLon = identity?.customerProfile?.defaultLongitude;
@@ -68,6 +98,8 @@ export default function StoreListingScreen() {
   );
   const [services, setServices] = useState<ServicesResponse['items']>([]);
   const [stores, setStores] = useState<NearbyStoreResult[]>([]);
+  const [popularDishes, setPopularDishes] = useState<DishDiscoveryItem[]>([]);
+  const [spotlightRestaurant, setSpotlightRestaurant] = useState<SpotlightRestaurant | null>(null);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
@@ -137,14 +169,34 @@ export default function StoreListingScreen() {
           ...(serviceType ? { serviceType } : {}),
           ...(debouncedSearch ? { search: debouncedSearch } : {}),
         });
-        const [serviceResult, discovery] = await Promise.all([
+        const shouldFetchDishes = serviceType === 'food' && !append;
+        const dishQuery = new URLSearchParams({
+          latitude: String(coords.latitude),
+          longitude: String(coords.longitude),
+          limit: '12',
+          ...(debouncedSearch ? { search: debouncedSearch } : {}),
+        });
+
+        const [serviceResult, discovery, dishesRes] = await Promise.all([
           mobileCustomerApi.request<ServicesResponse>('/services'),
           mobileCustomerApi.request<DiscoveryResponse>(`/discovery/nearby?${query.toString()}`),
+          shouldFetchDishes
+            ? mobileCustomerApi
+                .request<DishDiscoveryResponse>(`/discovery/dishes?${dishQuery.toString()}`)
+                .catch(() => null)
+            : Promise.resolve(null),
         ]);
         setServices(serviceResult.items ?? []);
         setStores((current) => (append ? [...current, ...discovery.items] : discovery.items));
         setPage(discovery.page);
         setTotal(discovery.total);
+        if (serviceType !== 'food') {
+          setPopularDishes([]);
+          setSpotlightRestaurant(null);
+        } else if (shouldFetchDishes) {
+          setPopularDishes(Array.isArray(dishesRes?.items) ? dishesRes.items : []);
+          setSpotlightRestaurant(dishesRes?.spotlightRestaurant ?? null);
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Unable to load nearby stores');
       } finally {
@@ -182,8 +234,7 @@ export default function StoreListingScreen() {
 
   const currentService = services.find((service) => service.serviceType === serviceType);
   const storeServices = services.filter(
-    (service) =>
-      service.status !== 'disabled' && ['food', 'grocery'].includes(service.serviceType),
+    (service) => service.status !== 'disabled' && ['food', 'grocery'].includes(service.serviceType),
   );
   const unsupportedActiveService = Boolean(
     serviceType &&
@@ -224,6 +275,239 @@ export default function StoreListingScreen() {
     (totalAmount, cart) => totalAmount + cart.subtotalPaise,
     0,
   );
+
+  const addDishDirectly = async (dish: DishDiscoveryItem) => {
+    try {
+      await addItemToCart({
+        storeId: dish.storeId,
+        storeName: dish.storeName,
+        catalogItemId: dish.id,
+        variantId: null,
+        name: dish.name,
+        itemType: 'food',
+        delta: 1,
+      });
+      showToast({ title: 'Added to cart', description: dish.name, tone: 'success' });
+    } catch (err) {
+      showToast({
+        title: 'Select dish options',
+        description: err instanceof Error ? err.message : 'Choose options on dish page',
+        tone: 'info',
+      });
+      router.push(`/products/${dish.id}`);
+    }
+  };
+
+  const handleQuickAddDish = (dish: DishDiscoveryItem) => {
+    if (!dish.isOpen) {
+      showToast({ title: `${dish.storeName} is currently closed`, tone: 'warning' });
+      return;
+    }
+    const existingStoreCart = cartsByStore[dish.storeId];
+    const otherStoreId =
+      activeCartStoreId &&
+      activeCartStoreId !== dish.storeId &&
+      (cartsByStore[activeCartStoreId]?.items.length ?? 0) > 0
+        ? activeCartStoreId
+        : null;
+
+    if (!otherStoreId || existingStoreCart) {
+      void addDishDirectly(dish);
+      return;
+    }
+
+    const otherName = cartsByStore[otherStoreId]?.storeName ?? '';
+    Alert.alert(
+      'Cart from another store',
+      `Your cart has items from ${otherName}. Keep both for a bundle or clear the previous cart?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Keep both',
+          onPress: () => {
+            setActiveCartStore(dish.storeId);
+            void addDishDirectly(dish);
+          },
+        },
+        {
+          text: 'Clear previous cart',
+          style: 'destructive',
+          onPress: () => {
+            void clearStoreCart(otherStoreId)
+              .then(() => addDishDirectly(dish))
+              .catch((err) =>
+                showToast({
+                  title: 'Unable to clear previous cart',
+                  description: err instanceof Error ? err.message : 'Please try again',
+                  tone: 'danger',
+                }),
+              );
+          },
+        },
+      ],
+    );
+  };
+
+  const renderHorizontalDishCard = (
+    dish: DishDiscoveryItem,
+    options?: { showStore?: boolean; compact?: boolean },
+  ) => {
+    const showStore = options?.showStore ?? true;
+    const compact = options?.compact ?? false;
+    const pricePaise = parseDecimalStringToPaise(dish.basePrice);
+    const compareAtPaise = dish.compareAtPrice ? parseDecimalStringToPaise(dish.compareAtPrice) : 0;
+    const showCompareAt = compareAtPaise > pricePaise;
+    const savingsPaise = showCompareAt ? compareAtPaise - pricePaise : 0;
+
+    const storeCart = cartsByStore[dish.storeId];
+    const matchingLines = storeCart?.items.filter((line) => line.catalogItemId === dish.id) ?? [];
+    const quantityInCart = matchingLines.reduce((sum, line) => sum + line.quantity, 0);
+
+    return (
+      <View
+        key={dish.id}
+        className={`${compact ? 'w-40 bg-background' : 'w-44 bg-surface'} justify-between rounded-3xl border border-border p-2.5 shadow-sm`}
+      >
+        <PressableFeedback
+          onPress={() => router.push(`/products/${dish.id}`)}
+          accessibilityRole="button"
+          accessibilityLabel={`View ${dish.name}`}
+          className="gap-1.5 active:opacity-85"
+        >
+          <View className="relative">
+            {dish.imageUrl ? (
+              <Image
+                source={{ uri: dish.imageUrl }}
+                className={`${compact ? 'h-24' : 'h-28'} w-full rounded-2xl bg-surface-secondary`}
+                resizeMode="cover"
+              />
+            ) : (
+              <View
+                className={`${compact ? 'h-24' : 'h-28'} w-full items-center justify-center rounded-2xl bg-accent/10`}
+              >
+                <HugeiconsIcon icon={Restaurant01Icon} size={24} color={accent} />
+              </View>
+            )}
+            <View className="absolute top-2 left-2 rounded bg-surface/95 p-0.5 shadow-sm">
+              <View
+                className={`h-3.5 w-3.5 items-center justify-center rounded border ${
+                  dish.isVegetarian ? 'border-success' : 'border-danger'
+                }`}
+              >
+                <View
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    dish.isVegetarian ? 'bg-success' : 'bg-danger'
+                  }`}
+                />
+              </View>
+            </View>
+            {savingsPaise > 0 ? (
+              <View className="absolute right-2 bottom-2 rounded-full bg-success px-2 py-0.5">
+                <Text className="text-[10px] font-bold text-white">
+                  Save {formatPaiseAsInr(savingsPaise)}
+                </Text>
+              </View>
+            ) : dish.isCombo ? (
+              <View className="absolute right-2 bottom-2 rounded-full bg-accent px-2 py-0.5">
+                <Text className="text-[10px] font-bold text-white">Combo</Text>
+              </View>
+            ) : null}
+          </View>
+
+          <Text className="text-sm font-bold text-foreground" numberOfLines={1}>
+            {dish.name}
+          </Text>
+
+          {showStore ? (
+            <View className="gap-0.5">
+              <PressableFeedback
+                onPress={() => router.push(`/stores/${dish.storeId}`)}
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${dish.storeName}`}
+              >
+                <Text className="text-[11px] font-semibold text-muted" numberOfLines={1}>
+                  {dish.storeName}
+                </Text>
+              </PressableFeedback>
+              <View className="flex-row items-center gap-1.5">
+                <Text className="text-[11px] font-medium text-muted">
+                  {dish.estimatedDeliveryMinutes} min
+                </Text>
+                {dish.storeRatingCount > 0 ? (
+                  <View className="flex-row items-center gap-0.5">
+                    <HugeiconsIcon icon={StarIcon} size={10} color={warning} />
+                    <Text className="text-[11px] font-semibold text-foreground">
+                      {dish.storeRatingAverage.toFixed(1)}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+            </View>
+          ) : null}
+        </PressableFeedback>
+
+        <View className="mt-2 flex-row items-center justify-between gap-1.5">
+          <View className="flex-1">
+            <Text className="text-sm font-extrabold text-foreground">
+              {formatPaiseAsInr(pricePaise)}
+            </Text>
+            {showCompareAt ? (
+              <Text className="text-[10px] font-medium text-muted line-through">
+                {formatPaiseAsInr(compareAtPaise)}
+              </Text>
+            ) : null}
+          </View>
+
+          {quantityInCart > 0 ? (
+            <View className="flex-row items-center gap-1 rounded-full border border-accent/25 bg-accent/10 p-0.5">
+              <PressableFeedback
+                accessibilityRole="button"
+                accessibilityLabel={`Decrease ${dish.name} quantity`}
+                onPress={() => {
+                  const line = matchingLines.at(-1);
+                  if (!line) return;
+                  void updateLineQuantity({
+                    storeId: line.storeId,
+                    lineItemId: line.lineItemId,
+                    quantity: Math.max(0, line.quantity - 1),
+                  }).catch((err) =>
+                    showToast({
+                      title: 'Unable to update quantity',
+                      description: err instanceof Error ? err.message : 'Please try again',
+                      tone: 'danger',
+                    }),
+                  );
+                }}
+                className="h-6 w-6 items-center justify-center rounded-full bg-surface"
+              >
+                <Text className="text-xs font-bold text-accent">−</Text>
+              </PressableFeedback>
+              <Text className="min-w-4 text-center text-xs font-extrabold text-foreground">
+                {quantityInCart}
+              </Text>
+              <PressableFeedback
+                accessibilityRole="button"
+                accessibilityLabel={`Increase ${dish.name} quantity`}
+                onPress={() => handleQuickAddDish(dish)}
+                className="h-6 w-6 items-center justify-center rounded-full bg-accent"
+              >
+                <Text className="text-xs font-bold text-white">+</Text>
+              </PressableFeedback>
+            </View>
+          ) : (
+            <Button
+              size="sm"
+              isDisabled={!dish.isOpen}
+              className="h-8 min-w-14 rounded-full px-3"
+              onPress={() => handleQuickAddDish(dish)}
+            >
+              <Button.Label className="text-xs font-bold">Add</Button.Label>
+            </Button>
+          )}
+        </View>
+      </View>
+    );
+  };
 
   return (
     <View className="flex-1 bg-background">
@@ -344,6 +628,153 @@ export default function StoreListingScreen() {
               <View className="w-48">
                 <SegmentedControl options={SORT_OPTIONS} value={sortBy} onChange={setSortBy} />
               </View>
+            </View>
+          </View>
+        ) : null}
+
+        {!unsupportedActiveService &&
+        !loading &&
+        !error &&
+        coords &&
+        serviceType === 'food' &&
+        popularDishes.length > 0 ? (
+          <View className="gap-2.5">
+            <View className="flex-row items-center justify-between">
+              <View>
+                <Text className="text-base font-extrabold text-foreground">Popular Dishes</Text>
+                <Text className="text-xs text-muted">Order top-rated dishes directly</Text>
+              </View>
+              <Button
+                variant="ghost"
+                size="sm"
+                onPress={() =>
+                  router.push(
+                    (debouncedSearch
+                      ? `/dishes?search=${encodeURIComponent(debouncedSearch)}`
+                      : '/dishes') as never,
+                  )
+                }
+                className="min-h-10 rounded-xl px-2"
+              >
+                <Button.Label className="text-xs font-semibold text-accent">See all →</Button.Label>
+              </Button>
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-1">
+              <View className="flex-row gap-3 px-1">
+                {popularDishes.map((dish) => renderHorizontalDishCard(dish, { showStore: true }))}
+              </View>
+            </ScrollView>
+          </View>
+        ) : null}
+
+        {!unsupportedActiveService &&
+        !loading &&
+        !error &&
+        coords &&
+        serviceType === 'food' &&
+        !debouncedSearch &&
+        spotlightRestaurant &&
+        spotlightRestaurant.dishes.length > 0 ? (
+          <View className="gap-2.5">
+            <View className="flex-row items-center justify-between">
+              <View>
+                <Text className="text-[10px] font-bold tracking-wider text-accent uppercase">
+                  One Restaurant Pick
+                </Text>
+                <Text className="text-base font-extrabold text-foreground">
+                  Featured Restaurant
+                </Text>
+              </View>
+              <Button
+                variant="ghost"
+                size="sm"
+                onPress={() => router.push(`/stores/${spotlightRestaurant.storeId}`)}
+                className="min-h-10 rounded-xl px-2"
+              >
+                <Button.Label className="text-xs font-semibold text-accent">See all →</Button.Label>
+              </Button>
+            </View>
+
+            <View className="gap-3 rounded-3xl border border-border bg-surface p-3.5 shadow-sm">
+              <PressableFeedback
+                onPress={() => router.push(`/stores/${spotlightRestaurant.storeId}`)}
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${spotlightRestaurant.storeName}`}
+                className="flex-row items-center gap-3 active:opacity-85"
+              >
+                <View className="h-14 w-14 items-center justify-center overflow-hidden rounded-2xl bg-accent/10">
+                  {spotlightRestaurant.coverImageUrl ? (
+                    <Image
+                      source={{ uri: spotlightRestaurant.coverImageUrl }}
+                      className="h-full w-full"
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <Text className="text-lg font-extrabold text-accent">
+                      {(spotlightRestaurant.storeName || 'R').trim().charAt(0).toUpperCase()}
+                    </Text>
+                  )}
+                </View>
+
+                <View className="flex-1 gap-0.5">
+                  <View className="flex-row items-center justify-between gap-2">
+                    <Text className="flex-1 text-base font-bold text-foreground" numberOfLines={1}>
+                      {spotlightRestaurant.storeName}
+                    </Text>
+                    <View
+                      className={
+                        spotlightRestaurant.isOpen
+                          ? 'rounded-full bg-success/15 px-2 py-0.5'
+                          : 'rounded-full bg-danger/10 px-2 py-0.5'
+                      }
+                    >
+                      <Text
+                        className={
+                          spotlightRestaurant.isOpen
+                            ? 'text-[10px] font-semibold text-success'
+                            : 'text-[10px] font-semibold text-danger'
+                        }
+                      >
+                        {spotlightRestaurant.isOpen ? 'Open' : 'Closed'}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View className="flex-row flex-wrap items-center gap-1.5">
+                    {spotlightRestaurant.ratingCount > 0 ? (
+                      <View className="flex-row items-center gap-0.5">
+                        <HugeiconsIcon icon={StarIcon} size={11} color={warning} />
+                        <Text className="text-xs font-semibold text-foreground">
+                          {spotlightRestaurant.ratingAverage.toFixed(1)} (
+                          {spotlightRestaurant.ratingCount})
+                        </Text>
+                        <Text className="text-xs text-muted">•</Text>
+                      </View>
+                    ) : null}
+                    <Text className="text-xs font-medium text-muted">
+                      {spotlightRestaurant.estimatedDeliveryMinutes} min •{' '}
+                      {spotlightRestaurant.distanceKm.toFixed(1)} km
+                    </Text>
+                  </View>
+
+                  {spotlightRestaurant.activeOfferTitle ? (
+                    <View className="mt-0.5 flex-row items-center gap-1 self-start rounded-full border border-accent/20 bg-accent/10 px-2 py-0.5">
+                      <HugeiconsIcon icon={Tag01Icon} size={10} color={accent} />
+                      <Text className="text-[10px] font-bold text-accent" numberOfLines={1}>
+                        {spotlightRestaurant.activeOfferTitle}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+              </PressableFeedback>
+
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-1">
+                <View className="flex-row gap-2.5 px-1">
+                  {spotlightRestaurant.dishes.map((dish) =>
+                    renderHorizontalDishCard(dish, { showStore: false, compact: true }),
+                  )}
+                </View>
+              </ScrollView>
             </View>
           </View>
         ) : null}

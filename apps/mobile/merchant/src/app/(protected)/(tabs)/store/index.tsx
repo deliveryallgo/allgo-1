@@ -152,6 +152,8 @@ export default function MerchantStoreScreen() {
             ? 'Your storefront is verified and accepting live customer orders.'
             : 'Complete onboarding verification to publish your store.'
         }
+        actionLabel="Verification & Docs"
+        onAction={() => router.push('/verification' as never)}
       />
 
       {account ? (

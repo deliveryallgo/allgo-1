@@ -25,6 +25,7 @@ import type { AuthenticatedIdentity, SubscriptionPlanSummary } from '@org/types'
 import { formatCurrency } from '@org/utils';
 import { merchantApi, merchantAuthClient } from '../../../lib/auth';
 import { MerchantBranchPanel } from './merchant-branch-panel';
+import { MerchantLaundryPanel } from './merchant-laundry-panel';
 import { MerchantOffersPanel } from './merchant-offers-panel';
 
 interface StoreRow {
@@ -59,6 +60,7 @@ const NAV_ITEMS = [
   { id: 'overview', label: 'Stores & Branches' },
   { id: 'catalog', label: 'Catalog & Menu' },
   { id: 'orders', label: 'Incoming Orders' },
+  { id: 'laundry', label: 'Laundry Hub' },
   { id: 'plans', label: 'Subscription Plans' },
   { id: 'devices', label: 'Devices' },
 ];
@@ -657,6 +659,8 @@ export default function MerchantStudioPage() {
       ) : null}
 
       {activeNav === 'offers' ? <MerchantOffersPanel storeId={selectedStoreId} /> : null}
+
+      {activeNav === 'laundry' ? <MerchantLaundryPanel storeId={selectedStoreId} /> : null}
 
       {activeNav === 'plans' ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

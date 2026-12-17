@@ -13,6 +13,13 @@ import {
 } from 'drizzle-orm/pg-core';
 import { stores } from '../merchants/index.js';
 
+export interface ComboItemEntry {
+  catalogItemId?: string;
+  name: string;
+  quantity: number;
+  unitLabel?: string;
+}
+
 export const catalogCategories = pgTable(
   'catalog_categories',
   {
@@ -49,6 +56,8 @@ export const catalogItems = pgTable(
     sku: text('sku'),
     isAvailable: boolean('is_available').notNull().default(true),
     isFeatured: boolean('is_featured').notNull().default(false),
+    isCombo: boolean('is_combo').notNull().default(false),
+    comboItems: jsonb('combo_items').$type<ComboItemEntry[]>().notNull().default([]),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()
@@ -182,8 +191,7 @@ export const offers = pgTable(
   'offers',
   {
     id: uuid('id').defaultRandom().primaryKey(),
-    storeId: uuid('store_id')
-      .references(() => stores.id, { onDelete: 'cascade' }),
+    storeId: uuid('store_id').references(() => stores.id, { onDelete: 'cascade' }),
     scope: text('scope').notNull().default('store'), // store | platform
     title: text('title').notNull(),
     code: text('code'),

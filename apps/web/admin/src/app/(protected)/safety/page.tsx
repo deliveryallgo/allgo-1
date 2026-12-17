@@ -8,7 +8,12 @@ const AdminSafetyClient = dynamic(
   { loading: () => <AdminPageSkeleton rowsCount={6} /> },
 );
 
-export default async function AdminSafetyPage() {
+export default async function AdminSafetyPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ status?: string }>;
+}) {
+  const { status } = await searchParams;
   const events = await serverAdminGet<AdminSafetyEventRow[]>('/admin/safety-events?limit=100');
-  return <AdminSafetyClient initialEvents={events} />;
+  return <AdminSafetyClient initialEvents={events} initialStatus={status} />;
 }

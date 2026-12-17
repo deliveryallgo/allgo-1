@@ -11,13 +11,16 @@ export interface ExtendedCatalogItemCardProps extends CatalogItemCardProps {
   isVegetarian?: boolean | null;
   hasVariants?: boolean;
   pricePrefix?: string;
+  isCombo?: boolean;
+  comboItemsCount?: number;
+  comboSummary?: string;
   onPress?: () => void;
 }
 
 /**
  * Catalog item card with AllGo rounded-3xl styling, optional thumbnail,
- * dietary indicator, compare-at strikethrough pricing, stock state,
- * and pill-shaped Add / quantity stepper controls.
+ * dietary indicator, combo badge & summary, compare-at strikethrough pricing,
+ * stock state, and pill-shaped Add / quantity stepper controls.
  */
 export function CatalogItemCard({
   item,
@@ -30,12 +33,16 @@ export function CatalogItemCard({
   isVegetarian,
   hasVariants = false,
   pricePrefix,
+  isCombo = false,
+  comboItemsCount,
+  comboSummary,
   onPress,
 }: ExtendedCatalogItemCardProps) {
   const showCompareAt =
     typeof compareAtPrice === 'number' &&
     Number.isFinite(compareAtPrice) &&
     compareAtPrice > item.basePrice;
+  const savingsAmount = showCompareAt ? compareAtPrice - item.basePrice : 0;
 
   const content = (
     <View className="flex-1 flex-row items-center gap-3">
@@ -66,8 +73,17 @@ export function CatalogItemCard({
           </Text>
         </View>
 
-        {unitLabel || dietaryLabel ? (
+        {isCombo || unitLabel || dietaryLabel ? (
           <View className="flex-row flex-wrap items-center gap-1.5">
+            {isCombo ? (
+              <View className="rounded-full border border-accent/25 bg-accent/10 px-2 py-0.5">
+                <Text className="text-[10px] font-bold text-accent">
+                  {typeof comboItemsCount === 'number' && comboItemsCount > 0
+                    ? `Combo · ${comboItemsCount} items`
+                    : 'Combo Pack'}
+                </Text>
+              </View>
+            ) : null}
             {unitLabel ? (
               <Text className="text-xs font-medium text-muted" numberOfLines={1}>
                 {unitLabel}
@@ -79,6 +95,12 @@ export function CatalogItemCard({
               </View>
             ) : null}
           </View>
+        ) : null}
+
+        {comboSummary ? (
+          <Text className="text-xs leading-4 font-medium text-muted" numberOfLines={2}>
+            {comboSummary}
+          </Text>
         ) : null}
 
         {item.description ? (
@@ -96,6 +118,13 @@ export function CatalogItemCard({
             <Text className="text-xs font-medium text-muted line-through">
               {formatCurrency(compareAtPrice)}
             </Text>
+          ) : null}
+          {isCombo && savingsAmount > 0 ? (
+            <View className="rounded-full bg-success/15 px-2 py-0.5">
+              <Text className="text-[10px] font-bold text-success">
+                Save {formatCurrency(savingsAmount)}
+              </Text>
+            </View>
           ) : null}
           {!item.isAvailable ? (
             <View className="rounded-full bg-danger/10 px-2.5 py-0.5">

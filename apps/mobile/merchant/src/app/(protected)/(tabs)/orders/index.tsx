@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
-import { Button, Chip } from 'heroui-native';
+import { Button, Card, Chip } from 'heroui-native';
 import type { OrderSummary } from '@org/types';
 import {
   AppEmptyState,
@@ -14,6 +14,8 @@ import {
   useToast,
 } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../../lib/auth';
+import { useMerchantEventsStream } from '../../../../lib/events-stream';
+import { executeOrQueueTransition, useOfflineOutbox } from '../../../../lib/offline-outbox';
 import { useSession } from '../../../../store/session';
 
 type OrderFilter = 'all' | 'new' | 'preparing' | 'ready' | 'completed' | 'cancelled';
@@ -101,7 +103,32 @@ export default function MerchantOrdersScreen() {
     void loadOrders().finally(() => setLoading(false));
   }, [loadOrders]);
 
-  useLivePolling(loadOrders, 8_000, true);
+  const { status: streamStatus } = useMerchantEventsStream({
+    enabled: Boolean(storeId),
+    entityTypes: ['order'],
+    onEvent: () => {
+      void loadOrders();
+    },
+    onReconnect: () => {
+      void loadOrders();
+    },
+  });
+
+  useLivePolling(loadOrders, 20_000, streamStatus !== 'connected');
+
+  const {
+    pendingCount: outboxPendingCount,
+    failedCount: outboxFailedCount,
+    isReplaying: outboxReplaying,
+    replayNow,
+  } = useOfflineOutbox((replayedCount) => {
+    showToast({
+      title: 'Offline order updates synced',
+      description: `Replayed ${replayedCount} queued update${replayedCount === 1 ? '' : 's'}.`,
+      tone: 'success',
+    });
+    void loadOrders();
+  });
 
   const selectedOrder = orders.find((o) => o.id === selectedOrderId) ?? null;
 
@@ -184,7 +211,43 @@ export default function MerchantOrdersScreen() {
         />
       }
     >
-      <BrandHeader roleLabel="Merchant Partner" subtitle="LIVE INCOMING ORDERS" />
+      <BrandHeader
+        roleLabel="Merchant Partner"
+        subtitle="LIVE INCOMING ORDERS"
+        rightSlot={
+          <Chip
+            size="sm"
+            variant="soft"
+            color={streamStatus === 'connected' ? 'success' : 'warning'}
+          >
+            <Chip.Label>{streamStatus === 'connected' ? 'Live' : 'Syncing'}</Chip.Label>
+          </Chip>
+        }
+      />
+      {outboxPendingCount > 0 || outboxFailedCount > 0 ? (
+        <Card className="flex-row items-center justify-between gap-3 rounded-2xl border border-warning/40 bg-warning/10 p-3">
+          <View className="flex-1 gap-0.5">
+            <Text className="text-xs font-bold text-foreground">
+              {outboxPendingCount > 0
+                ? `${outboxPendingCount} offline order update${outboxPendingCount === 1 ? '' : 's'} queued`
+                : `${outboxFailedCount} update${outboxFailedCount === 1 ? '' : 's'} failed to sync`}
+            </Text>
+            <Text className="text-[11px] text-muted">
+              Queued updates replay automatically on reconnect.
+            </Text>
+          </View>
+          {outboxPendingCount > 0 ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              isDisabled={outboxReplaying}
+              onPress={() => void replayNow()}
+            >
+              <Button.Label>{outboxReplaying ? 'Syncing…' : 'Sync Now'}</Button.Label>
+            </Button>
+          ) : null}
+        </Card>
+      ) : null}
       <Text className="text-lg font-bold text-foreground">Live Store Orders</Text>
       <SearchBar
         value={searchQuery}
@@ -203,10 +266,26 @@ export default function MerchantOrdersScreen() {
           status={selectedOrder.status}
           onTransition={async (nextStatus) => {
             try {
-              await mobileMerchantApi.request(`/orders/${selectedOrder.id}/status`, {
+              const result = await executeOrQueueTransition({
+                entityType: 'order',
+                entityId: selectedOrder.id,
+                endpoint: `/orders/${selectedOrder.id}/status`,
                 method: 'PATCH',
-                body: JSON.stringify({ status: nextStatus }),
+                body: { status: nextStatus },
               });
+              if (result.queued) {
+                setOrders((prev) =>
+                  prev.map((item) =>
+                    item.id === selectedOrder.id ? { ...item, status: nextStatus } : item,
+                  ),
+                );
+                showToast({
+                  title: 'Queued offline',
+                  description: `Order transition to ${nextStatus} will sync automatically when online.`,
+                  tone: 'info',
+                });
+                return;
+              }
               showToast({ title: `Order updated to ${nextStatus}`, tone: 'success' });
               await loadOrders();
             } catch (err) {

@@ -21,6 +21,8 @@ import {
   useToast,
 } from '@org/ui-mobile';
 import { mobileDriverApi } from '../../../lib/auth';
+import { executeOrQueueMutation, useOfflineOutboxStatus } from '../../../lib/offline-outbox';
+import { useDriverEvents } from '../../../hooks/use-driver-events';
 
 interface AvailableRideRequest {
   id: string;
@@ -66,6 +68,7 @@ export default function DriverRidesScreen() {
   const [cancelSheetOpen, setCancelSheetOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState<string>(DRIVER_CANCEL_REASONS[0]);
   const [customCancelReason, setCustomCancelReason] = useState('');
+  const { pendingCount, isFlushing, flushNow } = useOfflineOutboxStatus();
 
   const loadRides = useCallback(async () => {
     try {
@@ -95,7 +98,15 @@ export default function DriverRidesScreen() {
     void loadRides().finally(() => setLoading(false));
   }, [loadRides]);
 
-  useLivePolling(loadRides, 8_000, true);
+  useLivePolling(loadRides, 12_000, true);
+
+  useDriverEvents({
+    enabled: true,
+    entityTypes: ['ride'],
+    onEvent: () => {
+      void loadRides();
+    },
+  });
 
   const openMaps = (destination: { latitude: number; longitude: number }, label: string) => {
     const coords = `${destination.latitude},${destination.longitude}`;
@@ -156,9 +167,23 @@ export default function DriverRidesScreen() {
     if (!activeTrip) return;
     setBusyId(activeTrip.id);
     try {
-      await mobileDriverApi.request(`/rides/trips/${activeTrip.id}/arrived`, { method: 'POST' });
-      showToast({ title: 'Passenger notified of arrival', tone: 'success' });
-      await loadRides();
+      const res = await executeOrQueueMutation({
+        entityType: 'ride',
+        entityId: activeTrip.id,
+        actionLabel: 'Arrived at Pickup',
+        path: `/rides/trips/${activeTrip.id}/arrived`,
+        method: 'POST',
+      });
+      if (res.queued) {
+        showToast({
+          title: 'Arrival queued offline',
+          description: 'Will sync automatically when reconnected.',
+          tone: 'warning',
+        });
+      } else {
+        showToast({ title: 'Passenger notified of arrival', tone: 'success' });
+        await loadRides();
+      }
     } catch (err) {
       showToast({
         title: 'Could not notify arrival',
@@ -181,13 +206,25 @@ export default function DriverRidesScreen() {
     }
     setBusyId(activeTrip.id);
     try {
-      await mobileDriverApi.request(`/rides/trips/${activeTrip.id}/start`, {
+      const res = await executeOrQueueMutation({
+        entityType: 'ride',
+        entityId: activeTrip.id,
+        actionLabel: 'Start Ride',
+        path: `/rides/trips/${activeTrip.id}/start`,
         method: 'POST',
-        body: JSON.stringify({ startPin: startPin.trim() }),
+        body: { startPin: startPin.trim() },
       });
       setStartPin('');
-      showToast({ title: 'Ride started', tone: 'success' });
-      await loadRides();
+      if (res.queued) {
+        showToast({
+          title: 'Start ride queued offline',
+          description: 'Will sync automatically when reconnected.',
+          tone: 'warning',
+        });
+      } else {
+        showToast({ title: 'Ride started', tone: 'success' });
+        await loadRides();
+      }
     } catch (err) {
       showToast({
         title: 'Could not start ride',
@@ -203,12 +240,24 @@ export default function DriverRidesScreen() {
     if (!activeTrip) return;
     setBusyId(activeTrip.id);
     try {
-      await mobileDriverApi.request(`/rides/trips/${activeTrip.id}/complete`, {
+      const res = await executeOrQueueMutation({
+        entityType: 'ride',
+        entityId: activeTrip.id,
+        actionLabel: 'Complete Ride',
+        path: `/rides/trips/${activeTrip.id}/complete`,
         method: 'POST',
-        body: JSON.stringify({}),
+        body: {},
       });
-      showToast({ title: 'Ride completed', tone: 'success' });
-      await loadRides();
+      if (res.queued) {
+        showToast({
+          title: 'Completion queued offline',
+          description: 'Will sync automatically when reconnected.',
+          tone: 'warning',
+        });
+      } else {
+        showToast({ title: 'Ride completed', tone: 'success' });
+        await loadRides();
+      }
     } catch (err) {
       showToast({
         title: 'Could not complete ride',
@@ -224,14 +273,26 @@ export default function DriverRidesScreen() {
     if (!activeTrip) return;
     setBusyId(activeTrip.id);
     try {
-      await mobileDriverApi.request(`/rides/trips/${activeTrip.id}/cancel`, {
+      const res = await executeOrQueueMutation({
+        entityType: 'ride',
+        entityId: activeTrip.id,
+        actionLabel: 'Cancel Ride',
+        path: `/rides/trips/${activeTrip.id}/cancel`,
         method: 'POST',
-        body: JSON.stringify({ reason }),
+        body: { reason },
       });
       setCancelSheetOpen(false);
       setCustomCancelReason('');
-      showToast({ title: 'Ride cancelled', tone: 'info' });
-      await loadRides();
+      if (res.queued) {
+        showToast({
+          title: 'Cancellation queued offline',
+          description: 'Will sync automatically when reconnected.',
+          tone: 'warning',
+        });
+      } else {
+        showToast({ title: 'Ride cancelled', tone: 'info' });
+        await loadRides();
+      }
     } catch (err) {
       showToast({
         title: 'Cancel failed',
@@ -320,6 +381,24 @@ export default function DriverRidesScreen() {
       }
     >
       <BrandHeader roleLabel="PARTNER" subtitle="RIDES & 3-MIN HANDOFF OFFERS" />
+
+      {pendingCount > 0 ? (
+        <Card className="rounded-2xl border border-warning/40 bg-warning/10 p-3">
+          <View className="flex-row items-center justify-between gap-2">
+            <Text className="flex-1 text-xs font-semibold text-foreground">
+              {pendingCount} offline ride update{pendingCount > 1 ? 's' : ''} queued
+            </Text>
+            <Button
+              size="sm"
+              variant="secondary"
+              isDisabled={isFlushing}
+              onPress={() => void flushNow()}
+            >
+              <Button.Label>{isFlushing ? 'Syncing...' : 'Sync Now'}</Button.Label>
+            </Button>
+          </View>
+        </Card>
+      ) : null}
 
       {activeTrip ? (
         <Card className="rounded-3xl border-2 border-accent bg-surface p-4">

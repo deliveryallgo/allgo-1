@@ -1,24 +1,31 @@
 import {
   and,
+  asc,
   brands,
+  catalogCategories,
+  catalogItems,
   desc,
   eq,
+  foodItemDetails,
   getDb,
   gte,
   ilike,
   inArray,
+  inventory,
   isNull,
   lte,
   merchantAccounts,
   offers,
   or,
+  productImages,
   storeLocations,
   stores,
 } from '@org/database';
 import { MERCHANT_BUSINESS_TYPES } from '@org/constants';
 import { estimateTravelMinutes, getBoundingBox } from '@org/location';
+import type { DishDiscoveryItem, DishDiscoveryResponse, SpotlightRestaurant } from '@org/types';
 import { haversineDistanceKm } from '@org/utils';
-import { nearbyDiscoverySchema } from '@org/validation';
+import { nearbyDiscoverySchema, nearbyDishesSchema } from '@org/validation';
 import { z } from 'zod';
 import { Injectable } from '@nestjs/common';
 
@@ -172,6 +179,315 @@ export class DiscoveryService {
       page: query.page,
       limit: query.limit,
       total: serviceable.length,
+    };
+  }
+
+  async findNearbyDishes(
+    query: z.infer<typeof nearbyDishesSchema>,
+  ): Promise<DishDiscoveryResponse> {
+    const db = getDb();
+    const bbox = getBoundingBox(
+      { latitude: query.latitude, longitude: query.longitude },
+      query.radiusKm,
+    );
+
+    const storeConditions = [
+      eq(stores.isDiscoverable, true),
+      eq(stores.verificationStatus, 'approved'),
+      eq(stores.isOpen, true),
+      isNull(stores.deletedAt),
+      gte(storeLocations.latitude, bbox.minLat),
+      lte(storeLocations.latitude, bbox.maxLat),
+      gte(storeLocations.longitude, bbox.minLon),
+      lte(storeLocations.longitude, bbox.maxLon),
+    ];
+
+    if (query.storeId) {
+      storeConditions.push(eq(stores.id, query.storeId));
+    }
+
+    const storeRows = await db
+      .select({
+        storeId: stores.id,
+        storeName: stores.name,
+        slug: stores.slug,
+        businessType: merchantAccounts.businessType,
+        coverImageUrl: stores.coverImageUrl,
+        brandCoverImageUrl: brands.coverImageUrl,
+        preparationTimeMinutes: stores.preparationTimeMinutes,
+        latitude: storeLocations.latitude,
+        longitude: storeLocations.longitude,
+        city: storeLocations.city,
+        hideExactAddress: storeLocations.hideExactAddress,
+        addressLine1: storeLocations.addressLine1,
+        serviceRadiusKm: stores.serviceRadiusKm,
+        isOpen: stores.isOpen,
+        ratingAverage: stores.ratingAverage,
+        ratingCount: stores.ratingCount,
+      })
+      .from(stores)
+      .innerJoin(merchantAccounts, eq(stores.merchantAccountId, merchantAccounts.id))
+      .innerJoin(storeLocations, eq(storeLocations.storeId, stores.id))
+      .leftJoin(brands, eq(stores.brandId, brands.id))
+      .where(and(...storeConditions));
+
+    const serviceableStores = storeRows
+      .map((row) => {
+        const distanceKm = haversineDistanceKm(
+          { latitude: query.latitude, longitude: query.longitude },
+          { latitude: row.latitude, longitude: row.longitude },
+        );
+        return {
+          storeId: row.storeId,
+          storeName: row.storeName,
+          slug: row.slug,
+          businessType: row.businessType,
+          coverImageUrl: row.coverImageUrl ?? row.brandCoverImageUrl ?? null,
+          city: row.city,
+          publicArea: row.hideExactAddress ? row.city : row.addressLine1,
+          distanceKm,
+          serviceRadiusKm: row.serviceRadiusKm,
+          isOpen: row.isOpen,
+          ratingAverage: Number(row.ratingAverage ?? 0),
+          ratingCount: Number(row.ratingCount ?? 0),
+          estimatedDeliveryMinutes: row.preparationTimeMinutes + estimateTravelMinutes(distanceKm),
+        };
+      })
+      .filter(
+        (store) => store.distanceKm <= query.radiusKm && store.distanceKm <= store.serviceRadiusKm,
+      );
+
+    if (serviceableStores.length === 0) {
+      return {
+        items: [],
+        spotlightRestaurant: null,
+        page: query.page,
+        limit: query.limit,
+        total: 0,
+      };
+    }
+
+    const storeById = new Map(serviceableStores.map((store) => [store.storeId, store]));
+    const serviceableStoreIds = serviceableStores.map((store) => store.storeId);
+
+    const dishConditions = [
+      inArray(catalogItems.storeId, serviceableStoreIds),
+      eq(catalogItems.isAvailable, true),
+      isNull(catalogItems.deletedAt),
+      query.comboOnly
+        ? and(
+            eq(catalogItems.isCombo, true),
+            inArray(catalogItems.itemType, ['food', 'home_food', 'grocery']),
+          )
+        : inArray(catalogItems.itemType, ['food', 'home_food']),
+    ];
+
+    if (query.vegOnly) {
+      dishConditions.push(eq(foodItemDetails.isVegetarian, true));
+    }
+
+    if (query.search) {
+      const pattern = `%${query.search}%`;
+      dishConditions.push(
+        or(
+          ilike(catalogItems.name, pattern),
+          ilike(catalogItems.description, pattern),
+          ilike(catalogCategories.name, pattern),
+        ),
+      );
+    }
+
+    const dishRows = await db
+      .select({
+        id: catalogItems.id,
+        storeId: catalogItems.storeId,
+        name: catalogItems.name,
+        description: catalogItems.description,
+        itemType: catalogItems.itemType,
+        basePrice: catalogItems.basePrice,
+        compareAtPrice: catalogItems.compareAtPrice,
+        isFeatured: catalogItems.isFeatured,
+        isCombo: catalogItems.isCombo,
+        comboItems: catalogItems.comboItems,
+        categoryName: catalogCategories.name,
+        isVegetarian: foodItemDetails.isVegetarian,
+      })
+      .from(catalogItems)
+      .leftJoin(catalogCategories, eq(catalogItems.categoryId, catalogCategories.id))
+      .leftJoin(foodItemDetails, eq(foodItemDetails.catalogItemId, catalogItems.id))
+      .where(and(...dishConditions));
+
+    if (dishRows.length === 0) {
+      return {
+        items: [],
+        spotlightRestaurant: null,
+        page: query.page,
+        limit: query.limit,
+        total: 0,
+      };
+    }
+
+    const itemIds = dishRows.map((row) => row.id);
+    const [imageRows, inventoryRows] = await Promise.all([
+      db
+        .select({
+          catalogItemId: productImages.catalogItemId,
+          url: productImages.url,
+          sortOrder: productImages.sortOrder,
+        })
+        .from(productImages)
+        .where(inArray(productImages.catalogItemId, itemIds))
+        .orderBy(asc(productImages.sortOrder)),
+      db
+        .select({
+          catalogItemId: inventory.catalogItemId,
+          quantityOnHand: inventory.quantityOnHand,
+          reservedQuantity: inventory.reservedQuantity,
+        })
+        .from(inventory)
+        .where(inArray(inventory.catalogItemId, itemIds)),
+    ]);
+
+    const firstImageByItemId = new Map<string, string>();
+    for (const img of imageRows) {
+      if (!firstImageByItemId.has(img.catalogItemId)) {
+        firstImageByItemId.set(img.catalogItemId, img.url);
+      }
+    }
+
+    const inventoryByItemId = new Map<string, typeof inventoryRows>();
+    for (const inv of inventoryRows) {
+      const list = inventoryByItemId.get(inv.catalogItemId);
+      if (list) {
+        list.push(inv);
+      } else {
+        inventoryByItemId.set(inv.catalogItemId, [inv]);
+      }
+    }
+
+    const dishes: DishDiscoveryItem[] = [];
+    for (const row of dishRows) {
+      const store = storeById.get(row.storeId);
+      if (!store) continue;
+
+      const itemInv = inventoryByItemId.get(row.id);
+      if (itemInv && itemInv.length > 0) {
+        const stockAvailable = itemInv.reduce(
+          (sum, invRow) =>
+            sum + Math.max(0, Number(invRow.quantityOnHand) - Number(invRow.reservedQuantity ?? 0)),
+          0,
+        );
+        if (stockAvailable <= 0) continue;
+      }
+
+      dishes.push({
+        id: row.id,
+        storeId: row.storeId,
+        storeName: store.storeName,
+        storeRatingAverage: store.ratingAverage,
+        storeRatingCount: store.ratingCount,
+        estimatedDeliveryMinutes: store.estimatedDeliveryMinutes,
+        distanceKm: store.distanceKm,
+        isOpen: store.isOpen,
+        name: row.name,
+        description: row.description,
+        basePrice: row.basePrice,
+        compareAtPrice: row.compareAtPrice ?? null,
+        isVegetarian: Boolean(row.isVegetarian),
+        isFeatured: Boolean(row.isFeatured),
+        isCombo: Boolean(row.isCombo),
+        comboItems: Array.isArray(row.comboItems) ? row.comboItems : [],
+        imageUrl: firstImageByItemId.get(row.id) ?? null,
+        categoryName: row.categoryName ?? null,
+      });
+    }
+
+    dishes.sort((a, b) => {
+      if (a.isFeatured !== b.isFeatured) return a.isFeatured ? -1 : 1;
+      if (b.storeRatingAverage !== a.storeRatingAverage) {
+        return b.storeRatingAverage - a.storeRatingAverage;
+      }
+      if (a.distanceKm !== b.distanceKm) {
+        return a.distanceKm - b.distanceKm;
+      }
+      return a.name.localeCompare(b.name);
+    });
+
+    const dishesByStoreId = new Map<string, DishDiscoveryItem[]>();
+    for (const dish of dishes) {
+      const list = dishesByStoreId.get(dish.storeId);
+      if (list) {
+        list.push(dish);
+      } else {
+        dishesByStoreId.set(dish.storeId, [dish]);
+      }
+    }
+
+    const restaurantBusinessTypes = new Set<string>([
+      MERCHANT_BUSINESS_TYPES.RESTAURANT,
+      MERCHANT_BUSINESS_TYPES.HOME_KITCHEN,
+    ]);
+    const storesWithDishes = serviceableStores.filter((store) =>
+      dishesByStoreId.has(store.storeId),
+    );
+    const restaurantCandidates = storesWithDishes.filter((store) =>
+      restaurantBusinessTypes.has(store.businessType),
+    );
+    const spotlightPool = restaurantCandidates.length > 0 ? restaurantCandidates : storesWithDishes;
+
+    const topSpotlightStore =
+      spotlightPool.toSorted((a, b) => {
+        if (b.ratingAverage !== a.ratingAverage) return b.ratingAverage - a.ratingAverage;
+        if (b.ratingCount !== a.ratingCount) return b.ratingCount - a.ratingCount;
+        return a.distanceKm - b.distanceKm;
+      })[0] ?? null;
+
+    let spotlightRestaurant: SpotlightRestaurant | null = null;
+    if (topSpotlightStore) {
+      const now = new Date();
+      const [activeOffer] = await db
+        .select({ title: offers.title })
+        .from(offers)
+        .where(
+          and(
+            eq(offers.storeId, topSpotlightStore.storeId),
+            eq(offers.scope, 'store'),
+            eq(offers.isActive, true),
+            or(isNull(offers.startsAt), lte(offers.startsAt, now)),
+            or(isNull(offers.endsAt), gte(offers.endsAt, now)),
+          ),
+        )
+        .orderBy(desc(offers.createdAt))
+        .limit(1);
+
+      const storeDishes = (dishesByStoreId.get(topSpotlightStore.storeId) ?? []).slice(0, 8);
+      spotlightRestaurant = {
+        storeId: topSpotlightStore.storeId,
+        storeName: topSpotlightStore.storeName,
+        slug: topSpotlightStore.slug,
+        businessType: topSpotlightStore.businessType,
+        coverImageUrl: topSpotlightStore.coverImageUrl,
+        city: topSpotlightStore.city,
+        publicArea: topSpotlightStore.publicArea,
+        distanceKm: topSpotlightStore.distanceKm,
+        isOpen: topSpotlightStore.isOpen,
+        ratingAverage: topSpotlightStore.ratingAverage,
+        ratingCount: topSpotlightStore.ratingCount,
+        estimatedDeliveryMinutes: topSpotlightStore.estimatedDeliveryMinutes,
+        activeOfferTitle: activeOffer?.title ?? null,
+        dishes: storeDishes,
+      };
+    }
+
+    const offset = (query.page - 1) * query.limit;
+    const pagedItems = dishes.slice(offset, offset + query.limit);
+
+    return {
+      items: pagedItems,
+      spotlightRestaurant,
+      page: query.page,
+      limit: query.limit,
+      total: dishes.length,
     };
   }
 

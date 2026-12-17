@@ -191,3 +191,37 @@ export interface AdminSafetyEventRow {
   status: string;
   createdAt: string | Date;
 }
+
+export interface AdminLaundryShopRow {
+  id: string;
+  name: string;
+  slug: string;
+  description?: string | null;
+  isOpen?: boolean | null;
+}
+
+export interface AdminLaundryBookingRow {
+  id: string;
+  storeId: string;
+  customerId: string;
+  pickupPartnerId?: string | null;
+  deliveryPartnerId?: string | null;
+  status: string;
+  processingStage?: string | null;
+  pickupDate?: string | null;
+  pickupSlot?: string | null;
+  pickupWindowStart?: string | Date | null;
+  pickupWindowEnd?: string | Date | null;
+  deliveryDate?: string | null;
+  deliverySlot?: string | null;
+  deliveryWindowStart?: string | Date | null;
+  deliveryWindowEnd?: string | Date | null;
+  actualWeightKg?: string | number | null;
+  adjustedTotalAmount?: string | number | null;
+  garmentTagCode?: string | null;
+  totalAmount?: string | number | null;
+  paymentMethod?: string | null;
+  paymentStatus?: string | null;
+  createdAt?: string | Date | null;
+  updatedAt?: string | Date | null;
+}

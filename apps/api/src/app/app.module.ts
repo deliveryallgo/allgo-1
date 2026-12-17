@@ -6,6 +6,7 @@ import { AdminModule } from '../admin/admin.module';
 import { CatalogModule } from '../catalog/catalog.module';
 import { DevicesModule } from '../devices/devices.module';
 import { DiscoveryModule } from '../discovery/discovery.module';
+import { EventsModule } from '../events/events.module';
 import { MerchantsModule } from '../merchants/merchants.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { OrdersModule } from '../orders/orders.module';
@@ -35,6 +36,7 @@ import { AppService } from './app.service';
     PartnersModule,
     RidesModule,
     NotificationsModule,
+    EventsModule,
     AdminModule,
     UploadsModule,
     PlatformModule,

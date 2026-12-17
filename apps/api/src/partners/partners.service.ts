@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   APP_IDS,
@@ -64,6 +65,7 @@ import {
   uploadPartnerDocumentSchema,
 } from '@org/validation';
 import { z } from 'zod';
+import { EventBusService } from '../events/event-bus.interface';
 import { RealtimeService } from '../notifications/realtime.service';
 
 const locationUpdateSchema = z.object({
@@ -76,40 +78,144 @@ const locationUpdateSchema = z.object({
 });
 @Injectable()
 export class PartnersService {
-  private readonly deliveryOtps = new Map<
-    string,
-    { hash: string; attempts: number; expiresAt: number }
-  >();
   private static readonly MAX_OTP_ATTEMPTS = 5;
+  private static readonly OTP_TTL_MS = 30 * 60 * 1000;
 
-  generateDeliveryOtp(jobId: string): { deliveryJobId: string; otp: string } {
+  async generateDeliveryOtp(
+    jobId: string,
+  ): Promise<{ deliveryJobId: string; otpIssued: boolean; expiresAt: string }> {
+    const db = getDb();
     const otp = String(randomInt(100000, 999999));
     const hash = createHash('sha256').update(`${jobId}:${otp}`).digest('hex');
-    this.deliveryOtps.set(jobId, {
-      hash,
-      attempts: 0,
-      expiresAt: Date.now() + 30 * 60 * 1000,
+    const expiresAt = new Date(Date.now() + PartnersService.OTP_TTL_MS).toISOString();
+
+    await db.insert(deliveryTrackingEvents).values({
+      deliveryJobId: jobId,
+      status: 'delivery_otp_issued',
+      note: JSON.stringify({ hash, expiresAt }),
     });
-    return { deliveryJobId: jobId, otp };
+
+    return { deliveryJobId: jobId, otpIssued: true, expiresAt };
   }
 
-  verifyDeliveryOtp(jobId: string, submittedOtp: string): boolean {
-    const record = this.deliveryOtps.get(jobId);
-    if (!record || Date.now() > record.expiresAt) {
+  async verifyDeliveryOtp(jobId: string, submittedOtp: string): Promise<boolean> {
+    const db = getDb();
+    const issuedEvents = await db
+      .select()
+      .from(deliveryTrackingEvents)
+      .where(
+        and(
+          eq(deliveryTrackingEvents.deliveryJobId, jobId),
+          eq(deliveryTrackingEvents.status, 'delivery_otp_issued'),
+        ),
+      )
+      .orderBy(desc(deliveryTrackingEvents.createdAt))
+      .limit(1);
+
+    const issued = issuedEvents[0];
+    if (!issued?.note) {
       throw new BadRequestException('Delivery OTP is missing or expired');
     }
-    if (record.attempts >= PartnersService.MAX_OTP_ATTEMPTS) {
+
+    let parsed: { hash?: string; expiresAt?: string };
+    try {
+      parsed = JSON.parse(issued.note) as { hash?: string; expiresAt?: string };
+    } catch {
+      throw new BadRequestException('Delivery OTP is missing or expired');
+    }
+
+    if (!parsed.hash || !parsed.expiresAt || Date.now() > new Date(parsed.expiresAt).getTime()) {
+      throw new BadRequestException('Delivery OTP is missing or expired');
+    }
+
+    const failedAttempts = await db
+      .select()
+      .from(deliveryTrackingEvents)
+      .where(
+        and(
+          eq(deliveryTrackingEvents.deliveryJobId, jobId),
+          eq(deliveryTrackingEvents.status, 'delivery_otp_failed'),
+        ),
+      );
+
+    if (failedAttempts.length >= PartnersService.MAX_OTP_ATTEMPTS) {
       throw new BadRequestException('Maximum delivery OTP verification attempts exceeded');
     }
-    record.attempts += 1;
+
     const submittedHash = createHash('sha256').update(`${jobId}:${submittedOtp}`).digest('hex');
-    if (submittedHash !== record.hash) {
+    if (submittedHash !== parsed.hash) {
+      await db.insert(deliveryTrackingEvents).values({
+        deliveryJobId: jobId,
+        status: 'delivery_otp_failed',
+        note: 'Invalid delivery OTP attempt',
+      });
       throw new BadRequestException('Invalid delivery OTP');
     }
-    this.deliveryOtps.delete(jobId);
+
     return true;
   }
-  constructor(private readonly realtime: RealtimeService) {}
+  constructor(
+    private readonly realtime: RealtimeService,
+    @Optional() private readonly eventBus?: EventBusService,
+  ) {}
+
+  private async publishDeliveryStatusEvent(
+    job: typeof deliveryJobs.$inferSelect,
+    eventType: string,
+    previousStatus: string | null,
+  ): Promise<void> {
+    if (!this.eventBus) return;
+    try {
+      if (!job.orderId && !job.bundleId) {
+        this.eventBus.publish({
+          entityType: 'parcel',
+          entityId: job.id,
+          eventType,
+          status: job.status,
+          previousStatus,
+          payload: { deliveryJobId: job.id, partnerId: job.partnerId ?? null },
+          audience: {
+            customerIds: job.customerId ? [job.customerId] : [],
+            partnerIds: job.partnerId ? [job.partnerId] : [],
+            broadcastAdmins: true,
+          },
+        });
+        return;
+      }
+
+      const db = getDb();
+      const targetOrders = job.orderId
+        ? await db.select().from(orders).where(eq(orders.id, job.orderId)).limit(1)
+        : job.bundleId
+          ? await db.select().from(orders).where(eq(orders.bundleId, job.bundleId))
+          : [];
+
+      for (const ord of targetOrders) {
+        this.eventBus.publish({
+          entityType: 'order',
+          entityId: ord.id,
+          eventType,
+          status: ord.status,
+          previousStatus,
+          payload: {
+            orderId: ord.id,
+            orderNumber: ord.orderNumber,
+            deliveryJobId: job.id,
+            deliveryStatus: job.status,
+          },
+          audience: {
+            customerIds: [ord.customerId],
+            storeIds: [ord.storeId],
+            merchantAccountIds: [ord.merchantAccountId],
+            partnerIds: job.partnerId ? [job.partnerId] : [],
+            broadcastAdmins: true,
+          },
+        });
+      }
+    } catch {
+      // Non-fatal event stream publish
+    }
+  }
 
   getMyPartnerProfile(identity: AuthenticatedIdentity) {
     return identity.mobilityPartner;
@@ -610,6 +716,11 @@ export class PartnersService {
             payload: { deliveryJobId: job.id, status: DELIVERY_JOB_STATUSES.ACCEPTED },
           });
         }
+        await this.publishDeliveryStatusEvent(
+          job,
+          job.orderId || job.bundleId ? 'order.status_changed' : 'parcel.status_changed',
+          DELIVERY_JOB_STATUSES.PENDING_ASSIGNMENT,
+        );
         return job;
       });
   }
@@ -668,6 +779,12 @@ export class PartnersService {
         payload: { deliveryJobId: job.id, status: DELIVERY_JOB_STATUSES.ARRIVED_AT_MERCHANT },
       });
     }
+
+    await this.publishDeliveryStatusEvent(
+      updated,
+      updated.orderId || updated.bundleId ? 'order.status_changed' : 'parcel.status_changed',
+      job.status,
+    );
 
     return updated;
   }
@@ -751,6 +868,11 @@ export class PartnersService {
             payload: { deliveryJobId: job.id, status: DELIVERY_JOB_STATUSES.PICKED_UP },
           });
         }
+        await this.publishDeliveryStatusEvent(
+          updated,
+          updated.orderId || updated.bundleId ? 'order.status_changed' : 'parcel.status_changed',
+          job.status,
+        );
         return updated;
       });
   }
@@ -822,6 +944,12 @@ export class PartnersService {
       });
     }
 
+    await this.publishDeliveryStatusEvent(
+      updated,
+      updated.orderId || updated.bundleId ? 'order.status_changed' : 'parcel.status_changed',
+      job.status,
+    );
+
     return updated;
   }
 
@@ -846,6 +974,31 @@ export class PartnersService {
       !canTransitionDeliveryJob(job.status as DeliveryJobStatus, DELIVERY_JOB_STATUSES.DELIVERED)
     ) {
       throw new BadRequestException('Cannot mark job delivered from current state');
+    }
+
+    if (!body.photoUrl && !body.recipientName) {
+      throw new BadRequestException('Delivery proof photo or recipient name is required');
+    }
+
+    const submittedOtp = body.otpVerified?.trim();
+    let verifiedOtp: string | null = null;
+    if (submittedOtp && submittedOtp.length > 0) {
+      const ok = await this.verifyDeliveryOtp(job.id, submittedOtp);
+      verifiedOtp = String(ok);
+    } else {
+      const issuedEvents = await db
+        .select()
+        .from(deliveryTrackingEvents)
+        .where(
+          and(
+            eq(deliveryTrackingEvents.deliveryJobId, job.id),
+            eq(deliveryTrackingEvents.status, 'delivery_otp_issued'),
+          ),
+        )
+        .limit(1);
+      if (issuedEvents.length > 0) {
+        throw new BadRequestException('Delivery OTP is required to complete this delivery');
+      }
     }
 
     const [rideCap] = await db
@@ -882,12 +1035,6 @@ export class PartnersService {
         if (!updated) {
           throw new BadRequestException('Delivery job was already completed or updated');
         }
-
-        const submittedOtp = (body as { otp?: string }).otp;
-        const verifiedOtp =
-          typeof submittedOtp === 'string' && submittedOtp.trim().length > 0
-            ? String(this.verifyDeliveryOtp(job.id, submittedOtp.trim()))
-            : null;
 
         await tx.insert(deliveryProofs).values({
           deliveryJobId: job.id,
@@ -995,6 +1142,11 @@ export class PartnersService {
             },
           });
         }
+        await this.publishDeliveryStatusEvent(
+          updated,
+          updated.orderId || updated.bundleId ? 'order.status_changed' : 'parcel.status_changed',
+          job.status,
+        );
         return updated;
       });
   }

@@ -18,6 +18,14 @@ export default function ProtectedLayout() {
         />
         <Stack.Screen name="rides/index" />
         <Stack.Screen
+          name="laundry/index"
+          options={{ headerShown: true, title: 'Laundry Dispatch' }}
+        />
+        <Stack.Screen
+          name="laundry/[bookingId]"
+          options={{ headerShown: true, title: 'Laundry Leg Details' }}
+        />
+        <Stack.Screen
           name="notifications/index"
           options={{ headerShown: true, title: 'Notifications' }}
         />
@@ -39,6 +47,10 @@ export default function ProtectedLayout() {
         />
       </Stack.Protected>
       <Stack.Screen name="register" options={{ title: 'Complete your profile' }} />
+      <Stack.Screen
+        name="kyc/index"
+        options={{ headerShown: true, title: 'KYC & Vehicle Verification' }}
+      />
     </Stack>
   );
 }

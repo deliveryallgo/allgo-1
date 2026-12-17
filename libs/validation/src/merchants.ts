@@ -79,6 +79,17 @@ export const customerSubscribeSchema = z.object({
   notifyAnnouncements: z.boolean().default(true),
 });
 
+const optionalQueryBooleanSchema = z.preprocess((val) => {
+  if (val === undefined || val === null || val === '') return undefined;
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'string') {
+    const normalized = val.trim().toLowerCase();
+    if (normalized === 'true' || normalized === '1') return true;
+    if (normalized === 'false' || normalized === '0') return false;
+  }
+  return val;
+}, z.boolean().optional());
+
 export const nearbyDiscoverySchema = z.object({
   latitude: z.coerce.number().min(-90).max(90),
   longitude: z.coerce.number().min(-180).max(180),
@@ -96,6 +107,18 @@ export const nearbyDiscoverySchema = z.object({
     .optional(),
   brandId: z.string().uuid().optional(),
   search: z.string().trim().max(120).optional(),
+  page: z.coerce.number().int().positive().default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+
+export const nearbyDishesSchema = z.object({
+  latitude: z.coerce.number().min(-90).max(90),
+  longitude: z.coerce.number().min(-180).max(180),
+  radiusKm: z.coerce.number().min(0.5).max(50).default(10),
+  search: z.string().trim().max(120).optional(),
+  vegOnly: optionalQueryBooleanSchema,
+  comboOnly: optionalQueryBooleanSchema,
+  storeId: z.string().uuid().optional(),
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });

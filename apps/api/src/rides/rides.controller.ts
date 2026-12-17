@@ -3,6 +3,7 @@ import { Body, Controller, Get, Param, ParseUUIDPipe, Post, UseGuards } from '@n
 import type { AuthenticatedIdentity, RideQuoteSummary, RideTripSummary } from '@org/types';
 import {
   completeRideTripSchema,
+  rateRideTripSchema,
   rideEstimateSchema,
   rideHandoffRequestSchema,
   rideHandoffRespondSchema,
@@ -202,6 +203,19 @@ export class RidesController {
     body: z.infer<typeof cancelRideSchema>,
   ) {
     return this.service.cancelRide(identity, requestId, body);
+  }
+
+  @Post('trips/:tripId/rate')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async rateTrip(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
+    @Body(new ZodValidationPipe(rateRideTripSchema))
+    body: z.infer<typeof rateRideTripSchema>,
+  ) {
+    return this.service.rateTrip(identity, tripId, body);
   }
 
   @Post('trips/:tripId/safety-event')

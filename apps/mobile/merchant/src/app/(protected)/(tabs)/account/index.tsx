@@ -70,6 +70,11 @@ export default function MerchantAccountScreen() {
             onPress: () => router.push('/inventory'),
           },
           {
+            title: 'Business Verification',
+            subtitle: 'KYC status & compliance documents',
+            onPress: () => router.push('/verification' as never),
+          },
+          {
             title: 'Laundry Services',
             subtitle: 'Manage wash, ironing & bookings',
             onPress: () => router.push('/laundry' as never),

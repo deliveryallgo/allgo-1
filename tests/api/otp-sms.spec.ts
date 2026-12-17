@@ -32,7 +32,7 @@ describe('OTP SMS delivery', () => {
       delivered: true,
       provider: 'console',
     });
-    expect(infoSpy).toHaveBeenCalledWith('[SMS:console] OTP for 9000000000: 123456');
+    expect(infoSpy).toHaveBeenCalledWith('[SMS:console] OTP dispatched to 900******0000');
     expect(fetchMock).not.toHaveBeenCalled();
     infoSpy.mockRestore();
   });

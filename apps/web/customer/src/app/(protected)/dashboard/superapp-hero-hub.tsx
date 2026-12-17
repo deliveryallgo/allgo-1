@@ -6,11 +6,13 @@ import { formatCurrency } from '@org/utils';
 export interface SuperAppHeroHubProps {
   totalOrders: number;
   nearbyCount: number;
-  onSelectService: (action: 'food' | 'grocery' | 'rides' | 'parcel' | 'bundle' | 'pitstop') => void;
+  onSelectService: (
+    action: 'food' | 'grocery' | 'rides' | 'parcel' | 'laundry' | 'bundle' | 'pitstop',
+  ) => void;
 }
 
 const SERVICE_TILES: Array<{
-  id: 'food' | 'grocery' | 'rides' | 'parcel' | 'bundle' | 'pitstop';
+  id: 'food' | 'grocery' | 'rides' | 'parcel' | 'laundry' | 'bundle' | 'pitstop';
   title: string;
   subtitle: string;
   badge: string;
@@ -20,29 +22,36 @@ const SERVICE_TILES: Array<{
     id: 'food',
     title: 'Food Delivery',
     subtitle: 'Restaurants & Home Chefs',
-    badge: 'Swiggy/Zomato Style',
+    badge: 'Hot Meals',
     accentClass: 'from-amber-500/15 to-orange-500/5 border-amber-500/30',
   },
   {
     id: 'grocery',
     title: 'Instant Grocery',
     subtitle: '10–20 Min Essentials',
-    badge: 'Instamart Style',
+    badge: 'Express Mart',
     accentClass: 'from-emerald-500/15 to-teal-500/5 border-emerald-500/30',
   },
   {
     id: 'rides',
     title: 'Book a Ride',
     subtitle: 'Bike, Auto, Mini & Sedan',
-    badge: 'Uber/Rapido Style',
+    badge: 'Instant Pickup',
     accentClass: 'from-sky-500/15 to-indigo-500/5 border-sky-500/30',
   },
   {
     id: 'parcel',
     title: 'Send Parcel',
     subtitle: '2W, 3W & Mini-Truck',
-    badge: 'Porter Style',
+    badge: 'Door-to-Door',
     accentClass: 'from-violet-500/15 to-purple-500/5 border-violet-500/30',
+  },
+  {
+    id: 'laundry',
+    title: 'Laundry & Iron',
+    subtitle: 'Doorstep Wash & Dry Clean',
+    badge: 'Tagged Care',
+    accentClass: 'from-cyan-500/15 to-sky-500/5 border-cyan-500/30',
   },
   {
     id: 'bundle',
@@ -105,6 +114,9 @@ export function SuperAppHeroHub({
               <Button size="sm" variant="secondary" onPress={() => onSelectService('parcel')}>
                 Send Parcel
               </Button>
+              <Button size="sm" variant="secondary" onPress={() => onSelectService('laundry')}>
+                Laundry
+              </Button>
               <Button size="sm" variant="outline" onPress={() => onSelectService('rides')}>
                 Book Ride
               </Button>
@@ -113,8 +125,8 @@ export function SuperAppHeroHub({
         </div>
       </div>
 
-      {/* 6-Vertical Designer Service Grid */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      {/* 7-Vertical Designer Service Grid */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-7">
         {SERVICE_TILES.map((tile) => (
           <button
             key={tile.id}

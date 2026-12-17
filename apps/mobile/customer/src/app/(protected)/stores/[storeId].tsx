@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Image, RefreshControl, ScrollView, Share, Text, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import {
+  Alert,
+  Image,
+  RefreshControl,
+  ScrollView,
+  Share,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import {
@@ -13,6 +22,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import { Button, PressableFeedback } from 'heroui-native';
 import { useThemeColor } from 'heroui-native/hooks';
+import type { ComboItemEntry } from '@org/types';
 import {
   AppEmptyState,
   BottomSheet,
@@ -50,12 +60,27 @@ interface MenuItem {
   compareAtPrice: string | null;
   currency: string;
   isAvailable: boolean;
+  isFeatured?: boolean;
+  isCombo?: boolean;
+  comboItems?: ComboItemEntry[];
   sectionName: string;
   stockAvailable: number;
   isVegetarian?: boolean | null;
   unitLabel?: string | null;
   variants: MenuVariant[];
   images: Array<{ id: string; url: string; altText?: string | null }>;
+}
+
+function formatComboSummary(comboItems?: ComboItemEntry[]): string | undefined {
+  if (!comboItems || comboItems.length === 0) return undefined;
+  const preview = comboItems
+    .slice(0, 3)
+    .map(
+      (entry) =>
+        `${entry.name}${entry.unitLabel ? ` (${entry.unitLabel})` : ''} ×${entry.quantity}`,
+    )
+    .join(' • ');
+  return comboItems.length > 3 ? `${preview} +${comboItems.length - 3} more` : preview;
 }
 
 interface CustomerMenu {
@@ -119,10 +144,20 @@ export default function StoreDetailScreen() {
   const [search, setSearch] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
   const [selectedSection, setSelectedSection] = useState<string>('All');
+  const [dietaryFilter, setDietaryFilter] = useState<'all' | 'veg' | 'non_veg'>('all');
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
   const [itemNotes, setItemNotes] = useState('');
   const [subscriptionId, setSubscriptionId] = useState<string | null>(null);
   const [favoriteBusy, setFavoriteBusy] = useState(false);
+
+  const scrollViewRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const contentWrapperYRef = useRef(0);
+  const menuControlsYRef = useRef(0);
+
+  const scrollToMenu = () => {
+    const targetY = Math.max(0, contentWrapperYRef.current + menuControlsYRef.current - 12);
+    scrollViewRef.current?.scrollTo({ y: targetY, animated: true });
+  };
 
   const loadMenu = useCallback(async () => {
     if (!storeId) return;
@@ -173,7 +208,9 @@ export default function StoreDetailScreen() {
       return false;
     }
     const items = data?.items ?? [];
-    return items.length > 0 && items.every((i) => i.itemType === 'grocery' || i.itemType === 'product');
+    return (
+      items.length > 0 && items.every((i) => i.itemType === 'grocery' || i.itemType === 'product')
+    );
   }, [data?.items, data?.store.businessType]);
 
   const sectionTabs = useMemo(() => {
@@ -189,12 +226,36 @@ export default function StoreDetailScreen() {
     return ['All', ...names];
   }, [data?.items]);
 
+  const comboMenuItems = useMemo(
+    () => (data?.items ?? []).filter((item) => Boolean(item.isCombo)),
+    [data?.items],
+  );
+
+  const recommendedItems = useMemo(() => {
+    if (isGroceryMode) return [];
+    const available = (data?.items ?? []).filter((item) => {
+      if (!item.isAvailable) return false;
+      if (dietaryFilter === 'veg') return item.isVegetarian === true;
+      if (dietaryFilter === 'non_veg') return item.isVegetarian === false;
+      return true;
+    });
+    const featuredOrDeal = available.filter((item) => {
+      if (item.isFeatured || item.isCombo) return true;
+      const base = parseDecimalStringToPaise(item.variants[0]?.price ?? item.basePrice);
+      const compare = item.compareAtPrice ? parseDecimalStringToPaise(item.compareAtPrice) : 0;
+      return compare > base;
+    });
+    const pool = featuredOrDeal.length > 0 ? featuredOrDeal : available;
+    return pool.slice(0, 8);
+  }, [data?.items, dietaryFilter, isGroceryMode]);
+
   const groceryCategoryChips = useMemo(
     () => [
       { id: 'all', label: 'All' },
+      ...(comboMenuItems.length > 0 ? [{ id: 'combos', label: 'Combos' }] : []),
       ...(data?.categories ?? []).map((cat) => ({ id: cat.id, label: cat.name })),
     ],
-    [data?.categories],
+    [comboMenuItems.length, data?.categories],
   );
 
   const visibleItems = useMemo(() => {
@@ -207,13 +268,16 @@ export default function StoreDetailScreen() {
           .includes(term);
       if (!searchMatches) return false;
       if (isGroceryMode) {
+        if (selectedCategoryId === 'combos') return Boolean(item.isCombo);
         return selectedCategoryId === 'all' || item.categoryId === selectedCategoryId;
       }
+      if (dietaryFilter === 'veg' && item.isVegetarian !== true) return false;
+      if (dietaryFilter === 'non_veg' && item.isVegetarian !== false) return false;
       if (selectedSection === 'All') return true;
       const itemSection = item.sectionName?.trim() || item.categoryName?.trim() || 'Menu';
       return itemSection === selectedSection;
     });
-  }, [data?.items, isGroceryMode, search, selectedCategoryId, selectedSection]);
+  }, [data?.items, dietaryFilter, isGroceryMode, search, selectedCategoryId, selectedSection]);
 
   const groupedMenuSections = useMemo(() => {
     const map = new Map<string, MenuItem[]>();
@@ -364,9 +428,7 @@ export default function StoreDetailScreen() {
     const displayPricePaise = parseDecimalStringToPaise(
       item.variants.length ? (item.variants[0]?.price ?? item.basePrice) : item.basePrice,
     );
-    const compareAtPaise = item.compareAtPrice
-      ? parseDecimalStringToPaise(item.compareAtPrice)
-      : 0;
+    const compareAtPaise = item.compareAtPrice ? parseDecimalStringToPaise(item.compareAtPrice) : 0;
     const showCompareAt = !item.variants.length && compareAtPaise > displayPricePaise;
 
     return (
@@ -407,7 +469,9 @@ export default function StoreDetailScreen() {
 
           <View className="mt-1 flex-row flex-wrap items-center gap-2">
             <Text className="text-base font-extrabold text-foreground">
-              {item.variants.length ? `From ${formatPaiseAsInr(displayPricePaise)}` : formatPaiseAsInr(displayPricePaise)}
+              {item.variants.length
+                ? `From ${formatPaiseAsInr(displayPricePaise)}`
+                : formatPaiseAsInr(displayPricePaise)}
             </Text>
             {showCompareAt ? (
               <Text className="text-xs text-muted line-through">
@@ -543,6 +607,9 @@ export default function StoreDetailScreen() {
           isVegetarian={item.isVegetarian}
           hasVariants={item.variants.length > 0}
           pricePrefix={item.variants.length > 0 ? 'From' : undefined}
+          isCombo={Boolean(item.isCombo)}
+          comboItemsCount={item.comboItems?.length}
+          comboSummary={formatComboSummary(item.comboItems)}
           quantityInCart={item.variants.length > 0 ? 0 : totalQuantity}
           onPress={() => router.push(`/products/${item.id}`)}
           onAdd={() => {
@@ -577,6 +644,305 @@ export default function StoreDetailScreen() {
               : undefined
           }
         />
+      </View>
+    );
+  };
+
+  const renderHorizontalRecommendedCard = (item: MenuItem) => {
+    const matchingLines = storeItems.filter((line) => line.catalogItemId === item.id);
+    const totalQuantity = matchingLines.reduce((sum, line) => sum + line.quantity, 0);
+    const firstImage = item.images[0]?.url;
+    const displayPricePaise = parseDecimalStringToPaise(
+      item.variants.length ? (item.variants[0]?.price ?? item.basePrice) : item.basePrice,
+    );
+    const compareAtPaise = item.compareAtPrice ? parseDecimalStringToPaise(item.compareAtPrice) : 0;
+    const showCompareAt = !item.variants.length && compareAtPaise > displayPricePaise;
+    const savingsPaise = showCompareAt ? compareAtPaise - displayPricePaise : 0;
+
+    return (
+      <View
+        key={item.id}
+        className="w-44 justify-between rounded-3xl border border-border bg-surface p-2.5 shadow-sm"
+      >
+        <PressableFeedback
+          onPress={() => router.push(`/products/${item.id}`)}
+          accessibilityRole="button"
+          accessibilityLabel={`View ${item.name} details`}
+          className="gap-1.5 active:opacity-85"
+        >
+          <View className="relative">
+            {firstImage ? (
+              <Image
+                source={{ uri: firstImage }}
+                className="h-28 w-full rounded-2xl bg-background"
+                resizeMode="cover"
+              />
+            ) : (
+              <View className="h-28 w-full items-center justify-center rounded-2xl bg-accent/10">
+                <HugeiconsIcon icon={Restaurant01Icon} size={24} color={accent} />
+              </View>
+            )}
+            {item.isVegetarian !== undefined && item.isVegetarian !== null ? (
+              <View className="absolute top-2 left-2 rounded bg-surface/95 p-0.5 shadow-sm">
+                <View
+                  className={`h-3.5 w-3.5 items-center justify-center rounded border ${
+                    item.isVegetarian ? 'border-success' : 'border-danger'
+                  }`}
+                >
+                  <View
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      item.isVegetarian ? 'bg-success' : 'bg-danger'
+                    }`}
+                  />
+                </View>
+              </View>
+            ) : null}
+            {savingsPaise > 0 ? (
+              <View className="absolute right-2 bottom-2 rounded-full bg-success px-2 py-0.5">
+                <Text className="text-[10px] font-bold text-white">
+                  Save {formatPaiseAsInr(savingsPaise)}
+                </Text>
+              </View>
+            ) : item.isFeatured ? (
+              <View className="absolute right-2 bottom-2 rounded-full bg-warning px-2 py-0.5">
+                <Text className="text-[10px] font-bold text-white">Top Pick</Text>
+              </View>
+            ) : null}
+          </View>
+
+          <Text className="text-sm font-bold text-foreground" numberOfLines={2}>
+            {item.name}
+          </Text>
+        </PressableFeedback>
+
+        <View className="mt-2 flex-row items-center justify-between gap-1.5">
+          <View className="flex-1">
+            <Text className="text-sm font-extrabold text-foreground">
+              {item.variants.length
+                ? `From ${formatPaiseAsInr(displayPricePaise)}`
+                : formatPaiseAsInr(displayPricePaise)}
+            </Text>
+            {showCompareAt ? (
+              <Text className="text-[10px] font-medium text-muted line-through">
+                {formatPaiseAsInr(compareAtPaise)}
+              </Text>
+            ) : null}
+          </View>
+
+          {!item.isAvailable ? (
+            <View className="rounded-full bg-danger/10 px-2 py-1">
+              <Text className="text-[10px] font-semibold text-danger">Unavailable</Text>
+            </View>
+          ) : totalQuantity > 0 && !item.variants.length ? (
+            <View
+              className={`flex-row items-center gap-1 rounded-full border border-accent/25 bg-accent/10 p-0.5 ${
+                isStoreOpen ? '' : 'opacity-50'
+              }`}
+            >
+              <PressableFeedback
+                isDisabled={!isStoreOpen}
+                accessibilityRole="button"
+                accessibilityLabel={`Decrease ${item.name} quantity`}
+                onPress={() => {
+                  if (!isStoreOpen) return;
+                  const line = matchingLines.at(-1);
+                  if (line) {
+                    void updateLineQuantity({
+                      storeId: line.storeId,
+                      lineItemId: line.lineItemId,
+                      quantity: Math.max(0, line.quantity - 1),
+                    }).catch((err) =>
+                      showToast({
+                        title: 'Unable to update quantity',
+                        description: err instanceof Error ? err.message : 'Please try again',
+                        tone: 'danger',
+                      }),
+                    );
+                  }
+                }}
+                className="h-6 w-6 items-center justify-center rounded-full bg-surface"
+              >
+                <Text className="text-xs font-bold text-accent">−</Text>
+              </PressableFeedback>
+              <Text className="min-w-4 text-center text-xs font-extrabold text-foreground">
+                {totalQuantity}
+              </Text>
+              <PressableFeedback
+                isDisabled={!isStoreOpen}
+                accessibilityRole="button"
+                accessibilityLabel={`Increase ${item.name} quantity`}
+                onPress={() => requestAdd(item)}
+                className="h-6 w-6 items-center justify-center rounded-full bg-accent"
+              >
+                <Text className="text-xs font-bold text-white">+</Text>
+              </PressableFeedback>
+            </View>
+          ) : (
+            <Button
+              size="sm"
+              isDisabled={!isStoreOpen}
+              className="h-8 min-w-14 rounded-full px-3"
+              onPress={() => {
+                if (item.variants.length) {
+                  setItemNotes('');
+                  setSelectedItem(item);
+                } else {
+                  requestAdd(item);
+                }
+              }}
+            >
+              <Button.Label className="text-xs font-bold">
+                {item.variants.length ? 'Options' : 'Add'}
+              </Button.Label>
+            </Button>
+          )}
+        </View>
+      </View>
+    );
+  };
+
+  const renderHorizontalGroceryComboCard = (item: MenuItem) => {
+    const matchingLines = storeItems.filter((line) => line.catalogItemId === item.id);
+    const totalQuantity = matchingLines.reduce((sum, line) => sum + line.quantity, 0);
+    const firstImage = item.images[0]?.url;
+    const displayPricePaise = parseDecimalStringToPaise(
+      item.variants.length ? (item.variants[0]?.price ?? item.basePrice) : item.basePrice,
+    );
+    const compareAtPaise = item.compareAtPrice ? parseDecimalStringToPaise(item.compareAtPrice) : 0;
+    const showCompareAt = !item.variants.length && compareAtPaise > displayPricePaise;
+    const savingsPaise = showCompareAt ? compareAtPaise - displayPricePaise : 0;
+    const itemsCount = item.comboItems?.length ?? 0;
+    const summary = formatComboSummary(item.comboItems);
+
+    return (
+      <View
+        key={item.id}
+        className="w-56 justify-between rounded-3xl border border-border bg-surface p-3 shadow-sm"
+      >
+        <PressableFeedback
+          onPress={() => router.push(`/products/${item.id}`)}
+          accessibilityRole="button"
+          accessibilityLabel={`View combo ${item.name}`}
+          className="gap-1.5 active:opacity-85"
+        >
+          <View className="relative">
+            {firstImage ? (
+              <Image
+                source={{ uri: firstImage }}
+                className="h-28 w-full rounded-2xl bg-background"
+                resizeMode="cover"
+              />
+            ) : (
+              <View className="h-28 w-full items-center justify-center rounded-2xl bg-accent/10">
+                <HugeiconsIcon icon={ShoppingBasket01Icon} size={26} color={accent} />
+              </View>
+            )}
+            <View className="absolute top-2 left-2 rounded-full bg-accent px-2 py-0.5">
+              <Text className="text-[10px] font-bold text-white">
+                {itemsCount > 0 ? `Combo · ${itemsCount} items` : 'Value Combo'}
+              </Text>
+            </View>
+            {savingsPaise > 0 ? (
+              <View className="absolute right-2 bottom-2 rounded-full bg-success px-2 py-0.5">
+                <Text className="text-[10px] font-bold text-white">
+                  Save {formatPaiseAsInr(savingsPaise)}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+
+          <Text className="text-sm font-bold text-foreground" numberOfLines={1}>
+            {item.name}
+          </Text>
+          {summary ? (
+            <Text className="text-[11px] leading-4 text-muted" numberOfLines={2}>
+              {summary}
+            </Text>
+          ) : null}
+        </PressableFeedback>
+
+        <View className="mt-2 flex-row items-center justify-between gap-2">
+          <View className="flex-1">
+            <Text className="text-sm font-extrabold text-accent">
+              {item.variants.length
+                ? `From ${formatPaiseAsInr(displayPricePaise)}`
+                : formatPaiseAsInr(displayPricePaise)}
+            </Text>
+            {showCompareAt ? (
+              <Text className="text-[10px] font-medium text-muted line-through">
+                {formatPaiseAsInr(compareAtPaise)}
+              </Text>
+            ) : null}
+          </View>
+
+          {!item.isAvailable ? (
+            <View className="rounded-full bg-danger/10 px-2 py-1">
+              <Text className="text-[10px] font-semibold text-danger">Out of stock</Text>
+            </View>
+          ) : totalQuantity > 0 && !item.variants.length ? (
+            <View
+              className={`flex-row items-center gap-1 rounded-full border border-accent/25 bg-accent/10 p-0.5 ${
+                isStoreOpen ? '' : 'opacity-50'
+              }`}
+            >
+              <PressableFeedback
+                isDisabled={!isStoreOpen}
+                accessibilityRole="button"
+                accessibilityLabel={`Decrease ${item.name} quantity`}
+                onPress={() => {
+                  if (!isStoreOpen) return;
+                  const line = matchingLines.at(-1);
+                  if (line) {
+                    void updateLineQuantity({
+                      storeId: line.storeId,
+                      lineItemId: line.lineItemId,
+                      quantity: Math.max(0, line.quantity - 1),
+                    }).catch((err) =>
+                      showToast({
+                        title: 'Unable to update quantity',
+                        description: err instanceof Error ? err.message : 'Please try again',
+                        tone: 'danger',
+                      }),
+                    );
+                  }
+                }}
+                className="h-6 w-6 items-center justify-center rounded-full bg-surface"
+              >
+                <Text className="text-xs font-bold text-accent">−</Text>
+              </PressableFeedback>
+              <Text className="min-w-4 text-center text-xs font-extrabold text-foreground">
+                {totalQuantity}
+              </Text>
+              <PressableFeedback
+                isDisabled={!isStoreOpen}
+                accessibilityRole="button"
+                accessibilityLabel={`Increase ${item.name} quantity`}
+                onPress={() => requestAdd(item)}
+                className="h-6 w-6 items-center justify-center rounded-full bg-accent"
+              >
+                <Text className="text-xs font-bold text-white">+</Text>
+              </PressableFeedback>
+            </View>
+          ) : (
+            <Button
+              size="sm"
+              isDisabled={!isStoreOpen}
+              className="h-8 min-w-14 rounded-full px-3"
+              onPress={() => {
+                if (item.variants.length) {
+                  setItemNotes('');
+                  setSelectedItem(item);
+                } else {
+                  requestAdd(item);
+                }
+              }}
+            >
+              <Button.Label className="text-xs font-bold">
+                {item.variants.length ? 'Options' : 'Add'}
+              </Button.Label>
+            </Button>
+          )}
+        </View>
       </View>
     );
   };
@@ -617,6 +983,7 @@ export default function StoreDetailScreen() {
   return (
     <View className="flex-1 bg-background">
       <ScrollView
+        ref={scrollViewRef}
         className="flex-1"
         contentContainerClassName="gap-4 pb-24"
         refreshControl={
@@ -682,7 +1049,12 @@ export default function StoreDetailScreen() {
           </View>
         </View>
 
-        <View className="gap-4 px-4">
+        <View
+          className="gap-4 px-4"
+          onLayout={(event) => {
+            contentWrapperYRef.current = event.nativeEvent.layout.y;
+          }}
+        >
           <View className="gap-1.5 rounded-3xl border border-border bg-surface p-4 shadow-sm">
             <View className="flex-row items-center justify-between gap-2">
               <Text className="flex-1 text-xl font-extrabold text-foreground" numberOfLines={2}>
@@ -766,16 +1138,15 @@ export default function StoreDetailScreen() {
                           setAppliedOfferCode(storeId, code);
                           showToast({
                             title: `Coupon ${code} selected`,
-                            description: 'It will be applied automatically in your Cart & Checkout.',
+                            description:
+                              'It will be applied automatically in your Cart & Checkout.',
                             tone: 'success',
                           });
                         }
                       }}
                       accessibilityRole="button"
                       className={`flex-row items-center gap-2 rounded-2xl border px-3.5 py-2.5 ${
-                        isApplied
-                          ? 'border-accent bg-accent/15'
-                          : 'border-accent/25 bg-accent/5'
+                        isApplied ? 'border-accent bg-accent/15' : 'border-accent/25 bg-accent/5'
                       }`}
                     >
                       <HugeiconsIcon icon={Tag01Icon} size={14} color={accent} />
@@ -797,45 +1168,179 @@ export default function StoreDetailScreen() {
             </ScrollView>
           ) : null}
 
-          <SearchBar
-            value={search}
-            onChangeText={setSearch}
-            placeholder={isGroceryMode ? 'Search for products...' : 'Search menu items...'}
-          />
+          {!isGroceryMode && !search.trim() && recommendedItems.length > 0 ? (
+            <View className="gap-2.5">
+              <View className="flex-row items-center justify-between">
+                <View>
+                  <Text className="text-base font-extrabold text-foreground">
+                    Recommended Top Picks
+                  </Text>
+                  <Text className="text-xs text-muted">Popular dishes from this kitchen</Text>
+                </View>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onPress={() => {
+                    setSelectedSection('All');
+                    scrollToMenu();
+                  }}
+                  className="min-h-10 rounded-xl px-2"
+                >
+                  <Button.Label className="text-xs font-semibold text-accent">
+                    See all →
+                  </Button.Label>
+                </Button>
+              </View>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-1">
+                <View className="flex-row gap-3 px-1">
+                  {recommendedItems.map(renderHorizontalRecommendedCard)}
+                </View>
+              </ScrollView>
+            </View>
+          ) : null}
 
-          {isGroceryMode ? (
-            <CategoryChips
-              categories={groceryCategoryChips}
-              selectedId={selectedCategoryId}
-              onSelect={(id) => setSelectedCategoryId(id ?? 'all')}
+          {isGroceryMode && !search.trim() && comboMenuItems.length > 0 ? (
+            <View className="gap-2.5">
+              <View className="flex-row items-center justify-between">
+                <View>
+                  <Text className="text-base font-extrabold text-foreground">Value Combos</Text>
+                  <Text className="text-xs text-muted">Bundle essentials and save more</Text>
+                </View>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onPress={() => {
+                    setSelectedCategoryId('combos');
+                    scrollToMenu();
+                  }}
+                  className="min-h-10 rounded-xl px-2"
+                >
+                  <Button.Label className="text-xs font-semibold text-accent">
+                    See all →
+                  </Button.Label>
+                </Button>
+              </View>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-1">
+                <View className="flex-row gap-3 px-1">
+                  {comboMenuItems.map(renderHorizontalGroceryComboCard)}
+                </View>
+              </ScrollView>
+            </View>
+          ) : null}
+
+          <View
+            className="gap-3"
+            onLayout={(event) => {
+              menuControlsYRef.current = event.nativeEvent.layout.y;
+            }}
+          >
+            <SearchBar
+              value={search}
+              onChangeText={setSearch}
+              placeholder={isGroceryMode ? 'Search for products...' : 'Search menu items...'}
             />
-          ) : (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              <View className="flex-row gap-4 border-b border-border px-1">
-                {sectionTabs.map((tab) => {
-                  const active = selectedSection === tab;
-                  return (
+
+            {isGroceryMode ? (
+              <CategoryChips
+                categories={groceryCategoryChips}
+                selectedId={selectedCategoryId}
+                onSelect={(id) => setSelectedCategoryId(id ?? 'all')}
+              />
+            ) : (
+              <View className="gap-2.5">
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  <View className="flex-row items-center gap-2">
                     <PressableFeedback
-                      key={tab}
-                      onPress={() => setSelectedSection(tab)}
+                      onPress={() => setDietaryFilter('all')}
                       accessibilityRole="button"
-                      className={`border-b-2 pb-2.5 ${
-                        active ? 'border-accent' : 'border-transparent'
+                      accessibilityState={{ selected: dietaryFilter === 'all' }}
+                      className={`rounded-full border px-3 py-1.5 ${
+                        dietaryFilter === 'all'
+                          ? 'border-accent bg-accent/10'
+                          : 'border-border bg-surface'
                       }`}
                     >
                       <Text
-                        className={`text-sm font-bold ${
-                          active ? 'text-accent' : 'text-muted'
+                        className={`text-xs font-semibold ${
+                          dietaryFilter === 'all' ? 'text-accent' : 'text-foreground'
                         }`}
                       >
-                        {tab}
+                        All
                       </Text>
                     </PressableFeedback>
-                  );
-                })}
+                    <PressableFeedback
+                      onPress={() => setDietaryFilter((prev) => (prev === 'veg' ? 'all' : 'veg'))}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: dietaryFilter === 'veg' }}
+                      className={`flex-row items-center gap-1.5 rounded-full border px-3 py-1.5 ${
+                        dietaryFilter === 'veg'
+                          ? 'border-success bg-success/10'
+                          : 'border-border bg-surface'
+                      }`}
+                    >
+                      <View className="h-3.5 w-3.5 items-center justify-center rounded border border-success">
+                        <View className="h-1.5 w-1.5 rounded-full bg-success" />
+                      </View>
+                      <Text
+                        className={`text-xs font-semibold ${
+                          dietaryFilter === 'veg' ? 'text-success' : 'text-foreground'
+                        }`}
+                      >
+                        Veg
+                      </Text>
+                    </PressableFeedback>
+                    <PressableFeedback
+                      onPress={() =>
+                        setDietaryFilter((prev) => (prev === 'non_veg' ? 'all' : 'non_veg'))
+                      }
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: dietaryFilter === 'non_veg' }}
+                      className={`flex-row items-center gap-1.5 rounded-full border px-3 py-1.5 ${
+                        dietaryFilter === 'non_veg'
+                          ? 'border-danger bg-danger/10'
+                          : 'border-border bg-surface'
+                      }`}
+                    >
+                      <View className="h-3.5 w-3.5 items-center justify-center rounded border border-danger">
+                        <View className="h-1.5 w-1.5 rounded-full bg-danger" />
+                      </View>
+                      <Text
+                        className={`text-xs font-semibold ${
+                          dietaryFilter === 'non_veg' ? 'text-danger' : 'text-foreground'
+                        }`}
+                      >
+                        Non-Veg
+                      </Text>
+                    </PressableFeedback>
+                  </View>
+                </ScrollView>
+
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  <View className="flex-row gap-4 border-b border-border px-1">
+                    {sectionTabs.map((tab) => {
+                      const active = selectedSection === tab;
+                      return (
+                        <PressableFeedback
+                          key={tab}
+                          onPress={() => setSelectedSection(tab)}
+                          accessibilityRole="button"
+                          className={`border-b-2 pb-2.5 ${
+                            active ? 'border-accent' : 'border-transparent'
+                          }`}
+                        >
+                          <Text
+                            className={`text-sm font-bold ${active ? 'text-accent' : 'text-muted'}`}
+                          >
+                            {tab}
+                          </Text>
+                        </PressableFeedback>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
               </View>
-            </ScrollView>
-          )}
+            )}
+          </View>
 
           {visibleItems.length === 0 ? (
             <AppEmptyState

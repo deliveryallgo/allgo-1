@@ -27,7 +27,10 @@ export async function sendOtpSms(
   const env = getServerEnv();
 
   if (env.SMS_PROVIDER === 'console') {
-    console.info(`[SMS:console] OTP for ${phoneNumber}: ${code}`);
+    if (env.NODE_ENV === 'production') {
+      throw new Error('Console SMS provider is forbidden when NODE_ENV=production.');
+    }
+    console.info(`[SMS:console] OTP dispatched to ${maskPhone(phoneNumber)}`);
     return {
       channel: NOTIFICATION_CHANNELS.SMS,
       delivered: true,
@@ -60,17 +63,24 @@ export async function sendOtpSms(
     body.set('From', env.TWILIO_FROM_NUMBER);
   }
 
-  const res = await fetch(
-    `https://api.twilio.com/2010-04-01/Accounts/${env.TWILIO_ACCOUNT_SID}/Messages.json`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Basic ${authHeader}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
+  let res: Response;
+  try {
+    res = await fetch(
+      `https://api.twilio.com/2010-04-01/Accounts/${env.TWILIO_ACCOUNT_SID}/Messages.json`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${authHeader}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: body.toString(),
+        signal: AbortSignal.timeout(10_000),
       },
-      body: body.toString(),
-    },
-  );
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown network error';
+    throw new Error(`Twilio SMS request failed: ${message}`, { cause: error });
+  }
 
   const responseText = await res.text();
   let response: TwilioMessageResponse | null = null;

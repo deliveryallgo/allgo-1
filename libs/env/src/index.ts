@@ -84,6 +84,38 @@ export const serverEnvSchema = z
         message: 'PAYMENT_PROVIDER=mock is forbidden when NODE_ENV=production',
       });
     }
+    if (data.NODE_ENV === 'production') {
+      if (data.SMS_PROVIDER === 'console') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['SMS_PROVIDER'],
+          message: 'SMS_PROVIDER=console is forbidden when NODE_ENV=production',
+        });
+      } else if (data.SMS_PROVIDER === 'twilio') {
+        if (!data.TWILIO_ACCOUNT_SID) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['TWILIO_ACCOUNT_SID'],
+            message: 'TWILIO_ACCOUNT_SID is required when SMS_PROVIDER=twilio in production',
+          });
+        }
+        if (!data.TWILIO_AUTH_TOKEN) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['TWILIO_AUTH_TOKEN'],
+            message: 'TWILIO_AUTH_TOKEN is required when SMS_PROVIDER=twilio in production',
+          });
+        }
+        if (!data.TWILIO_MESSAGING_SERVICE_SID && !data.TWILIO_FROM_NUMBER) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['TWILIO_FROM_NUMBER'],
+            message:
+              'TWILIO_MESSAGING_SERVICE_SID or TWILIO_FROM_NUMBER is required when SMS_PROVIDER=twilio in production',
+          });
+        }
+      }
+    }
   });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;

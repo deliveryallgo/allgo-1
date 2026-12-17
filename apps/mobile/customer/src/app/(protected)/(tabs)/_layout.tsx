@@ -41,8 +41,6 @@ export default function CustomerTabLayout() {
           tabBarIcon: ({ focused }) => <TabBarIcon label="profile" focused={focused} />,
         }}
       />
-      <Tabs.Screen name="cart" options={{ href: null }} />
-      <Tabs.Screen name="account" options={{ href: null }} />
     </Tabs>
   );
 }

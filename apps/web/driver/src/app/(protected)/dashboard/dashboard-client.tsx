@@ -25,6 +25,7 @@ import {
 import type { AuthenticatedIdentity } from '@org/types';
 import { formatCurrency, formatDistanceKm } from '@org/utils';
 import { driverApi, driverAuthClient } from '../../../lib/auth';
+import { DriverLaundryPanel } from './driver-laundry-panel';
 import { DriverPayoutsPanel } from './driver-payouts-panel';
 import { DriverStopsChecklist } from './driver-stops-panel';
 
@@ -72,6 +73,7 @@ interface EarningRow {
 
 const NAV_ITEMS = [
   { id: 'jobs', label: 'Deliveries' },
+  { id: 'laundry', label: 'Laundry Legs' },
   { id: 'rides', label: 'Passenger Rides' },
   { id: 'earnings', label: 'Earnings' },
   { id: 'devices', label: 'Devices' },
@@ -593,6 +595,10 @@ export default function MobilityPartnerPage() {
             </div>
           </div>
         </div>
+      ) : null}
+
+      {activeNav === 'laundry' ? (
+        <DriverLaundryPanel partnerId={identity.mobilityPartner.id} />
       ) : null}
 
       {activeNav === 'rides' ? (

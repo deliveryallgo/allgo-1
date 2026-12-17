@@ -40,6 +40,8 @@ export interface RideTripSummary {
   estimatedFare: string;
   finalFare: string | null;
   currency: string;
+  rating?: number | null;
+  reviewComment?: string | null;
   createdAt: string;
 }
 

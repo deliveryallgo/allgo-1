@@ -2,8 +2,11 @@ import '../../global.css';
 import { useEffect } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 import { SplashScreen, Stack } from 'expo-router';
+import { resolveIdentityRoute } from '@org/auth/client';
 import { Button } from 'heroui-native';
 import { MobileProviders, mobileAppName, useMobileStackScreenOptions } from '@org/ui-mobile';
+import { startOutboxNetworkMonitor } from '../lib/offline-outbox';
+import { useMerchantPushNotifications } from '../lib/push-notifications';
 import { SessionProvider, useSession } from '../store/session';
 import SessionExpiredScreen from './(auth)/session-expired';
 
@@ -24,6 +27,19 @@ function SplashScreenController() {
 function MerchantNavigator() {
   const stackScreenOptions = useMobileStackScreenOptions();
   const { identity, isLoading, sessionExpired, bootError, bootstrap } = useSession();
+  const isHomeReady = resolveIdentityRoute(identity, 'merchant') === 'home';
+
+  useMerchantPushNotifications({
+    enabled: Boolean(identity) && isHomeReady,
+    userId: identity?.userId,
+  });
+
+  useEffect(() => {
+    if (!identity || !isHomeReady) {
+      return;
+    }
+    return startOutboxNetworkMonitor();
+  }, [identity, isHomeReady]);
 
   if (isLoading) {
     return (

@@ -15,6 +15,7 @@ import {
   lte,
   menuItems,
   menus,
+  merchantAccounts,
   offers,
   or,
   productImages,
@@ -23,8 +24,9 @@ import {
   sql,
   stores,
 } from '@org/database';
+import { estimateTravelMinutes } from '@org/location';
 import { assertMerchantAccess } from '@org/permissions';
-import type { AuthenticatedIdentity } from '@org/types';
+import type { AuthenticatedIdentity, ComboItemEntry } from '@org/types';
 import { slugify, toMoneyString } from '@org/utils';
 import {
   addProductImageSchema,
@@ -41,6 +43,42 @@ import type { UpdateInventoryPayload } from './catalog.controller';
 
 @Injectable()
 export class CatalogService {
+  private hasMinimumComboUnits(comboItems: ComboItemEntry[] | undefined): boolean {
+    if (!comboItems || comboItems.length === 0) return false;
+    return comboItems.reduce((sum, entry) => sum + entry.quantity, 0) >= 2;
+  }
+
+  private async validateComboItemsForStore(
+    dbOrTx: Pick<ReturnType<typeof getDb>, 'select'>,
+    storeId: string,
+    comboItems: ComboItemEntry[],
+    excludeItemId?: string,
+  ) {
+    const referencedIds = Array.from(
+      new Set(
+        comboItems.map((entry) => entry.catalogItemId).filter((id): id is string => Boolean(id)),
+      ),
+    );
+    if (referencedIds.length === 0) return;
+
+    if (excludeItemId && referencedIds.includes(excludeItemId)) {
+      throw new BadRequestException('A combo item cannot reference itself');
+    }
+
+    const matchingItems = await dbOrTx
+      .select({ id: catalogItems.id, storeId: catalogItems.storeId })
+      .from(catalogItems)
+      .where(and(inArray(catalogItems.id, referencedIds), isNull(catalogItems.deletedAt)));
+
+    const storeByItemId = new Map(matchingItems.map((row) => [row.id, row.storeId]));
+    for (const refId of referencedIds) {
+      const refStoreId = storeByItemId.get(refId);
+      if (!refStoreId || refStoreId !== storeId) {
+        throw new BadRequestException('All referenced combo items must belong to the same store');
+      }
+    }
+  }
+
   async listStoreItems(storeId: string) {
     const db = getDb();
     return db
@@ -56,6 +94,8 @@ export class CatalogService {
         currency: catalogItems.currency,
         isAvailable: catalogItems.isAvailable,
         isFeatured: catalogItems.isFeatured,
+        isCombo: catalogItems.isCombo,
+        comboItems: catalogItems.comboItems,
       })
       .from(catalogItems)
       .innerJoin(stores, eq(catalogItems.storeId, stores.id))
@@ -77,13 +117,32 @@ export class CatalogService {
         name: stores.name,
         isOpen: stores.isOpen,
         coverImageUrl: stores.coverImageUrl,
+        businessType: merchantAccounts.businessType,
+        ratingAverage: stores.ratingAverage,
+        ratingCount: stores.ratingCount,
+        preparationTimeMinutes: stores.preparationTimeMinutes,
       })
       .from(stores)
+      .innerJoin(merchantAccounts, eq(stores.merchantAccountId, merchantAccounts.id))
       .where(and(eq(stores.id, storeId), isNull(stores.deletedAt)))
       .limit(1);
     if (!store) {
       throw new NotFoundException('Store not found');
     }
+
+    const storeSummary = {
+      id: store.id,
+      name: store.name,
+      isOpen: store.isOpen,
+      coverImageUrl: store.coverImageUrl ?? null,
+      businessType: store.businessType ?? null,
+      ratingAverage: store.ratingAverage ?? null,
+      ratingCount: store.ratingCount ?? null,
+      estimatedDeliveryMinutes:
+        typeof store.preparationTimeMinutes === 'number'
+          ? store.preparationTimeMinutes + estimateTravelMinutes(2)
+          : null,
+    };
 
     const now = new Date();
     const [items, categories, activeOffers] = await Promise.all([
@@ -102,6 +161,8 @@ export class CatalogService {
           currency: catalogItems.currency,
           isAvailable: catalogItems.isAvailable,
           isFeatured: catalogItems.isFeatured,
+          isCombo: catalogItems.isCombo,
+          comboItems: catalogItems.comboItems,
         })
         .from(catalogItems)
         .leftJoin(catalogCategories, eq(catalogItems.categoryId, catalogCategories.id))
@@ -128,7 +189,7 @@ export class CatalogService {
 
     if (items.length === 0) {
       return {
-        store: { ...store, coverImageUrl: store.coverImageUrl ?? null },
+        store: storeSummary,
         categories,
         items: [],
         offers: activeOffers,
@@ -136,7 +197,7 @@ export class CatalogService {
     }
 
     const itemIds = items.map((item) => item.id);
-    const [variants, images, menuRows, inventoryRows] = await Promise.all([
+    const [variants, images, menuRows, inventoryRows, foodDetailsRows] = await Promise.all([
       db
         .select()
         .from(productVariants)
@@ -170,10 +231,21 @@ export class CatalogService {
         })
         .from(inventory)
         .where(inArray(inventory.catalogItemId, itemIds)),
+      db
+        .select({
+          catalogItemId: foodItemDetails.catalogItemId,
+          isVegetarian: foodItemDetails.isVegetarian,
+        })
+        .from(foodItemDetails)
+        .where(inArray(foodItemDetails.catalogItemId, itemIds)),
     ]);
 
+    const foodDetailByItemId = new Map(
+      foodDetailsRows.map((detail) => [detail.catalogItemId, detail]),
+    );
+
     return {
-      store: { ...store, coverImageUrl: store.coverImageUrl ?? null },
+      store: storeSummary,
       categories,
       offers: activeOffers,
       items: items.map((item) => {
@@ -200,8 +272,12 @@ export class CatalogService {
               isAvailable: variant.isAvailable && variantStock > 0,
             });
           });
+        const foodDetail = foodDetailByItemId.get(item.id);
 
         return Object.assign({}, item, {
+          isCombo: Boolean(item.isCombo),
+          comboItems: Array.isArray(item.comboItems) ? item.comboItems : [],
+          isVegetarian: foodDetail ? foodDetail.isVegetarian : null,
           stockAvailable,
           isAvailable: item.isAvailable && (!hasInventory || (stockAvailable ?? 0) > 0),
           variants: itemVariants,
@@ -226,8 +302,12 @@ export class CatalogService {
         description: catalogItems.description,
         itemType: catalogItems.itemType,
         basePrice: catalogItems.basePrice,
+        compareAtPrice: catalogItems.compareAtPrice,
         currency: catalogItems.currency,
         isAvailable: catalogItems.isAvailable,
+        isFeatured: catalogItems.isFeatured,
+        isCombo: catalogItems.isCombo,
+        comboItems: catalogItems.comboItems,
         quantityOnHand: inventory.quantityOnHand,
       })
       .from(catalogItems)
@@ -291,6 +371,9 @@ export class CatalogService {
 
     return {
       ...row,
+      compareAtPrice: row.compareAtPrice ?? null,
+      isCombo: Boolean(row.isCombo),
+      comboItems: Array.isArray(row.comboItems) ? row.comboItems : [],
       stockAvailable,
       isAvailable: row.isAvailable && (stockAvailable === null || stockAvailable > 0),
       imageUrl: images[0]?.url ?? null,
@@ -302,6 +385,9 @@ export class CatalogService {
   async createItem(identity: AuthenticatedIdentity, body: z.infer<typeof createCatalogItemSchema>) {
     if (!body.imageUrl?.trim()) {
       throw new BadRequestException('Product image (imageUrl) is required');
+    }
+    if (body.isCombo && !this.hasMinimumComboUnits(body.comboItems)) {
+      throw new BadRequestException('A combo must include at least 2 total items or units');
     }
     const db = getDb();
     const [store] = await db.select().from(stores).where(eq(stores.id, body.storeId)).limit(1);
@@ -316,6 +402,10 @@ export class CatalogService {
     });
 
     return db.transaction(async (tx) => {
+      if (body.comboItems && body.comboItems.length > 0) {
+        await this.validateComboItemsForStore(tx, body.storeId, body.comboItems);
+      }
+
       const [item] = await tx
         .insert(catalogItems)
         .values({
@@ -326,8 +416,14 @@ export class CatalogService {
           description: body.description ?? null,
           itemType: body.itemType,
           basePrice: toMoneyString(body.basePrice),
+          compareAtPrice:
+            body.compareAtPrice !== undefined && body.compareAtPrice !== null
+              ? toMoneyString(body.compareAtPrice)
+              : null,
           sku: body.sku ?? null,
           isAvailable: true,
+          isCombo: Boolean(body.isCombo),
+          comboItems: body.comboItems ?? [],
         })
         .returning();
 
@@ -479,6 +575,16 @@ export class CatalogService {
       brandId: store.brandId,
     });
 
+    const effectiveIsCombo = body.isCombo ?? item.isCombo;
+    const effectiveComboItems =
+      body.comboItems ?? (Array.isArray(item.comboItems) ? item.comboItems : []);
+    if (effectiveIsCombo && !this.hasMinimumComboUnits(effectiveComboItems)) {
+      throw new BadRequestException('A combo must include at least 2 total items or units');
+    }
+    if (body.comboItems && body.comboItems.length > 0) {
+      await this.validateComboItemsForStore(db, item.storeId, body.comboItems, itemId);
+    }
+
     const [updated] = await db
       .update(catalogItems)
       .set({
@@ -495,6 +601,8 @@ export class CatalogService {
         ...(body.sku !== undefined ? { sku: body.sku } : {}),
         ...(body.isAvailable !== undefined ? { isAvailable: body.isAvailable } : {}),
         ...(body.isFeatured !== undefined ? { isFeatured: body.isFeatured } : {}),
+        ...(body.isCombo !== undefined ? { isCombo: body.isCombo } : {}),
+        ...(body.comboItems !== undefined ? { comboItems: body.comboItems } : {}),
       })
       .where(eq(catalogItems.id, itemId))
       .returning();
@@ -689,13 +797,7 @@ export class CatalogService {
       })
       .from(offers)
       .innerJoin(stores, eq(offers.storeId, stores.id))
-      .where(
-        and(
-          eq(offers.storeId, storeId),
-          isNull(stores.deletedAt),
-          eq(offers.isActive, true),
-        ),
-      );
+      .where(and(eq(offers.storeId, storeId), isNull(stores.deletedAt), eq(offers.isActive, true)));
   }
 
   async createOffer(identity: AuthenticatedIdentity, body: z.infer<typeof createOfferSchema>) {

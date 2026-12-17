@@ -25,7 +25,7 @@ export function DataTable<T>({
       : undefined,
     cell: (item) => {
       const val = (item as Record<string, unknown>)[String(col.key)];
-      return val == null ? '—' : String(val);
+      return val === null || val === undefined ? '—' : String(val);
     },
   }));
 

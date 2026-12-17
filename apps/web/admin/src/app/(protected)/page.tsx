@@ -1,6 +1,11 @@
 import dynamic from 'next/dynamic';
 import { AdminPageSkeleton } from '@org/ui-web';
-import type { DashboardMetrics } from '../../lib/admin-types';
+import type {
+  AdminLaundryBookingRow,
+  AdminOrderRow,
+  AdminSafetyEventRow,
+  DashboardMetrics,
+} from '../../lib/admin-types';
 import { serverAdminGet } from '../../lib/server-auth';
 
 const AdminAnalyticsClient = dynamic(
@@ -9,6 +14,19 @@ const AdminAnalyticsClient = dynamic(
 );
 
 export default async function AdminAnalyticsPage() {
-  const metrics = await serverAdminGet<DashboardMetrics>('/admin/dashboard');
-  return <AdminAnalyticsClient initialMetrics={metrics} />;
+  const [metrics, orders, safetyEvents, laundryBookings] = await Promise.all([
+    serverAdminGet<DashboardMetrics>('/admin/dashboard'),
+    serverAdminGet<AdminOrderRow[]>('/admin/orders'),
+    serverAdminGet<AdminSafetyEventRow[]>('/admin/safety-events?limit=100'),
+    serverAdminGet<AdminLaundryBookingRow[]>('/laundry/admin/bookings'),
+  ]);
+
+  return (
+    <AdminAnalyticsClient
+      initialMetrics={metrics}
+      initialOrders={orders}
+      initialSafetyEvents={safetyEvents}
+      initialLaundryBookings={laundryBookings}
+    />
+  );
 }

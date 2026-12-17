@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { RefreshControl, ScrollView, Switch, View } from 'react-native';
 import { router } from 'expo-router';
-import { Button, Card, Spinner, Typography } from 'heroui-native';
+import { Button, Card, Chip, Spinner, Typography } from 'heroui-native';
 import type { OrderSummary } from '@org/types';
 import { AppEmptyState, BrandHeader, KpiGrid, OrderCard, useLivePolling, useToast } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../lib/auth';
+import { useMerchantEventsStream } from '../../../lib/events-stream';
 import { useSession } from '../../../store/session';
 
 export default function MerchantDashboardScreen() {
@@ -58,7 +59,26 @@ export default function MerchantDashboardScreen() {
     void loadDashboard().finally(() => setLoading(false));
   }, [loadDashboard]);
 
-  useLivePolling(loadDashboard, 10_000, true);
+  const { status: streamStatus } = useMerchantEventsStream({
+    enabled: Boolean(storeId),
+    entityTypes: ['order', 'laundry'],
+    onEvent: (event) => {
+      if (event.entityType === 'order') {
+        void loadDashboard();
+      } else if (event.entityType === 'laundry') {
+        showToast({
+          title: 'Laundry update',
+          description: `Booking #${event.entityId.slice(0, 8)} is now ${event.status.replaceAll('_', ' ')}.`,
+          tone: 'info',
+        });
+      }
+    },
+    onReconnect: () => {
+      void loadDashboard();
+    },
+  });
+
+  useLivePolling(loadDashboard, 20_000, streamStatus !== 'connected');
 
   if (loading) {
     return (
@@ -94,7 +114,19 @@ export default function MerchantDashboardScreen() {
         />
       }
     >
-      <BrandHeader roleLabel="Merchant Partner" subtitle="LIVE STORE OPERATIONS" />
+      <BrandHeader
+        roleLabel="Merchant Partner"
+        subtitle="LIVE STORE OPERATIONS"
+        rightSlot={
+          <Chip
+            size="sm"
+            variant="soft"
+            color={streamStatus === 'connected' ? 'success' : 'warning'}
+          >
+            <Chip.Label>{streamStatus === 'connected' ? 'Live' : 'Syncing'}</Chip.Label>
+          </Chip>
+        }
+      />
 
       {storeId ? (
         <Card

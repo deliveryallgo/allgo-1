@@ -50,12 +50,38 @@ export class MediaController {
   }
 
   @Get('partner-documents/:userId/:filename')
+  @UseGuards(AuthGuard)
   async getPartnerDocument(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
     @Param('userId') userId: string,
     @Param('filename') filename: string,
     @Res() res: ExpressResponse,
   ) {
-    return this.serveMediaObject('partner-documents', userId, filename, res);
+    if (!identity?.userId) {
+      throw new ForbiddenException('Authentication required');
+    }
+    if (identity.banned) {
+      throw new ForbiddenException('Account is suspended');
+    }
+
+    const blockedStatuses = new Set(['suspended', 'revoked', 'deleted', 'deactivated']);
+    const isActiveAdminWithPermission =
+      identity.platformStaff?.status === 'active' &&
+      (identity.platformStaff.role === 'super_admin' ||
+        identity.platformPermissions.includes('partners:verify') ||
+        identity.platformPermissions.includes('partners:read') ||
+        identity.platformPermissions.includes('merchants:verify'));
+
+    const isOwner = identity.userId === userId;
+    const isOwnerSuspended =
+      (identity.mobilityPartner?.status && blockedStatuses.has(identity.mobilityPartner.status)) ||
+      identity.appAccess.some((access) => blockedStatuses.has(access.status));
+
+    if (!isActiveAdminWithPermission && (!isOwner || isOwnerSuspended)) {
+      throw new ForbiddenException('You do not have access to this partner document');
+    }
+
+    return this.serveMediaObject('partner-documents', userId, filename, res, 'private, no-store');
   }
 
   @Get('catalog-images/:userId/:filename')

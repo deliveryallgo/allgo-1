@@ -4,6 +4,7 @@ import { ActivityIndicator, Text, View } from 'react-native';
 import { router, SplashScreen, Stack } from 'expo-router';
 import { Button } from 'heroui-native';
 import { MobileProviders, mobileAppName, useMobileStackScreenOptions } from '@org/ui-mobile';
+import { startOutboxSync } from '../lib/offline-outbox';
 import { SessionProvider, useSession } from '../store/session';
 import SessionExpiredScreen from './(auth)/session-expired';
 
@@ -40,6 +41,11 @@ function DriverNavigator() {
       router.push(target as never);
     }
   }, [clearCrashRecoveryRoute, crashRecoveryRoute, identity, isLoading]);
+
+  useEffect(() => {
+    if (!identity) return;
+    return startOutboxSync();
+  }, [identity]);
 
   if (isLoading) {
     return (

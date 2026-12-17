@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, View } from 'react-native';
+import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Button, Card, Typography } from 'heroui-native';
+import { Ionicons } from '@expo/vector-icons';
 import type { DeliveryJobSummary } from '@org/types';
 import {
   AppEmptyState,
@@ -12,6 +13,9 @@ import {
   useToast,
 } from '@org/ui-mobile';
 import { mobileDriverApi } from '../../../lib/auth';
+import { getTrackedLaundryLegs } from '../../../lib/active-laundry-legs';
+import { useOfflineOutboxStatus } from '../../../lib/offline-outbox';
+import { useDriverEvents } from '../../../hooks/use-driver-events';
 import { useDriverLocation } from '../../../hooks/use-driver-location';
 import { useSession } from '../../../store/session';
 
@@ -25,26 +29,38 @@ export default function DriverHomeScreen() {
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [activeRideId, setActiveRideId] = useState<string | null>(null);
   const [handoffCount, setHandoffCount] = useState(0);
+  const [laundryAvailableCount, setLaundryAvailableCount] = useState(0);
+  const [laundryActiveCount, setLaundryActiveCount] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const { locationStatus, accuracy, lastUpdatedAt } = useDriverLocation(isOnline);
+  const { pendingCount, isFlushing, flushNow } = useOfflineOutboxStatus();
 
   const loadJobs = useCallback(async () => {
     setLoadError(null);
     try {
-      const [activeDeliveries, rideState, available] = await Promise.all([
-        mobileDriverApi.request<Array<{ id: string }>>('/partners/deliveries/active'),
-        mobileDriverApi.request<{
-          activeTrip: { id: string } | null;
-          handoffOffers: unknown[];
-        }>('/rides/partner/active'),
-        isOnline
-          ? mobileDriverApi.request<DeliveryJobSummary[]>('/partners/deliveries/available')
-          : Promise.resolve([]),
-      ]);
+      const [activeDeliveries, rideState, available, laundryAvailable, trackedLaundry] =
+        await Promise.all([
+          mobileDriverApi.request<Array<{ id: string }>>('/partners/deliveries/active'),
+          mobileDriverApi.request<{
+            activeTrip: { id: string } | null;
+            handoffOffers: unknown[];
+          }>('/rides/partner/active'),
+          isOnline
+            ? mobileDriverApi.request<DeliveryJobSummary[]>('/partners/deliveries/available')
+            : Promise.resolve([]),
+          isOnline
+            ? mobileDriverApi
+                .request<Array<{ id: string }>>('/laundry/driver/available')
+                .catch(() => [])
+            : Promise.resolve([]),
+          getTrackedLaundryLegs(),
+        ]);
       setActiveJobId(activeDeliveries[0]?.id ?? null);
       setActiveRideId(rideState?.activeTrip?.id ?? null);
       setHandoffCount(rideState?.handoffOffers?.length ?? 0);
+      setLaundryAvailableCount(Array.isArray(laundryAvailable) ? laundryAvailable.length : 0);
+      setLaundryActiveCount(trackedLaundry.length);
       setJobs(available);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to load current offers');
@@ -65,7 +81,15 @@ export default function DriverHomeScreen() {
     void loadJobs();
   }, [loadJobs]);
 
-  useLivePolling(loadJobs, 10_000, isOnline || Boolean(activeJobId) || Boolean(activeRideId));
+  useLivePolling(loadJobs, 15_000, isOnline || Boolean(activeJobId) || Boolean(activeRideId));
+
+  const streamState = useDriverEvents({
+    enabled: Boolean(identity),
+    entityTypes: ['order', 'parcel', 'ride', 'laundry'],
+    onEvent: () => {
+      void loadJobs();
+    },
+  });
 
   return (
     <ScrollView
@@ -82,7 +106,44 @@ export default function DriverHomeScreen() {
         />
       }
     >
-      <BrandHeader roleLabel="PARTNER" subtitle="DELIVERIES & INSTANT RIDES" />
+      <BrandHeader
+        roleLabel="PARTNER"
+        subtitle="DELIVERIES & INSTANT RIDES"
+        rightSlot={
+          <View className="flex-row items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-1">
+            <View
+              className={`h-2 w-2 rounded-full ${
+                streamState === 'connected'
+                  ? 'bg-success'
+                  : streamState === 'reconnecting' || streamState === 'connecting'
+                    ? 'bg-warning'
+                    : 'bg-muted'
+              }`}
+            />
+            <Text className="text-[11px] font-semibold text-muted">
+              {streamState === 'connected' ? 'Live' : 'Sync'}
+            </Text>
+          </View>
+        }
+      />
+
+      {pendingCount > 0 ? (
+        <Card className="rounded-2xl border border-warning/40 bg-warning/10 p-3">
+          <View className="flex-row items-center justify-between gap-2">
+            <Text className="flex-1 text-xs font-semibold text-foreground">
+              {pendingCount} offline status update{pendingCount > 1 ? 's' : ''} queued
+            </Text>
+            <Button
+              size="sm"
+              variant="secondary"
+              isDisabled={isFlushing}
+              onPress={() => void flushNow()}
+            >
+              <Button.Label>{isFlushing ? 'Syncing...' : 'Sync Now'}</Button.Label>
+            </Button>
+          </View>
+        </Card>
+      ) : null}
 
       <DutyToggle
         isOnline={isOnline}
@@ -163,6 +224,37 @@ export default function DriverHomeScreen() {
               : 'Open Rides & 3-Min Handoff Offers'}
         </Button.Label>
       </Button>
+
+      <Card className="gap-2.5 rounded-3xl border border-border bg-surface p-4">
+        <View className="flex-row items-center justify-between gap-2">
+          <View className="flex-row items-center gap-2">
+            <Ionicons name="shirt-outline" size={18} color="#2563EB" />
+            <Text className="text-sm font-bold text-foreground">Laundry Dispatch</Text>
+          </View>
+          <Text className="text-xs font-semibold text-accent">
+            {laundryActiveCount > 0
+              ? `${laundryActiveCount} active`
+              : `${laundryAvailableCount} available`}
+          </Text>
+        </View>
+        <Text className="text-xs text-muted">
+          Claim garment pickup legs and return deliveries with bag count & photo verification.
+        </Text>
+        <Button
+          size="sm"
+          variant={laundryActiveCount > 0 || laundryAvailableCount > 0 ? 'primary' : 'secondary'}
+          className="rounded-full"
+          onPress={() => router.push('/laundry' as never)}
+        >
+          <Button.Label>
+            {laundryActiveCount > 0
+              ? `Open Active Laundry (${laundryActiveCount})`
+              : laundryAvailableCount > 0
+                ? `View Laundry Legs (${laundryAvailableCount})`
+                : 'Open Laundry Dispatch'}
+          </Button.Label>
+        </Button>
+      </Card>
 
       <View className="flex-row gap-3">
         <Button

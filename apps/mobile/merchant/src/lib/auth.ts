@@ -5,9 +5,11 @@ import { createApiClient } from '@org/api-client';
 import { createExpoAppAuthClient } from '@org/auth/expo-client';
 import { APP_IDS } from '@org/constants';
 
-const API_BASE =
+export const MERCHANT_API_BASE =
   process.env['EXPO_PUBLIC_API_URL'] ||
   (__DEV__ ? 'http://localhost:3000' : '');
+
+const API_BASE = MERCHANT_API_BASE;
 
 if (!API_BASE) {
   throw new Error('EXPO_PUBLIC_API_URL must be configured for production builds');

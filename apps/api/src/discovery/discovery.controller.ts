@@ -1,6 +1,6 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { nearbyDiscoverySchema } from '@org/validation';
+import { nearbyDiscoverySchema, nearbyDishesSchema } from '@org/validation';
 import { z } from 'zod';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { DiscoveryService } from './discovery.service';
@@ -16,6 +16,14 @@ export class DiscoveryController {
     query: z.infer<typeof nearbyDiscoverySchema>,
   ) {
     return this.service.findNearbyStores(query);
+  }
+
+  @Get('dishes')
+  async findNearbyDishes(
+    @Query(new ZodValidationPipe(nearbyDishesSchema))
+    query: z.infer<typeof nearbyDishesSchema>,
+  ) {
+    return this.service.findNearbyDishes(query);
   }
 
   @Get('brands')

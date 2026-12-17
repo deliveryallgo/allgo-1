@@ -38,10 +38,8 @@ export default function RideTrackingScreen() {
   const [cancelReason, setCancelReason] = useState<string>(CANCEL_REASONS[0]);
   const [customCancelReason, setCustomCancelReason] = useState('');
   const [cancelling, setCancelling] = useState(false);
-  const [submittedRating, setSubmittedRating] = useState<{
-    rating: number;
-    comment: string;
-  } | null>(null);
+  const [ratingSubmitting, setRatingSubmitting] = useState(false);
+  const [ratingError, setRatingError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!tripId) return;
@@ -112,13 +110,49 @@ export default function RideTrackingScreen() {
     );
   };
 
-  const handleRateTrip = (rating: number, comment: string) => {
-    setSubmittedRating({ rating, comment: comment.trim() });
-    showToast({
-      title: 'Thanks for your feedback',
-      description: `You rated this trip ${rating} out of 5 stars.`,
-      tone: 'success',
-    });
+  const handleRateTrip = async (rating: number, comment: string) => {
+    if (!trip) return;
+    const targetTripId =
+      (trip as RideDetail & { tripId?: string | null }).tripId || trip.id;
+    const trimmedComment = comment.trim();
+    setRatingSubmitting(true);
+    setRatingError(null);
+    try {
+      await mobileCustomerApi.request(
+        `/rides/trips/${encodeURIComponent(targetTripId)}/rate`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            rating,
+            reviewComment: trimmedComment || undefined,
+          }),
+        },
+      );
+      setTrip((prev) =>
+        prev
+          ? {
+              ...prev,
+              rating,
+              reviewComment: trimmedComment || null,
+            }
+          : prev,
+      );
+      showToast({
+        title: 'Thanks for your feedback',
+        description: `You rated this trip ${rating} out of 5 stars.`,
+        tone: 'success',
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to submit trip rating';
+      setRatingError(message);
+      showToast({
+        title: 'Rating failed',
+        description: message,
+        tone: 'danger',
+      });
+    } finally {
+      setRatingSubmitting(false);
+    }
   };
 
   return (
@@ -231,25 +265,28 @@ export default function RideTrackingScreen() {
           ) : null}
 
           {trip.status === 'completed' ? (
-            submittedRating ? (
+            typeof trip.rating === 'number' ? (
               <Card className="rounded-3xl border border-border bg-surface p-4">
                 <View className="gap-2">
                   <Text className="text-sm font-bold text-foreground">
                     Thanks for rating your trip
                   </Text>
-                  <RatingStars value={submittedRating.rating} />
-                  {submittedRating.comment ? (
-                    <Text className="text-xs text-muted">{submittedRating.comment}</Text>
+                  <RatingStars value={trip.rating} />
+                  {trip.reviewComment ? (
+                    <Text className="text-xs text-muted">{trip.reviewComment}</Text>
                   ) : null}
-                  <Text className="text-xs text-muted">
-                    Saved locally — your feedback helps improve driver quality.
-                  </Text>
                 </View>
               </Card>
             ) : (
               <View className="gap-2">
                 <Text className="text-base font-bold text-foreground">Rate Driver & Trip</Text>
-                <ReviewForm onSubmit={handleRateTrip} />
+                {ratingError ? (
+                  <Text className="text-xs font-medium text-danger">{ratingError}</Text>
+                ) : null}
+                <ReviewForm
+                  isSubmitting={ratingSubmitting}
+                  onSubmit={(rating, comment) => void handleRateTrip(rating, comment)}
+                />
               </View>
             )
           ) : null}

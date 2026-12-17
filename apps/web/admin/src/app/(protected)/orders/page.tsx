@@ -8,10 +8,21 @@ const AdminOrdersClient = dynamic(
   { loading: () => <AdminPageSkeleton rowsCount={6} /> },
 );
 
-export default async function AdminOrdersPage() {
+export default async function AdminOrdersPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ filter?: string }>;
+}) {
+  const { filter } = await searchParams;
   const [orders, rides] = await Promise.all([
     serverAdminGet<AdminOrderRow[]>('/admin/orders'),
     serverAdminGet<AdminRideRow[]>('/admin/rides'),
   ]);
-  return <AdminOrdersClient initialOrders={orders} initialRides={rides} />;
+  return (
+    <AdminOrdersClient
+      initialOrders={orders}
+      initialRides={rides}
+      initialFilter={filter === 'unassigned' ? 'unassigned' : undefined}
+    />
+  );
 }

@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "MERVHAT",
+    "name": "AllGo",
     "slug": "mobile-customer",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -12,6 +12,9 @@
     },
     "ios": {
       "supportsTablet": true,
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "AllGo needs your location to find nearby stores, detect delivery addresses, and prefill pickup points."
+      },
       "icon": {
         "light": "./assets/images/icon.png",
         "dark": "./assets/images/icon-dark.png"
@@ -22,7 +25,11 @@
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#ffffff"
       },
-      "package": "com.allgodelivery.mobilecustomer"
+      "package": "com.allgodelivery.mobilecustomer",
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION"
+      ]
     },
     "web": {
       "bundler": "metro",

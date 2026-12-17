@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getCurrentDevicePosition, isValidGeoPoint } from '@org/app-core';
+import { isValidGeoPoint } from '@org/app-core';
 import { AddressPicker, AppEmptyState, BrandHeader, useToast } from '@org/ui-mobile';
 import { Button, Card, Chip, Input, PressableFeedback } from 'heroui-native';
 import { LocationPickerSheet } from '../../../components/location-picker-sheet';
 import { mobileCustomerApi } from '../../../lib/auth';
+import { getCustomerCurrentCoordinates } from '../../../lib/location';
 import {
   reverseCustomerAddress,
   searchCustomerAddresses,
@@ -202,7 +203,7 @@ export default function CustomerAddressesScreen() {
     setLocating(true);
     setSuggestionError(null);
     try {
-      const point = await getCurrentDevicePosition();
+      const point = await getCustomerCurrentCoordinates();
       if (!point) {
         showToast({
           title: 'Location unavailable',

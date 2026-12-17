@@ -25,11 +25,18 @@ function resolveNotificationRoute(item: NotificationRecord): string | null {
   if (typeof rideId === 'string' && rideId.trim()) {
     return '/rides';
   }
+  const laundryId = data['bookingId'] ?? data['laundryBookingId'];
+  if (typeof laundryId === 'string' && laundryId.trim()) {
+    return `/laundry/${encodeURIComponent(laundryId.trim())}`;
+  }
   const ticketId = data['ticketId'];
   if (typeof ticketId === 'string' && ticketId.trim()) {
     return `/support/tickets/${encodeURIComponent(ticketId.trim())}`;
   }
   const type = (item.type ?? '').toLowerCase();
+  if (type.includes('laundry')) {
+    return '/laundry';
+  }
   if (type.includes('earnings') || type.includes('payout')) {
     return '/(protected)/(tabs)/earnings';
   }

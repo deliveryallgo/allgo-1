@@ -1,29 +1,27 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { Chip, Tabs } from '@heroui/react';
-import { AdminDataTable, type AdminDataTableColumn } from '@org/ui-web';
-import { adminApi } from '../../../lib/auth';
-
-export interface AdminLaundryShopRow {
-  id: string;
-  name: string;
-  slug: string;
-  description?: string | null;
-  isOpen?: boolean | null;
-}
-
-export interface AdminLaundryBookingRow {
-  id: string;
-  storeId: string;
-  customerId: string;
-  status: string;
-  processingStage?: string | null;
-  totalAmount?: string | number | null;
-  paymentMethod?: string | null;
-  paymentStatus?: string | null;
-  createdAt?: string | Date | null;
-}
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Button, Card, Chip, Link, Tabs } from '@heroui/react';
+import { APP_IDS } from '@org/constants';
+import {
+  AdminDataTable,
+  AdminIcon,
+  renderNextLink,
+  useLiveEvents,
+  type AdminDataTableColumn,
+} from '@org/ui-web';
+import type {
+  AdminLaundryBookingRow,
+  AdminLaundryShopRow,
+  AdminOrderRow,
+  AdminSafetyEventRow,
+} from '../../../lib/admin-types';
+import { API_BASE, adminApi } from '../../../lib/auth';
+import {
+  getOverdueLaundryLeg,
+  isActiveSafetyEvent,
+  isUnassignedOrderOver5Min,
+} from '../../../lib/exceptions';
 
 function bookingStatusColor(
   status: string,
@@ -42,41 +40,104 @@ function bookingStatusColor(
 export function AdminLaundryClient({
   initialShops,
   initialBookings,
+  initialOrders = null,
+  initialSafetyEvents = null,
+  initialFilter,
 }: {
   initialShops: AdminLaundryShopRow[] | null;
   initialBookings: AdminLaundryBookingRow[] | null;
+  initialOrders?: AdminOrderRow[] | null;
+  initialSafetyEvents?: AdminSafetyEventRow[] | null;
+  initialFilter?: 'overdue';
 }) {
   const [shops, setShops] = useState<AdminLaundryShopRow[] | null>(initialShops);
   const [bookings, setBookings] = useState<AdminLaundryBookingRow[] | null>(initialBookings);
-  const [view, setView] = useState<'bookings' | 'shops'>('bookings');
+  const [orders, setOrders] = useState<AdminOrderRow[]>(initialOrders ?? []);
+  const [safetyEvents, setSafetyEvents] = useState<AdminSafetyEventRow[]>(initialSafetyEvents ?? []);
+  const [view, setView] = useState<'bookings' | 'overdue' | 'shops'>(
+    initialFilter === 'overdue' ? 'overdue' : 'bookings',
+  );
   const [search, setSearch] = useState('');
 
-  useEffect(() => {
-    if (initialShops === null) {
-      void adminApi
-        .get<AdminLaundryShopRow[]>('/laundry/shops')
-        .then(setShops)
-        .catch(() => setShops([]));
-    }
-    if (initialBookings === null) {
-      void adminApi
+  const refreshAll = useCallback(async () => {
+    const [s, b, o, se] = await Promise.all([
+      adminApi.get<AdminLaundryShopRow[]>('/laundry/shops').catch(() => [] as AdminLaundryShopRow[]),
+      adminApi
         .get<AdminLaundryBookingRow[]>('/laundry/admin/bookings')
-        .then(setBookings)
-        .catch(() => setBookings([]));
+        .catch(() => [] as AdminLaundryBookingRow[]),
+      adminApi.get<AdminOrderRow[]>('/admin/orders').catch(() => [] as AdminOrderRow[]),
+      adminApi
+        .get<AdminSafetyEventRow[]>('/admin/safety-events?limit=100')
+        .catch(() => [] as AdminSafetyEventRow[]),
+    ]);
+    setShops(s);
+    setBookings(b);
+    setOrders(o);
+    setSafetyEvents(se);
+  }, []);
+
+  useEffect(() => {
+    if (initialFilter === 'overdue') {
+      setView('overdue');
     }
-  }, [initialShops, initialBookings]);
+  }, [initialFilter]);
+
+  useEffect(() => {
+    if (
+      initialShops !== null &&
+      initialBookings !== null &&
+      initialOrders !== null &&
+      initialSafetyEvents !== null
+    ) {
+      return;
+    }
+    void refreshAll();
+  }, [initialShops, initialBookings, initialOrders, initialSafetyEvents, refreshAll]);
+
+  useLiveEvents({
+    baseUrl: API_BASE,
+    appId: APP_IDS.ADMIN,
+    onEvent: (event) => {
+      if (event.entityType === 'laundry' || event.entityType === 'order' || event.entityType === 'ride') {
+        void refreshAll();
+      }
+    },
+  });
+
+  const overdueBookings = useMemo(() => {
+    if (!bookings) return null;
+    return bookings.filter((b) => getOverdueLaundryLeg(b) !== null);
+  }, [bookings]);
+
+  const unassignedOrderCount = useMemo(
+    () => orders.filter((o) => isUnassignedOrderOver5Min(o)).length,
+    [orders],
+  );
+  const activeSafetyCount = useMemo(
+    () => safetyEvents.filter((e) => isActiveSafetyEvent(e)).length,
+    [safetyEvents],
+  );
 
   const filteredBookings = useMemo(() => {
-    if (!bookings) return null;
+    const source = view === 'overdue' ? overdueBookings : bookings;
+    if (!source) return null;
     const term = search.trim().toLowerCase();
-    if (!term) return bookings;
-    return bookings.filter((b) =>
-      [b.id, b.storeId, b.customerId, b.status, b.processingStage ?? '', b.paymentStatus ?? '']
+    if (!term) return source;
+    return source.filter((b) =>
+      [
+        b.id,
+        b.storeId,
+        b.customerId,
+        b.status,
+        b.processingStage ?? '',
+        b.garmentTagCode ?? '',
+        b.paymentStatus ?? '',
+      ]
         .join(' ')
         .toLowerCase()
         .includes(term),
     );
-  }, [bookings, search]);
+  }, [bookings, overdueBookings, search, view]);
 
   const filteredShops = useMemo(() => {
     if (!shops) return null;
@@ -91,15 +152,28 @@ export function AdminLaundryClient({
     () => [
       {
         id: 'id',
-        header: 'Booking',
-        cell: (b) => (
-          <div className="flex flex-col">
-            <span className="font-mono text-xs font-medium text-foreground">
-              {b.id.slice(0, 8)}
-            </span>
-            <span className="font-mono text-[11px] text-muted">Store {b.storeId.slice(0, 8)}</span>
-          </div>
-        ),
+        header: 'Booking & Tag',
+        cell: (b) => {
+          const overdueLeg = getOverdueLaundryLeg(b);
+          return (
+            <div className="flex flex-col gap-0.5">
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono text-xs font-medium text-foreground">
+                  {b.id.slice(0, 8)}
+                </span>
+                {overdueLeg ? (
+                  <Chip size="sm" variant="soft" color="danger">
+                    <Chip.Label className="uppercase">Overdue {overdueLeg}</Chip.Label>
+                  </Chip>
+                ) : null}
+              </div>
+              <span className="font-mono text-[11px] text-muted">
+                Store {b.storeId.slice(0, 8)}
+                {b.garmentTagCode ? ` · Tag ${b.garmentTagCode}` : ''}
+              </span>
+            </div>
+          );
+        },
       },
       {
         id: 'status',
@@ -113,22 +187,44 @@ export function AdminLaundryClient({
         ),
       },
       {
-        id: 'stage',
-        header: 'Stage',
+        id: 'schedule',
+        header: 'Pickup / Return',
         cell: (b) => (
-          <span className="text-xs capitalize text-muted">
-            {b.processingStage ? b.processingStage.replace(/_/g, ' ') : '—'}
-          </span>
+          <div className="flex flex-col text-xs text-muted">
+            <span>
+              Pickup: {b.pickupDate ?? '—'} {b.pickupSlot ? `(${b.pickupSlot})` : ''}
+            </span>
+            <span>
+              Return: {b.deliveryDate ?? '—'} {b.deliverySlot ? `(${b.deliverySlot})` : ''}
+            </span>
+          </div>
+        ),
+      },
+      {
+        id: 'stage',
+        header: 'Stage & Weight',
+        cell: (b) => (
+          <div className="flex flex-col text-xs text-muted">
+            <span className="capitalize">
+              {b.processingStage ? b.processingStage.replace(/_/g, ' ') : '—'}
+            </span>
+            {b.actualWeightKg ? <span>{b.actualWeightKg} kg weighed</span> : null}
+          </div>
         ),
       },
       {
         id: 'amount',
         header: 'Total',
-        cell: (b) => (
-          <span className="text-sm font-semibold text-foreground">
-            {b.totalAmount != null ? `₹${Number(b.totalAmount).toFixed(2)}` : '—'}
-          </span>
-        ),
+        cell: (b) => {
+          const displayAmount = b.adjustedTotalAmount ?? b.totalAmount;
+          return (
+            <span className="text-sm font-semibold text-foreground">
+              {displayAmount !== null && displayAmount !== undefined
+                ? `₹${Number(displayAmount).toFixed(2)}`
+                : '—'}
+            </span>
+          );
+        },
       },
       {
         id: 'payment',
@@ -175,16 +271,73 @@ export function AdminLaundryClient({
     [],
   );
 
+  const exceptionsQueueCard = (
+    <Card className="rounded-2xl border border-border bg-surface p-4 shadow-none">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-semibold text-foreground">Exceptions Queue</h2>
+            <Chip
+              size="sm"
+              variant="soft"
+              color={(overdueBookings?.length ?? 0) > 0 ? 'warning' : 'success'}
+            >
+              <Chip.Label className="tabular-nums">
+                {overdueBookings?.length ?? 0} overdue laundry legs
+              </Chip.Label>
+            </Chip>
+          </div>
+          <p className="text-xs text-muted">
+            Triage overdue laundry pickup/return legs alongside unassigned orders and open SOS alerts.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant={view === 'overdue' ? 'primary' : 'outline'}
+            onPress={() => setView(view === 'overdue' ? 'bookings' : 'overdue')}
+          >
+            {view === 'overdue'
+              ? 'Show All Bookings'
+              : `Filter Overdue Legs (${overdueBookings?.length ?? 0})`}
+          </Button>
+          <Link
+            href="/orders?filter=unassigned"
+            render={renderNextLink('/orders?filter=unassigned')}
+            className="rounded-xl border border-border bg-surface-secondary px-3 py-1.5 text-xs font-medium text-foreground no-underline hover:border-accent/50"
+          >
+            Unassigned Orders ({unassignedOrderCount})
+          </Link>
+          <Link
+            href="/safety?status=open"
+            render={renderNextLink('/safety?status=open')}
+            className="rounded-xl border border-border bg-surface-secondary px-3 py-1.5 text-xs font-medium text-foreground no-underline hover:border-accent/50"
+          >
+            Active Safety ({activeSafetyCount})
+          </Link>
+          <Button size="sm" variant="ghost" onPress={() => void refreshAll()}>
+            <AdminIcon name="refresh" />
+          </Button>
+        </div>
+      </div>
+    </Card>
+  );
+
   const viewTabs = (
     <Tabs
       selectedKey={view}
-      onSelectionChange={(key) => setView(String(key) as 'bookings' | 'shops')}
+      onSelectionChange={(key) => setView(String(key) as 'bookings' | 'overdue' | 'shops')}
       aria-label="Laundry management view"
     >
       <Tabs.ListContainer>
         <Tabs.List>
           <Tabs.Tab id="bookings">
-            Bookings ({bookings?.length ?? 0})
+            All Bookings ({bookings?.length ?? 0})
+            <Tabs.Indicator />
+          </Tabs.Tab>
+          <Tabs.Tab id="overdue">
+            Overdue Legs ({overdueBookings?.length ?? 0})
             <Tabs.Indicator />
           </Tabs.Tab>
           <Tabs.Tab id="shops">
@@ -198,37 +351,51 @@ export function AdminLaundryClient({
 
   if (view === 'shops') {
     return (
-      <AdminDataTable
-        title="Laundry Shops"
-        description="Active MERVHAT laundry partners."
-        items={filteredShops}
-        getRowKey={(s) => s.id}
-        columns={shopColumns}
-        searchValue={search}
-        onSearchChange={setSearch}
-        searchPlaceholder="Search laundry shops..."
-        emptyIcon="merchants"
-        emptyTitle="No laundry shops found"
-        emptyDescription="Registered laundry shops will appear here."
-        filterBar={viewTabs}
-      />
+      <div className="space-y-4">
+        {exceptionsQueueCard}
+        <AdminDataTable
+          title="Laundry Shops"
+          description="Active MERVHAT laundry partners."
+          items={filteredShops}
+          getRowKey={(s) => s.id}
+          columns={shopColumns}
+          searchValue={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search laundry shops..."
+          emptyIcon="merchants"
+          emptyTitle="No laundry shops found"
+          emptyDescription="Registered laundry shops will appear here."
+          filterBar={viewTabs}
+        />
+      </div>
     );
   }
 
   return (
-    <AdminDataTable
-      title="Laundry Bookings"
-      description="Monitor laundry pickup, washing, ironing, and delivery bookings."
-      items={filteredBookings}
-      getRowKey={(b) => b.id}
-      columns={bookingColumns}
-      searchValue={search}
-      onSearchChange={setSearch}
-      searchPlaceholder="Search booking ID, store, or status..."
-      emptyIcon="orders"
-      emptyTitle="No laundry bookings found"
-      emptyDescription="Customer laundry bookings will appear here."
-      filterBar={viewTabs}
-    />
+    <div className="space-y-4">
+      {exceptionsQueueCard}
+      <AdminDataTable
+        title={view === 'overdue' ? 'Overdue Laundry Pickup & Return Legs' : 'Laundry Bookings'}
+        description={
+          view === 'overdue'
+            ? 'Bookings past their scheduled pickup or return window awaiting driver assignment or completion.'
+            : 'Monitor laundry pickup, hub intake, washing, ironing, and delivery bookings.'
+        }
+        items={filteredBookings}
+        getRowKey={(b) => b.id}
+        columns={bookingColumns}
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Search booking ID, store, garment tag, or status..."
+        emptyIcon="orders"
+        emptyTitle={view === 'overdue' ? 'No overdue laundry legs' : 'No laundry bookings found'}
+        emptyDescription={
+          view === 'overdue'
+            ? 'All pickup and return legs are currently within SLA.'
+            : 'Customer laundry bookings will appear here.'
+        }
+        filterBar={viewTabs}
+      />
+    </div>
   );
 }

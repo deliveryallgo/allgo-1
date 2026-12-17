@@ -1,7 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
-import { Button, Card, Input, PressableFeedback } from 'heroui-native';
+import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react-native';
+import {
+  ArrowUpDownIcon,
+  BoxesIcon,
+  BoxIcon,
+  Building01Icon,
+  CheckmarkCircle02Icon,
+  Clock01Icon,
+  File01Icon,
+  Home01Icon,
+  Location01Icon,
+  Navigation03Icon,
+  PackageIcon,
+} from '@hugeicons/core-free-icons';
+import { Button, Card, Chip, Input, PressableFeedback } from 'heroui-native';
+import { useThemeColor } from 'heroui-native/hooks';
 import { PARCEL_SIZES, type ParcelSize } from '@org/constants';
 import type { MobileFileAsset } from '@org/app-core';
 import {
@@ -25,6 +40,16 @@ interface ParcelEstimateResponse {
   currency: string;
 }
 
+interface SavedAddressSummary {
+  id: string;
+  label: string;
+  addressLine1: string;
+  city: string;
+  latitude: number;
+  longitude: number;
+  isDefault: boolean;
+}
+
 interface ParcelItem {
   id: string;
   status: string;
@@ -41,12 +66,57 @@ interface ParcelItem {
   } | null;
 }
 
-const SIZE_OPTIONS: Array<{ key: ParcelSize; label: string }> = [
-  { key: PARCEL_SIZES.DOCUMENT, label: 'Document' },
-  { key: PARCEL_SIZES.SMALL, label: 'Small (<5 kg)' },
-  { key: PARCEL_SIZES.MEDIUM, label: 'Medium (<12 kg)' },
-  { key: PARCEL_SIZES.LARGE, label: 'Large (<25 kg)' },
+const SIZE_OPTIONS: Array<{
+  key: ParcelSize;
+  label: string;
+  weightLabel: string;
+  capacityHint: string;
+  icon: IconSvgElement;
+}> = [
+  {
+    key: PARCEL_SIZES.DOCUMENT,
+    label: 'Document',
+    weightLabel: 'Up to 1 kg',
+    capacityHint: 'Envelopes, keys, files',
+    icon: File01Icon,
+  },
+  {
+    key: PARCEL_SIZES.SMALL,
+    label: 'Small',
+    weightLabel: '<5 kg',
+    capacityHint: 'Lunch box, shoes, gifts',
+    icon: PackageIcon,
+  },
+  {
+    key: PARCEL_SIZES.MEDIUM,
+    label: 'Medium',
+    weightLabel: '<12 kg',
+    capacityHint: 'Grocery bag, small box',
+    icon: BoxIcon,
+  },
+  {
+    key: PARCEL_SIZES.LARGE,
+    label: 'Large',
+    weightLabel: '<25 kg',
+    capacityHint: 'Cartons, home supplies',
+    icon: BoxesIcon,
+  },
 ];
+
+const CONTENT_PRESETS = [
+  'Documents',
+  'Food Box',
+  'Groceries',
+  'Electronics',
+  'Keys / Clothes',
+] as const;
+
+function getSavedPlaceIcon(label: string): IconSvgElement {
+  const lower = label.trim().toLowerCase();
+  if (lower.includes('home')) return Home01Icon;
+  if (lower.includes('work') || lower.includes('office')) return Building01Icon;
+  return Location01Icon;
+}
 
 async function geocodePlace(query: string): Promise<{ lat: number; lng: number } | null> {
   const [result] = await searchCustomerAddresses(query);
@@ -55,12 +125,14 @@ async function geocodePlace(query: string): Promise<{ lat: number; lng: number }
 
 export default function CustomerParcelScreen() {
   const { showToast } = useToast();
+  const [accent, muted] = useThemeColor(['accent', 'muted']);
   const [pickupAddress, setPickupAddress] = useState('');
   const [dropoffAddress, setDropoffAddress] = useState('');
   const [pickupCoords, setPickupCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [dropoffCoords, setDropoffCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [pickupSuggestions, setPickupSuggestions] = useState<CustomerGeocodedLocation[]>([]);
   const [dropoffSuggestions, setDropoffSuggestions] = useState<CustomerGeocodedLocation[]>([]);
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddressSummary[]>([]);
   const [recipientName, setRecipientName] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
   const [packageDescription, setPackageDescription] = useState('');
@@ -79,8 +151,12 @@ export default function CustomerParcelScreen() {
 
   const loadParcels = useCallback(async () => {
     try {
-      const list = await mobileCustomerApi.request<ParcelItem[]>('/parcels/mine').catch(() => []);
+      const [list, addresses] = await Promise.all([
+        mobileCustomerApi.request<ParcelItem[]>('/parcels/mine').catch(() => []),
+        mobileCustomerApi.request<SavedAddressSummary[]>('/customers/addresses').catch(() => []),
+      ]);
       setParcels(list);
+      setSavedAddresses(addresses);
     } catch {
       // Non-fatal
     }
@@ -143,46 +219,91 @@ export default function CustomerParcelScreen() {
     };
   }, [dropoffAddress, dropoffCoords]);
 
-  const handleEstimateParcel = async () => {
-    if (!pickupAddress.trim() || !dropoffAddress.trim()) {
-      showToast({
-        title: 'Addresses required',
-        description: 'Enter both pickup and dropoff addresses to get a price estimate.',
-        tone: 'warning',
-      });
-      return;
-    }
-    setEstimating(true);
-    try {
-      const resolvedPickup = pickupCoords ?? (await geocodePlace(pickupAddress.trim()));
-      const resolvedDropoff = dropoffCoords ?? (await geocodePlace(dropoffAddress.trim()));
-      if (!resolvedPickup || !resolvedDropoff) {
-        showToast({
-          title: 'Locations not found',
-          description: 'Enter more specific pickup and dropoff addresses.',
-          tone: 'warning',
-        });
+  const handleSwapAddresses = () => {
+    const prevPickup = pickupAddress;
+    const prevPickupCoords = pickupCoords;
+    setPickupAddress(dropoffAddress);
+    setDropoffAddress(prevPickup);
+    setPickupCoords(dropoffCoords);
+    setDropoffCoords(prevPickupCoords);
+    setPickupSuggestions([]);
+    setDropoffSuggestions([]);
+    setEstimate(null);
+  };
+
+  const handleApplyContentPreset = (preset: string) => {
+    setPackageDescription((prev) => {
+      const parts = prev
+        .split(',')
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const existsIdx = parts.findIndex((p) => p.toLowerCase() === preset.toLowerCase());
+      if (existsIdx >= 0) {
+        parts.splice(existsIdx, 1);
+        return parts.join(', ');
+      }
+      return [...parts, preset].join(', ');
+    });
+  };
+
+  const handleEstimateParcel = useCallback(
+    async (sizeOverride?: ParcelSize, silent = false) => {
+      if (!pickupAddress.trim() || !dropoffAddress.trim()) {
+        if (!silent) {
+          showToast({
+            title: 'Addresses required',
+            description: 'Enter both pickup and dropoff addresses to get a price estimate.',
+            tone: 'warning',
+          });
+        }
         return;
       }
-      const est = await mobileCustomerApi.request<ParcelEstimateResponse>('/parcels/estimate', {
-        method: 'POST',
-        body: JSON.stringify({
-          pickupLatitude: resolvedPickup.lat,
-          pickupLongitude: resolvedPickup.lng,
-          dropoffLatitude: resolvedDropoff.lat,
-          dropoffLongitude: resolvedDropoff.lng,
-          packageSize,
-        }),
-      });
-      setEstimate(est);
-    } catch (err) {
-      showToast({
-        title: 'Estimate failed',
-        description: err instanceof Error ? err.message : 'Unable to estimate parcel fee',
-        tone: 'danger',
-      });
-    } finally {
-      setEstimating(false);
+      setEstimating(true);
+      try {
+        const resolvedPickup = pickupCoords ?? (await geocodePlace(pickupAddress.trim()));
+        const resolvedDropoff = dropoffCoords ?? (await geocodePlace(dropoffAddress.trim()));
+        if (!resolvedPickup || !resolvedDropoff) {
+          if (!silent) {
+            showToast({
+              title: 'Locations not found',
+              description: 'Enter more specific pickup and dropoff addresses.',
+              tone: 'warning',
+            });
+          }
+          return;
+        }
+        const est = await mobileCustomerApi.request<ParcelEstimateResponse>('/parcels/estimate', {
+          method: 'POST',
+          body: JSON.stringify({
+            pickupLatitude: resolvedPickup.lat,
+            pickupLongitude: resolvedPickup.lng,
+            dropoffLatitude: resolvedDropoff.lat,
+            dropoffLongitude: resolvedDropoff.lng,
+            packageSize: sizeOverride ?? packageSize,
+          }),
+        });
+        setEstimate(est);
+      } catch (err) {
+        if (!silent) {
+          showToast({
+            title: 'Estimate failed',
+            description: err instanceof Error ? err.message : 'Unable to estimate parcel fee',
+            tone: 'danger',
+          });
+        }
+      } finally {
+        setEstimating(false);
+      }
+    },
+    [dropoffAddress, dropoffCoords, packageSize, pickupAddress, pickupCoords, showToast],
+  );
+
+  const handleSelectPackageSize = (nextSize: ParcelSize) => {
+    setPackageSize(nextSize);
+    if (pickupCoords && dropoffCoords) {
+      void handleEstimateParcel(nextSize, true);
+    } else if (estimate) {
+      setEstimate(null);
     }
   };
 
@@ -309,9 +430,12 @@ export default function CustomerParcelScreen() {
     );
   }
 
+  const selectedSizeMeta = SIZE_OPTIONS.find((opt) => opt.key === packageSize) ?? SIZE_OPTIONS[1];
+
   return (
     <ScrollView
       className="flex-1 bg-background"
+      keyboardShouldPersistTaps="handled"
       contentContainerClassName="gap-4 p-4 pb-10"
       refreshControl={
         <RefreshControl
@@ -326,98 +450,313 @@ export default function CustomerParcelScreen() {
     >
       <BrandHeader subtitle="EXPRESS PARCEL & COURIER" />
 
-      <Card className="rounded-3xl border border-border bg-surface p-4">
-        <View className="gap-3">
+      <Card className="rounded-3xl border border-border bg-surface p-4 shadow-sm">
+        <View className="gap-3.5">
           <View className="flex-row items-center justify-between gap-2">
-            <Text className="text-base font-bold text-foreground">Send a Package</Text>
-            <Button
-              size="sm"
-              variant="ghost"
-              onPress={async () => {
-                const loc = await detectCurrentLocation();
-                if (loc?.displayName) {
-                  setPickupAddress(loc.displayName);
-                  setPickupCoords({ lat: loc.latitude, lng: loc.longitude });
-                  setPickupSuggestions([]);
-                  showToast({ title: 'Pickup GPS detected', tone: 'success' });
-                } else {
-                  showToast({ title: 'GPS unavailable', description: 'Enter pickup address manually.', tone: 'warning' });
-                }
-              }}
-            >
-              <Button.Label>Use GPS</Button.Label>
-            </Button>
-          </View>
-          <Input
-            value={pickupAddress}
-            onChangeText={(text) => {
-              setPickupAddress(text);
-              setPickupCoords(null);
-            }}
-            placeholder="Pickup address"
-          />
-          {pickupSuggestions.length > 0 ? (
-            <View className="overflow-hidden rounded-2xl border border-border bg-surface-secondary">
-              {pickupSuggestions.map((item) => (
-                <PressableFeedback
-                  key={`pickup-${item.id}`}
-                  onPress={() => {
-                    setPickupAddress(item.displayName);
-                    setPickupCoords({ lat: item.latitude, lng: item.longitude });
+            <View className="flex-1">
+              <Text className="text-base font-extrabold text-foreground">Send a Package</Text>
+              <Text className="text-xs text-muted">Door-to-door express pickup & drop</Text>
+            </View>
+            <View className="flex-row items-center gap-1.5">
+              <PressableFeedback
+                onPress={handleSwapAddresses}
+                accessibilityRole="button"
+                accessibilityLabel="Swap pickup and dropoff addresses"
+                className="h-10 flex-row items-center gap-1.5 rounded-full border border-border bg-surface-secondary px-3"
+              >
+                <HugeiconsIcon icon={ArrowUpDownIcon} size={14} color={accent} />
+                <Text className="text-xs font-bold text-foreground">Swap</Text>
+              </PressableFeedback>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="h-10 rounded-full"
+                onPress={async () => {
+                  const loc = await detectCurrentLocation();
+                  if (loc?.displayName) {
+                    setPickupAddress(loc.displayName);
+                    setPickupCoords({ lat: loc.latitude, lng: loc.longitude });
                     setPickupSuggestions([]);
+                    setEstimate(null);
+                    showToast({ title: 'Pickup GPS detected', tone: 'success' });
+                  } else {
+                    showToast({
+                      title: 'GPS unavailable',
+                      description: 'Enter pickup address manually.',
+                      tone: 'warning',
+                    });
+                  }
+                }}
+              >
+                <HugeiconsIcon icon={Navigation03Icon} size={13} color={accent} />
+                <Button.Label>GPS</Button.Label>
+              </Button>
+            </View>
+          </View>
+
+          {/* Route Section */}
+          <View className="gap-2.5 rounded-2xl border border-border bg-background p-3">
+            <View className="flex-row items-center gap-2.5">
+              <View className="h-3 w-3 rounded-full border-2 border-success bg-success/30" />
+              <View className="flex-1">
+                <Text className="mb-1 text-[10px] font-bold tracking-wider text-muted uppercase">
+                  Pickup From
+                </Text>
+                <Input
+                  value={pickupAddress}
+                  onChangeText={(text) => {
+                    setPickupAddress(text);
+                    setPickupCoords(null);
+                    setEstimate(null);
                   }}
-                  className="border-b border-separator px-3.5 py-2.5"
-                >
-                  <Text className="text-xs font-medium text-foreground" numberOfLines={2}>
-                    {item.displayName}
-                  </Text>
-                </PressableFeedback>
+                  placeholder="Pickup address"
+                />
+              </View>
+            </View>
+
+            {pickupSuggestions.length > 0 ? (
+              <View className="ml-5 overflow-hidden rounded-2xl border border-border bg-surface">
+                {pickupSuggestions.map((item) => (
+                  <PressableFeedback
+                    key={`pickup-${item.id}`}
+                    onPress={() => {
+                      setPickupAddress(item.displayName);
+                      setPickupCoords({ lat: item.latitude, lng: item.longitude });
+                      setPickupSuggestions([]);
+                      setEstimate(null);
+                    }}
+                    className="border-b border-separator px-3.5 py-2.5"
+                  >
+                    <Text className="text-xs font-medium text-foreground" numberOfLines={2}>
+                      {item.displayName}
+                    </Text>
+                  </PressableFeedback>
+                ))}
+              </View>
+            ) : null}
+
+            {savedAddresses.length > 0 ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} className="ml-5">
+                <View className="flex-row gap-1.5">
+                  {savedAddresses.map((addr) => {
+                    const formatted = `${addr.addressLine1}, ${addr.city}`;
+                    const isSelected = pickupAddress === formatted;
+                    return (
+                      <Chip
+                        key={`parcel-pickup-${addr.id}`}
+                        size="sm"
+                        variant={isSelected ? 'primary' : 'secondary'}
+                        color={isSelected ? 'accent' : 'default'}
+                        onPress={() => {
+                          setPickupAddress(formatted);
+                          setPickupCoords({ lat: addr.latitude, lng: addr.longitude });
+                          setPickupSuggestions([]);
+                          setEstimate(null);
+                        }}
+                      >
+                        <HugeiconsIcon
+                          icon={getSavedPlaceIcon(addr.label)}
+                          size={12}
+                          color={isSelected ? '#ffffff' : muted}
+                        />
+                        <Chip.Label>{addr.label}</Chip.Label>
+                      </Chip>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+            ) : null}
+
+            <View className="ml-1.5 h-3 w-0.5 bg-border" />
+
+            <View className="flex-row items-center gap-2.5">
+              <View className="h-3 w-3 rounded-sm border-2 border-danger bg-danger/30" />
+              <View className="flex-1">
+                <Text className="mb-1 text-[10px] font-bold tracking-wider text-muted uppercase">
+                  Deliver To
+                </Text>
+                <Input
+                  value={dropoffAddress}
+                  onChangeText={(text) => {
+                    setDropoffAddress(text);
+                    setDropoffCoords(null);
+                    setEstimate(null);
+                  }}
+                  placeholder="Dropoff address"
+                />
+              </View>
+            </View>
+
+            {dropoffSuggestions.length > 0 ? (
+              <View className="ml-5 overflow-hidden rounded-2xl border border-border bg-surface">
+                {dropoffSuggestions.map((item) => (
+                  <PressableFeedback
+                    key={`dropoff-${item.id}`}
+                    onPress={() => {
+                      setDropoffAddress(item.displayName);
+                      setDropoffCoords({ lat: item.latitude, lng: item.longitude });
+                      setDropoffSuggestions([]);
+                      setEstimate(null);
+                    }}
+                    className="border-b border-separator px-3.5 py-2.5"
+                  >
+                    <Text className="text-xs font-medium text-foreground" numberOfLines={2}>
+                      {item.displayName}
+                    </Text>
+                  </PressableFeedback>
+                ))}
+              </View>
+            ) : null}
+
+            {savedAddresses.length > 0 ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} className="ml-5">
+                <View className="flex-row gap-1.5">
+                  {savedAddresses.map((addr) => {
+                    const formatted = `${addr.addressLine1}, ${addr.city}`;
+                    const isSelected = dropoffAddress === formatted;
+                    return (
+                      <Chip
+                        key={`parcel-dropoff-${addr.id}`}
+                        size="sm"
+                        variant={isSelected ? 'primary' : 'secondary'}
+                        color={isSelected ? 'accent' : 'default'}
+                        onPress={() => {
+                          setDropoffAddress(formatted);
+                          setDropoffCoords({ lat: addr.latitude, lng: addr.longitude });
+                          setDropoffSuggestions([]);
+                          setEstimate(null);
+                        }}
+                      >
+                        <HugeiconsIcon
+                          icon={getSavedPlaceIcon(addr.label)}
+                          size={12}
+                          color={isSelected ? '#ffffff' : muted}
+                        />
+                        <Chip.Label>{addr.label}</Chip.Label>
+                      </Chip>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+            ) : null}
+          </View>
+
+          {/* Recipient Details */}
+          <View className="gap-2">
+            <Text className="text-xs font-bold tracking-wider text-muted uppercase">
+              Recipient Details
+            </Text>
+            <Input
+              value={recipientName}
+              onChangeText={setRecipientName}
+              placeholder="Recipient full name"
+            />
+            <Input
+              value={recipientPhone}
+              onChangeText={setRecipientPhone}
+              keyboardType="phone-pad"
+              placeholder="Recipient mobile number"
+            />
+          </View>
+
+          {/* Package Size & Weight Tier Cards */}
+          <View className="gap-2">
+            <Text className="text-xs font-bold tracking-wider text-muted uppercase">
+              Package Size & Weight
+            </Text>
+            <View className="gap-2">
+              {[SIZE_OPTIONS.slice(0, 2), SIZE_OPTIONS.slice(2, 4)].map((row, rowIdx) => (
+                <View key={`size-row-${rowIdx}`} className="flex-row gap-2">
+                  {row.map((opt) => {
+                    const selected = packageSize === opt.key;
+                    return (
+                      <PressableFeedback
+                        key={opt.key}
+                        onPress={() => handleSelectPackageSize(opt.key)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        accessibilityLabel={`${opt.label} ${opt.weightLabel}, ${opt.capacityHint}`}
+                        className={`flex-1 gap-1.5 rounded-2xl border p-3 ${
+                          selected ? 'border-accent bg-accent/10' : 'border-border bg-background'
+                        }`}
+                      >
+                        <View className="flex-row items-center justify-between gap-1">
+                          <View
+                            className={`h-9 w-9 items-center justify-center rounded-xl ${
+                              selected ? 'bg-accent' : 'bg-surface'
+                            }`}
+                          >
+                            <HugeiconsIcon
+                              icon={opt.icon}
+                              size={18}
+                              color={selected ? '#ffffff' : accent}
+                            />
+                          </View>
+                          <View className="flex-row items-center gap-1">
+                            <View
+                              className={`rounded-full px-2 py-0.5 ${
+                                selected ? 'bg-accent/20' : 'bg-surface-secondary'
+                              }`}
+                            >
+                              <Text
+                                className={`text-[10px] font-bold ${
+                                  selected ? 'text-accent' : 'text-muted'
+                                }`}
+                              >
+                                {opt.weightLabel}
+                              </Text>
+                            </View>
+                            {selected ? (
+                              <HugeiconsIcon
+                                icon={CheckmarkCircle02Icon}
+                                size={15}
+                                color={accent}
+                              />
+                            ) : null}
+                          </View>
+                        </View>
+                        <Text className="text-sm font-extrabold text-foreground">{opt.label}</Text>
+                        <Text className="text-[11px] leading-4 text-muted">{opt.capacityHint}</Text>
+                      </PressableFeedback>
+                    );
+                  })}
+                </View>
               ))}
             </View>
-          ) : null}
-          <Input
-            value={dropoffAddress}
-            onChangeText={(text) => {
-              setDropoffAddress(text);
-              setDropoffCoords(null);
-            }}
-            placeholder="Dropoff address"
-          />
-          {dropoffSuggestions.length > 0 ? (
-            <View className="overflow-hidden rounded-2xl border border-border bg-surface-secondary">
-              {dropoffSuggestions.map((item) => (
-                <PressableFeedback
-                  key={`dropoff-${item.id}`}
-                  onPress={() => {
-                    setDropoffAddress(item.displayName);
-                    setDropoffCoords({ lat: item.latitude, lng: item.longitude });
-                    setDropoffSuggestions([]);
-                  }}
-                  className="border-b border-separator px-3.5 py-2.5"
-                >
-                  <Text className="text-xs font-medium text-foreground" numberOfLines={2}>
-                    {item.displayName}
-                  </Text>
-                </PressableFeedback>
-              ))}
-            </View>
-          ) : null}
-          <Input
-            value={recipientName}
-            onChangeText={setRecipientName}
-            placeholder="Recipient full name"
-          />
-          <Input
-            value={recipientPhone}
-            onChangeText={setRecipientPhone}
-            keyboardType="phone-pad"
-            placeholder="Recipient mobile number"
-          />
-          <Input
-            value={packageDescription}
-            onChangeText={setPackageDescription}
-            placeholder="Package note (e.g. Keys, Documents, Fragile)"
-          />
+          </View>
+
+          {/* Package Contents Preset Chips + Description */}
+          <View className="gap-2">
+            <Text className="text-xs font-bold tracking-wider text-muted uppercase">
+              What are you sending?
+            </Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-1">
+              <View className="flex-row gap-1.5 px-1">
+                {CONTENT_PRESETS.map((preset) => {
+                  const isActive = packageDescription
+                    .split(',')
+                    .map((part) => part.trim().toLowerCase())
+                    .includes(preset.toLowerCase());
+                  return (
+                    <Chip
+                      key={preset}
+                      size="sm"
+                      variant={isActive ? 'primary' : 'secondary'}
+                      color={isActive ? 'accent' : 'default'}
+                      onPress={() => handleApplyContentPreset(preset)}
+                    >
+                      <Chip.Label>{preset}</Chip.Label>
+                    </Chip>
+                  );
+                })}
+              </View>
+            </ScrollView>
+            <Input
+              value={packageDescription}
+              onChangeText={setPackageDescription}
+              placeholder="Package note (e.g. Keys, Documents, Fragile)"
+            />
+          </View>
 
           <FileUpload
             label="Parcel Photo *"
@@ -428,40 +767,51 @@ export default function CustomerParcelScreen() {
             onUpload={(file) => handleUploadParcelImage(file as MobileFileAsset)}
           />
 
-          <View className="flex-row flex-wrap gap-2 pt-1">
-            {SIZE_OPTIONS.map((opt) => {
-              const selected = packageSize === opt.key;
-              return (
-                <Button
-                  key={opt.key}
-                  size="sm"
-                  variant={selected ? 'primary' : 'secondary'}
-                  className="rounded-full"
-                  onPress={() => setPackageSize(opt.key)}
-                >
-                  <Button.Label>{opt.label}</Button.Label>
-                </Button>
-              );
-            })}
+          <View className="gap-1.5">
+            <Text className="text-xs font-semibold text-muted">Payment Method</Text>
+            <SegmentedControl
+              value={paymentMethod}
+              onChange={(v) => setPaymentMethod(v as 'online' | 'cod')}
+              options={[
+                { value: 'online', label: 'Online' },
+                { value: 'cod', label: 'Cash (COD)' },
+              ]}
+            />
           </View>
 
           {estimate ? (
-            <View className="flex-row items-center justify-between rounded-2xl bg-background px-3.5 py-2.5">
-              <Text className="text-xs font-medium text-muted">
-                Est. {estimate.distanceKm.toFixed(1)} km • ~{estimate.estimatedMinutes} mins
-              </Text>
-              <Text className="text-base font-extrabold text-accent">₹{estimate.estimatedFee}</Text>
+            <View className="gap-2.5 rounded-2xl border border-accent/25 bg-accent/5 p-3.5">
+              <View className="flex-row items-center justify-between gap-2">
+                <Text className="text-xs font-extrabold tracking-wider text-accent uppercase">
+                  Fare & ETA Breakdown
+                </Text>
+                <View className="flex-row items-center gap-1 rounded-full bg-surface px-2.5 py-1">
+                  <HugeiconsIcon icon={Clock01Icon} size={12} color={accent} />
+                  <Text className="text-[11px] font-bold text-foreground">
+                    ~{estimate.estimatedMinutes} mins • {estimate.distanceKm.toFixed(1)} km
+                  </Text>
+                </View>
+              </View>
+              <View className="gap-1">
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-xs text-muted">Package Tier</Text>
+                  <Text className="text-xs font-semibold text-foreground">
+                    {selectedSizeMeta.label} ({selectedSizeMeta.weightLabel})
+                  </Text>
+                </View>
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-xs text-muted">Payment</Text>
+                  <Text className="text-xs font-semibold text-foreground">
+                    {paymentMethod === 'online' ? 'Online' : 'Cash (COD)'}
+                  </Text>
+                </View>
+              </View>
+              <View className="flex-row items-center justify-between border-t border-border pt-2">
+                <Text className="text-sm font-bold text-foreground">Estimated Delivery Fee</Text>
+                <Text className="text-lg font-extrabold text-accent">₹{estimate.estimatedFee}</Text>
+              </View>
             </View>
           ) : null}
-
-          <SegmentedControl
-            value={paymentMethod}
-            onChange={(v) => setPaymentMethod(v as 'online' | 'cod')}
-            options={[
-              { value: 'online', label: 'Online' },
-              { value: 'cod', label: 'Cash (COD)' },
-            ]}
-          />
 
           <View className="flex-row gap-2">
             <Button
@@ -538,34 +888,38 @@ export default function CustomerParcelScreen() {
                   variant="danger"
                   isDisabled={cancellingId === parcel.id}
                   onPress={() => {
-                    Alert.alert('Cancel Parcel', 'Are you sure you want to cancel this parcel pickup?', [
-                      { text: 'Keep', style: 'cancel' },
-                      {
-                        text: 'Cancel Parcel',
-                        style: 'destructive',
-                        onPress: () => {
-                          void (async () => {
-                            setCancellingId(parcel.id);
-                            try {
-                              await mobileCustomerApi.request(`/parcels/${parcel.id}/cancel`, {
-                                method: 'POST',
-                              });
-                              showToast({ title: 'Parcel cancelled', tone: 'info' });
-                              await loadParcels();
-                            } catch (err) {
-                              showToast({
-                                title: 'Cancel failed',
-                                description:
-                                  err instanceof Error ? err.message : 'Unable to cancel parcel',
-                                tone: 'danger',
-                              });
-                            } finally {
-                              setCancellingId(null);
-                            }
-                          })();
+                    Alert.alert(
+                      'Cancel Parcel',
+                      'Are you sure you want to cancel this parcel pickup?',
+                      [
+                        { text: 'Keep', style: 'cancel' },
+                        {
+                          text: 'Cancel Parcel',
+                          style: 'destructive',
+                          onPress: () => {
+                            void (async () => {
+                              setCancellingId(parcel.id);
+                              try {
+                                await mobileCustomerApi.request(`/parcels/${parcel.id}/cancel`, {
+                                  method: 'POST',
+                                });
+                                showToast({ title: 'Parcel cancelled', tone: 'info' });
+                                await loadParcels();
+                              } catch (err) {
+                                showToast({
+                                  title: 'Cancel failed',
+                                  description:
+                                    err instanceof Error ? err.message : 'Unable to cancel parcel',
+                                  tone: 'danger',
+                                });
+                              } finally {
+                                setCancellingId(null);
+                              }
+                            })();
+                          },
                         },
-                      },
-                    ]);
+                      ],
+                    );
                   }}
                 >
                   <Button.Label>

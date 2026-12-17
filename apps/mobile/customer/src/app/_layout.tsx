@@ -1,15 +1,21 @@
 import '../../global.css';
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Image, Platform, Text, View } from 'react-native';
+import * as Notifications from 'expo-notifications';
 import { router, SplashScreen, Stack } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { Button, PressableFeedback } from 'heroui-native';
 import { MobileProviders, mobileAppName, useMobileStackScreenOptions } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../lib/auth';
+import {
+  ensureCustomerNotificationHandler,
+  resolveNotificationDeepLink,
+} from '../lib/notifications';
 import { SessionProvider, useSession } from '../store/session';
 import SessionExpiredScreen from './(auth)/session-expired';
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
+ensureCustomerNotificationHandler();
 
 interface OnboardingSlide {
   title: string;
@@ -43,6 +49,69 @@ function CustomerNavigator() {
   const [slides, setSlides] = useState<OnboardingSlide[]>([]);
   const [slideIndex, setSlideIndex] = useState(0);
   const [showingOnboarding, setShowingOnboarding] = useState(false);
+  const handledNotificationIdsRef = useRef<Set<string>>(new Set());
+  const pendingNotificationRouteRef = useRef<string | null>(null);
+
+  const handleNotificationResponse = useCallback(
+    (response: Notifications.NotificationResponse | null | undefined) => {
+      if (!response) return;
+      const identifier = response.notification.request.identifier;
+      if (identifier && handledNotificationIdsRef.current.has(identifier)) {
+        return;
+      }
+      const rawData = response.notification.request.content.data as
+        | Record<string, unknown>
+        | undefined;
+      const target = resolveNotificationDeepLink(rawData);
+      if (!target) return;
+
+      if (identifier) {
+        handledNotificationIdsRef.current.add(identifier);
+      }
+
+      if (!isLoading && identity && !showingOnboarding) {
+        router.push(target as never);
+      } else {
+        pendingNotificationRouteRef.current = target;
+      }
+    },
+    [identity, isLoading, showingOnboarding],
+  );
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+
+    let active = true;
+    if (typeof Notifications.getLastNotificationResponseAsync === 'function') {
+      void Notifications.getLastNotificationResponseAsync()
+        .then((response) => {
+          if (active && response) {
+            handleNotificationResponse(response);
+          }
+        })
+        .catch(() => undefined);
+    }
+
+    const subscription =
+      typeof Notifications.addNotificationResponseReceivedListener === 'function'
+        ? Notifications.addNotificationResponseReceivedListener((response) => {
+            handleNotificationResponse(response);
+          })
+        : null;
+
+    return () => {
+      active = false;
+      subscription?.remove();
+    };
+  }, [handleNotificationResponse]);
+
+  useEffect(() => {
+    if (!isLoading && identity && !showingOnboarding && pendingNotificationRouteRef.current) {
+      const target = pendingNotificationRouteRef.current;
+      pendingNotificationRouteRef.current = null;
+      router.push(target as never);
+    }
+  }, [identity, isLoading, showingOnboarding]);
 
   useEffect(() => {
     let active = true;

@@ -4,6 +4,7 @@ import {
   InternalServerErrorException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   DEFAULT_CURRENCY,
@@ -78,6 +79,7 @@ import {
   updateCartItemSchema,
 } from '@org/validation';
 import { z } from 'zod';
+import { EventBusService } from '../events/event-bus.interface';
 import { RealtimeService } from '../notifications/realtime.service';
 import { scopeIdempotencyKey } from './idempotency.util';
 import { WalletService } from '../wallet/wallet.service';
@@ -353,9 +355,7 @@ function calculateSingleOrderPricing(
   const deliveryFee = roundMoney(Math.max(config.baseDeliveryFee, distanceKm * config.perKmFee));
   const discountedSubtotal = roundMoney(Math.max(0, subtotal - discountAmount));
   const taxAmount = roundMoney(discountedSubtotal * (config.taxRateBps / 10_000));
-  const totalAmount = roundMoney(
-    discountedSubtotal + deliveryFee + config.platformFee + taxAmount,
-  );
+  const totalAmount = roundMoney(discountedSubtotal + deliveryFee + config.platformFee + taxAmount);
   return {
     subtotal,
     deliveryFee,
@@ -453,6 +453,7 @@ export class OrdersService {
   constructor(
     private readonly realtime: RealtimeService,
     private readonly walletService: WalletService = new WalletService(),
+    @Optional() private readonly eventBus?: EventBusService,
   ) {}
 
   private async getSingleOrderPricingConfig(
@@ -1153,9 +1154,10 @@ export class OrdersService {
           userId: identity.userId,
           appId: 'customer',
           title: `Order ${createdOrder.orderNumber} placed`,
-          body: isCod || isWallet
-            ? `Your order at ${store.name} has been confirmed.`
-            : `Your order at ${store.name} is awaiting payment.`,
+          body:
+            isCod || isWallet
+              ? `Your order at ${store.name} has been confirmed.`
+              : `Your order at ${store.name} is awaiting payment.`,
           eventType: 'order.created',
         });
 
@@ -1184,6 +1186,7 @@ export class OrdersService {
           referenceId: body.storeId.slice(0, 8),
           idempotencyKey: scopedKey,
           customerUserId: identity.userId,
+          metadata: { orderId: committedOrder.id },
         });
         if (paymentResult.status === 'failed') {
           throw new DefinitePaymentFailureException('Payment failed');
@@ -1306,6 +1309,26 @@ export class OrdersService {
     } catch {
       // Post-commit notification failure must not fail a committed order.
     }
+
+    this.eventBus?.publish({
+      entityType: 'order',
+      entityId: committedOrder.id,
+      eventType: 'order.created',
+      status: committedOrder.status,
+      previousStatus: null,
+      payload: {
+        orderId: committedOrder.id,
+        orderNumber: committedOrder.orderNumber,
+        storeId: committedOrder.storeId,
+        paymentStatus: committedOrder.paymentStatus,
+      },
+      audience: {
+        customerIds: [committedOrder.customerId],
+        storeIds: [committedOrder.storeId],
+        merchantAccountIds: [committedOrder.merchantAccountId],
+        broadcastAdmins: true,
+      },
+    });
 
     return committedOrder;
   }
@@ -1818,9 +1841,10 @@ export class OrdersService {
           userId: identity.userId,
           appId: 'customer',
           title: `Bundle ${bundle.bundleNumber} placed`,
-          body: isCod || isWallet
-            ? `Your single-delivery order across ${storeEntries.length} stores is confirmed.`
-            : `Your single-delivery order across ${storeEntries.length} stores is awaiting payment.`,
+          body:
+            isCod || isWallet
+              ? `Your single-delivery order across ${storeEntries.length} stores is confirmed.`
+              : `Your single-delivery order across ${storeEntries.length} stores is awaiting payment.`,
           eventType: 'order.bundle.created',
         });
 
@@ -1863,6 +1887,7 @@ export class OrdersService {
           referenceId: `BND_${customerId.slice(0, 6)}`,
           idempotencyKey: scopedKey,
           customerUserId: identity.userId,
+          metadata: { bundleId: result.bundle.id },
         });
         if (paymentResult.status === 'failed') {
           throw new DefinitePaymentFailureException('Payment failed');
@@ -2027,6 +2052,29 @@ export class OrdersService {
       // Post-commit notification failure must not fail a committed bundle order.
     }
 
+    for (const childOrder of result.orders) {
+      this.eventBus?.publish({
+        entityType: 'order',
+        entityId: childOrder.id,
+        eventType: 'order.created',
+        status: childOrder.status,
+        previousStatus: null,
+        payload: {
+          orderId: childOrder.id,
+          bundleId: result.bundle.id,
+          orderNumber: childOrder.orderNumber,
+          storeId: childOrder.storeId,
+        },
+        audience: {
+          customerIds: [childOrder.customerId],
+          storeIds: [childOrder.storeId],
+          merchantAccountIds: [childOrder.merchantAccountId],
+          broadcastDrivers: result.bundle.status === ORDER_STATUSES.CONFIRMED,
+          broadcastAdmins: true,
+        },
+      });
+    }
+
     return result;
   }
 
@@ -2168,8 +2216,8 @@ export class OrdersService {
               phone: partnerRow.phone ?? null,
               vehicleType: vehicleRow?.vehicleType ?? null,
               vehicleNumber: vehicleRow?.registrationNumber ?? null,
-              latitude: isTerminal ? null : partnerRow.latitude ?? null,
-              longitude: isTerminal ? null : partnerRow.longitude ?? null,
+              latitude: isTerminal ? null : (partnerRow.latitude ?? null),
+              longitude: isTerminal ? null : (partnerRow.longitude ?? null),
               lastHeartbeatAt,
             }
           : {
@@ -2430,6 +2478,7 @@ export class OrdersService {
         referenceId: attemptScopeId.slice(0, 8),
         idempotencyKey: prep.stableAttemptKey,
         customerUserId: identity.userId,
+        metadata: { orderId: prep.freshOrder.id },
       });
       if (paymentResult.status === 'failed') {
         throw new DefinitePaymentFailureException('Payment initiation failed');
@@ -2473,6 +2522,17 @@ export class OrdersService {
           provider: paymentResult.provider,
           providerTransactionId: paymentResult.providerTransactionId,
           status: paymentResult.status,
+          ...(paymentResult.checkoutPayload || paymentResult.clientSecret
+            ? {
+                rawPayload: {
+                  recoverable: true,
+                  ...paymentResult.checkoutPayload,
+                  ...(paymentResult.clientSecret
+                    ? { clientSecret: paymentResult.clientSecret }
+                    : {}),
+                },
+              }
+            : {}),
         })
         .where(eq(paymentTransactions.id, prep.attemptTxId));
 
@@ -2533,6 +2593,27 @@ export class OrdersService {
       } catch {
         // Post-commit notification failure must not fail payment capture.
       }
+
+      for (const target of prep.targetOrders) {
+        this.eventBus?.publish({
+          entityType: 'order',
+          entityId: target.id,
+          eventType: 'order.status_changed',
+          status: ORDER_STATUSES.CONFIRMED,
+          previousStatus: target.status,
+          payload: {
+            orderId: target.id,
+            orderNumber: target.orderNumber,
+            paymentStatus: 'captured',
+          },
+          audience: {
+            customerIds: [target.customerId],
+            storeIds: [target.storeId],
+            merchantAccountIds: [target.merchantAccountId],
+            broadcastAdmins: true,
+          },
+        });
+      }
     }
 
     return {
@@ -2542,6 +2623,8 @@ export class OrdersService {
       status: paymentResult.status,
       amount: prep.payableAmountStr,
       currency: prep.freshOrder.currency,
+      ...(paymentResult.clientSecret ? { clientSecret: paymentResult.clientSecret } : {}),
+      ...(paymentResult.checkoutPayload ? { checkoutPayload: paymentResult.checkoutPayload } : {}),
     };
   }
 
@@ -2634,13 +2717,14 @@ export class OrdersService {
         const targetRefund = isLastActiveOrder
           ? maxRemaining
           : Math.min(
-              childSubtotalPlusTax > 0 ? childSubtotalPlusTax : Number.parseFloat(order.totalAmount),
+              childSubtotalPlusTax > 0
+                ? childSubtotalPlusTax
+                : Number.parseFloat(order.totalAmount),
               maxRemaining,
             );
 
         if (targetRefund > 0) {
-          const walletPayment =
-            order.paymentMethod === 'wallet' || payment?.provider === 'wallet';
+          const walletPayment = order.paymentMethod === 'wallet' || payment?.provider === 'wallet';
           const refundStatus = walletPayment ? 'wallet_credited' : 'pending';
           const [refund] = await tx
             .insert(refunds)
@@ -2680,10 +2764,7 @@ export class OrdersService {
           }
 
           const paymentStatus = walletPayment ? 'wallet_credited' : 'refund_pending';
-          await tx
-            .update(orders)
-            .set({ paymentStatus })
-            .where(eq(orders.id, order.id));
+          await tx.update(orders).set({ paymentStatus }).where(eq(orders.id, order.id));
           Object.assign(cancelled, { paymentStatus });
 
           if (isLastActiveOrder) {
@@ -2837,8 +2918,7 @@ export class OrdersService {
 
         if (remaining > 0) {
           const payment = resolved.orderPayment;
-          const walletPayment =
-            order.paymentMethod === 'wallet' || payment?.provider === 'wallet';
+          const walletPayment = order.paymentMethod === 'wallet' || payment?.provider === 'wallet';
           const refundStatus = walletPayment ? 'wallet_credited' : 'pending';
           const [refund] = await tx
             .insert(refunds)
@@ -2861,15 +2941,18 @@ export class OrdersService {
             if (!customer) {
               throw new NotFoundException('Customer account not found');
             }
-            await this.walletService.creditUser({
-              userId: customer.userId,
-              amountPaise: Math.round(remaining * 100),
-              type: 'credit_refund',
-              idempotencyKey: `refund:${refund.id}`,
-              description: 'Refund for cancelled order',
-              referenceType: 'order',
-              referenceId: order.id,
-            }, tx);
+            await this.walletService.creditUser(
+              {
+                userId: customer.userId,
+                amountPaise: Math.round(remaining * 100),
+                type: 'credit_refund',
+                idempotencyKey: `refund:${refund.id}`,
+                description: 'Refund for cancelled order',
+                referenceType: 'order',
+                referenceId: order.id,
+              },
+              tx,
+            );
           }
 
           const paymentStatus = walletPayment ? 'wallet_credited' : 'refund_pending';
@@ -2881,10 +2964,7 @@ export class OrdersService {
           }
           for (const target of targetOrders) {
             // oxlint-disable-next-line eslint/no-await-in-loop
-            await tx
-              .update(orders)
-              .set({ paymentStatus })
-              .where(eq(orders.id, target.id));
+            await tx.update(orders).set({ paymentStatus }).where(eq(orders.id, target.id));
           }
 
           if (payment) {
@@ -2921,6 +3001,21 @@ export class OrdersService {
     } catch {
       // Post-commit notification failure must not fail cancellation.
     }
+
+    this.eventBus?.publish({
+      entityType: 'order',
+      entityId: updated.id,
+      eventType: 'order.cancelled',
+      status: updated.status,
+      previousStatus: order.status,
+      payload: { orderId: updated.id, orderNumber: updated.orderNumber },
+      audience: {
+        customerIds: [updated.customerId],
+        storeIds: [updated.storeId],
+        merchantAccountIds: [updated.merchantAccountId],
+        broadcastAdmins: true,
+      },
+    });
 
     return updated;
   }
@@ -3054,21 +3149,21 @@ export class OrdersService {
                 })
                 .returning();
               if (walletPayment) {
-                await this.walletService.creditUser({
-                  userId: identity.userId,
-                  amountPaise: Math.round(remaining * 100),
-                  type: 'credit_refund',
-                  idempotencyKey: `refund:${refund.id}`,
-                  description: 'Refund for merchant-cancelled order',
-                  referenceType: 'order',
-                  referenceId: order.id,
-                }, tx);
+                await this.walletService.creditUser(
+                  {
+                    userId: identity.userId,
+                    amountPaise: Math.round(remaining * 100),
+                    type: 'credit_refund',
+                    idempotencyKey: `refund:${refund.id}`,
+                    description: 'Refund for merchant-cancelled order',
+                    referenceType: 'order',
+                    referenceId: order.id,
+                  },
+                  tx,
+                );
               }
               const paymentStatus = walletPayment ? 'wallet_credited' : 'refund_pending';
-              await tx
-                .update(orders)
-                .set({ paymentStatus })
-                .where(eq(orders.id, order.id));
+              await tx.update(orders).set({ paymentStatus }).where(eq(orders.id, order.id));
               Object.assign(updated, { paymentStatus });
               if (payment) {
                 await tx
@@ -3143,6 +3238,27 @@ export class OrdersService {
             payload: { orderId: updated.id },
           });
         }
+
+        this.eventBus?.publish({
+          entityType: 'order',
+          entityId: updated.id,
+          eventType: 'order.status_changed',
+          status: updated.status,
+          previousStatus: order.status,
+          payload: {
+            orderId: updated.id,
+            orderNumber: updated.orderNumber,
+            storeId: updated.storeId,
+          },
+          audience: {
+            customerIds: [updated.customerId],
+            storeIds: [updated.storeId],
+            merchantAccountIds: [updated.merchantAccountId],
+            broadcastDrivers:
+              updated.status === ORDER_STATUSES.READY_FOR_PICKUP && !updated.bundleId,
+            broadcastAdmins: true,
+          },
+        });
 
         return updated;
       });
@@ -3300,15 +3416,18 @@ export class OrdersService {
       if (!customer) {
         throw new NotFoundException('Customer account not found');
       }
-      await this.walletService.creditUser({
-        userId: customer.userId,
-        amountPaise: Math.round(body.amount * 100),
-        type: 'credit_refund',
-        idempotencyKey: `refund:${refund.id}`,
-        description: body.reason,
-        referenceType: 'order',
-        referenceId: order.id,
-      }, tx);
+      await this.walletService.creditUser(
+        {
+          userId: customer.userId,
+          amountPaise: Math.round(body.amount * 100),
+          type: 'credit_refund',
+          idempotencyKey: `refund:${refund.id}`,
+          description: body.reason,
+          referenceType: 'order',
+          referenceId: order.id,
+        },
+        tx,
+      );
 
       if (roundMoney(alreadyRefunded + body.amount) >= total) {
         if (resolved.bundle) {

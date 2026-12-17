@@ -12,8 +12,8 @@ import {
   Location01Icon,
   Search01Icon,
 } from '@hugeicons/core-free-icons';
-import { getCurrentDevicePosition } from '@org/app-core';
 import { BottomSheet, useToast } from '@org/ui-mobile';
+import { getCustomerCurrentCoordinates } from '../lib/location';
 import {
   Button,
   Card,
@@ -230,7 +230,7 @@ export function LocationPickerSheet({
     setLocating(true);
     setSaveError(null);
     try {
-      const point = await getCurrentDevicePosition();
+      const point = await getCustomerCurrentCoordinates();
       if (!point) {
         showToast({
           title: 'Location access needed',

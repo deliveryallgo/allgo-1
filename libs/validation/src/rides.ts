@@ -38,3 +38,8 @@ export const rideHandoffRequestSchema = z.object({
 export const rideHandoffRespondSchema = z.object({
   accept: z.boolean(),
 });
+
+export const rateRideTripSchema = z.object({
+  rating: z.number().int().min(1).max(5),
+  reviewComment: z.string().trim().max(500).optional(),
+});

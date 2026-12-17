@@ -1,25 +1,23 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import type {
-  DeliveryJobCardProps,
-  DutyToggleProps,
-  EarningsListProps,
-  LocationPickerProps,
-  RideEstimateCardProps,
-  RideRequestFormProps,
-  TripStatusCardProps,
-} from '@org/app-core';
 import {
   DELIVERY_JOB_STATUSES,
   detectCurrentLocation,
-  geocodeAddress,
-  reverseGeocode,
-  searchAddressSuggestions,
-  type GeocodedLocation,
   formatRideEstimateSummary,
+  geocodeAddress,
   getDeliveryStatusLabel,
   getRideStatusLabel,
+  reverseGeocode,
+  searchAddressSuggestions,
+  type DeliveryJobCardProps,
+  type DutyToggleProps,
+  type EarningsListProps,
+  type GeocodedLocation,
+  type LocationPickerProps,
+  type RideEstimateCardProps,
+  type RideRequestFormProps,
+  type TripStatusCardProps,
 } from '@org/app-core';
 import type { DeliveryJobStatus } from '@org/constants';
 import { formatCurrency } from '@org/utils';

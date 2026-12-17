@@ -2,7 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Image, ScrollView, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { HugeiconsIcon } from '@hugeicons/react-native';
-import { CubeIcon } from '@hugeicons/core-free-icons';
+import {
+  CheckmarkCircle02Icon,
+  CubeIcon,
+  ShoppingBasket01Icon,
+  Tag01Icon,
+} from '@hugeicons/core-free-icons';
+import type { ComboItemEntry } from '@org/types';
 import { Button, Input, PressableFeedback } from 'heroui-native';
 import { useThemeColor } from 'heroui-native/hooks';
 import {
@@ -35,6 +41,8 @@ interface ProductDetailResponse {
   compareAtPrice?: string | null;
   currency?: string;
   isAvailable: boolean;
+  isCombo?: boolean;
+  comboItems?: ComboItemEntry[];
   quantityOnHand?: number | null;
   imageUrl?: string | null;
   images?: Array<{ id: string; url: string; altText?: string | null }>;
@@ -44,7 +52,7 @@ interface ProductDetailResponse {
 export default function ProductDetailsScreen() {
   const { productId } = useLocalSearchParams<{ productId: string }>();
   const { showToast } = useToast();
-  const [accent] = useThemeColor(['accent']);
+  const [accent, success] = useThemeColor(['accent', 'success']);
   const {
     cartsByStore,
     activeCartStoreId,
@@ -93,6 +101,14 @@ export default function ProductDetailsScreen() {
     () => variants.find((v) => v.id === selectedVariantId) ?? null,
     [selectedVariantId, variants],
   );
+  const comboItems = useMemo(
+    () => (Array.isArray(item?.comboItems) ? item.comboItems : []),
+    [item?.comboItems],
+  );
+  const totalComboUnits = useMemo(
+    () => comboItems.reduce((sum, entry) => sum + (Number(entry.quantity) || 0), 0),
+    [comboItems],
+  );
 
   if (loading) {
     return (
@@ -128,6 +144,8 @@ export default function ProductDetailsScreen() {
   const compareAtPaise =
     !activeVariant && item.compareAtPrice ? parseDecimalStringToPaise(item.compareAtPrice) : 0;
   const showCompareAt = compareAtPaise > unitPricePaise;
+  const savingsPaise = showCompareAt ? compareAtPaise - unitPricePaise : 0;
+  const isCombo = Boolean(item.isCombo) || comboItems.length > 0;
 
   const storeCart = cartsByStore[item.storeId];
   const existingLine = storeCart?.items.find(
@@ -214,23 +232,46 @@ export default function ProductDetailsScreen() {
   return (
     <View className="flex-1 bg-background">
       <ScrollView className="flex-1" contentContainerClassName="gap-4 p-4 pb-24">
-        <BrandHeader subtitle="PRODUCT DETAILS" />
+        <BrandHeader subtitle={isCombo ? 'COMBO PACK DETAILS' : 'PRODUCT DETAILS'} />
 
         <View className="overflow-hidden rounded-3xl border border-border bg-surface shadow-sm">
           {heroImage ? (
             <Image source={{ uri: heroImage }} className="h-56 w-full" resizeMode="cover" />
           ) : (
             <View className="h-40 w-full items-center justify-center bg-accent/10">
-              <HugeiconsIcon icon={CubeIcon} size={42} color={accent} />
+              <HugeiconsIcon
+                icon={isCombo ? ShoppingBasket01Icon : CubeIcon}
+                size={42}
+                color={accent}
+              />
             </View>
           )}
 
           <View className="gap-3 p-4">
-            <View className="flex-row items-center justify-between gap-2">
-              <View className="rounded-full bg-background px-2.5 py-1">
-                <Text className="text-[11px] font-semibold text-muted uppercase">
-                  {item.itemType.replace('_', ' ')}
-                </Text>
+            <View className="flex-row flex-wrap items-center justify-between gap-2">
+              <View className="flex-row flex-wrap items-center gap-1.5">
+                <View className="rounded-full bg-background px-2.5 py-1">
+                  <Text className="text-[11px] font-semibold text-muted uppercase">
+                    {item.itemType.replace('_', ' ')}
+                  </Text>
+                </View>
+                {isCombo ? (
+                  <View className="flex-row items-center gap-1 rounded-full bg-success/15 px-2.5 py-1">
+                    <HugeiconsIcon icon={Tag01Icon} size={12} color={success} />
+                    <Text className="text-[11px] font-extrabold text-success">
+                      {savingsPaise > 0
+                        ? `Combo Pack • Save ${formatPaiseAsInr(savingsPaise)}`
+                        : 'Combo Pack'}
+                    </Text>
+                  </View>
+                ) : savingsPaise > 0 ? (
+                  <View className="flex-row items-center gap-1 rounded-full bg-success/15 px-2.5 py-1">
+                    <HugeiconsIcon icon={Tag01Icon} size={12} color={success} />
+                    <Text className="text-[11px] font-extrabold text-success">
+                      Save {formatPaiseAsInr(savingsPaise)}
+                    </Text>
+                  </View>
+                ) : null}
               </View>
               <View
                 className={`rounded-full px-2.5 py-1 ${
@@ -318,6 +359,56 @@ export default function ProductDetailsScreen() {
           </View>
         </View>
 
+        {isCombo && comboItems.length > 0 ? (
+          <View className="gap-3 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+            <View className="flex-row items-center justify-between gap-2">
+              <View className="flex-row items-center gap-2">
+                <View className="h-8 w-8 items-center justify-center rounded-xl bg-accent/15">
+                  <HugeiconsIcon icon={ShoppingBasket01Icon} size={18} color={accent} />
+                </View>
+                <Text className="text-sm font-extrabold text-foreground">
+                  What&apos;s in this combo
+                </Text>
+              </View>
+              <View className="rounded-full bg-surface-secondary px-2.5 py-1">
+                <Text className="text-[11px] font-bold text-accent">
+                  {comboItems.length} {comboItems.length === 1 ? 'item' : 'items'}
+                  {totalComboUnits > comboItems.length ? ` • ${totalComboUnits} units` : ''}
+                </Text>
+              </View>
+            </View>
+
+            <View className="gap-2">
+              {comboItems.map((entry, idx) => {
+                const qtyLabel = entry.unitLabel?.trim()
+                  ? `${entry.quantity} × ${entry.unitLabel.trim()}`
+                  : `Qty ${entry.quantity}`;
+                return (
+                  <View
+                    key={`${entry.catalogItemId ?? entry.name}-${idx}`}
+                    className="flex-row items-center justify-between gap-3 rounded-2xl border border-border bg-background px-3.5 py-2.5"
+                  >
+                    <View className="flex-1 flex-row items-center gap-2.5">
+                      <HugeiconsIcon icon={CheckmarkCircle02Icon} size={16} color={success} />
+                      <View className="flex-1">
+                        <Text className="text-sm font-bold text-foreground">{entry.name}</Text>
+                        {entry.unitLabel?.trim() ? (
+                          <Text className="text-[11px] text-muted">
+                            Pack size: {entry.unitLabel.trim()}
+                          </Text>
+                        ) : null}
+                      </View>
+                    </View>
+                    <View className="rounded-full bg-accent/10 px-2.5 py-1">
+                      <Text className="text-xs font-extrabold text-accent">{qtyLabel}</Text>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
         {variants.length > 0 ? (
           <View className="gap-2.5 rounded-3xl border border-border bg-surface p-4 shadow-sm">
             <Text className="text-sm font-bold text-foreground">Select Option</Text>
@@ -337,9 +428,7 @@ export default function ProductDetailsScreen() {
                     accessibilityRole="button"
                     accessibilityState={{ selected, disabled: !variant.isAvailable }}
                     className={`flex-row items-center justify-between rounded-2xl border p-3.5 ${
-                      selected
-                        ? 'border-accent bg-accent/10'
-                        : 'border-border bg-background'
+                      selected ? 'border-accent bg-accent/10' : 'border-border bg-background'
                     } ${variant.isAvailable ? '' : 'opacity-50'}`}
                   >
                     <View className="flex-1 pr-3">
@@ -388,7 +477,10 @@ export default function ProductDetailsScreen() {
               Delivery fees, taxes, and eligible coupon discounts are calculated on the server at
               Cart & Checkout.
             </Text>
-            <Button className="mt-1 rounded-full" onPress={() => router.push('/(protected)/(tabs)/cart')}>
+            <Button
+              className="mt-1 rounded-full"
+              onPress={() => router.push('/cart')}
+            >
               <Button.Label>Go to Cart</Button.Label>
             </Button>
           </View>
@@ -400,7 +492,7 @@ export default function ProductDetailsScreen() {
           <CartFloatingBar
             itemCount={storeCart?.itemCount ?? 0}
             totalLabel={formatPaiseAsInr(storeCart?.subtotalPaise ?? 0)}
-            onPress={() => router.push('/(protected)/(tabs)/cart')}
+            onPress={() => router.push('/cart')}
           />
         </View>
       ) : null}

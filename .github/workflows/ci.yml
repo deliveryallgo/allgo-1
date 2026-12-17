@@ -25,7 +25,7 @@ jobs:
 
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: 24
           cache: 'pnpm'
 
       - run: pnpm install --frozen-lockfile
@@ -50,8 +50,19 @@ jobs:
       - name: Run unit & API tests
         run: pnpm exec vitest run
 
+      - name: Install Playwright browsers
+        run: pnpm exec playwright install --with-deps chromium
+
       - name: Run Nx lint, test, build, typecheck, and e2e
+        env:
+          ADMIN_APP_URL: http://localhost:3100
+          CUSTOMER_APP_URL: http://localhost:3101
+          MERCHANT_APP_URL: http://localhost:3102
+          DRIVER_APP_URL: http://localhost:3103
         run: pnpm exec nx run-many -t lint test build typecheck e2e
+
+      - name: Verify Expo exports
+        run: pnpm nx run-many -t export -p mobile-customer,mobile-driver,mobile-merchant
 
       - name: Stop Nx Cloud CI run
         if: always() && env.NX_CLOUD_ACCESS_TOKEN != ''

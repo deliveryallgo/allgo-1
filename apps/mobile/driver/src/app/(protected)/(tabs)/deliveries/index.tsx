@@ -2,9 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Button, Card } from 'heroui-native';
+import { Ionicons } from '@expo/vector-icons';
 import type { DeliveryJobSummary } from '@org/types';
 import { AppEmptyState, DeliveryJobCard, SearchBar, SegmentedControl, useLivePolling, useToast } from '@org/ui-mobile';
 import { mobileDriverApi } from '../../../../lib/auth';
+import { useDriverEvents } from '../../../../hooks/use-driver-events';
 import { useSession } from '../../../../store/session';
 
 type DeliveryTab = 'all' | 'active' | 'available';
@@ -60,7 +62,15 @@ export default function DriverDeliveriesScreen() {
     void loadDeliveries();
   }, [loadDeliveries]);
 
-  useLivePolling(loadDeliveries, 10_000, loadState !== 'unauthorized');
+  useLivePolling(loadDeliveries, 15_000, loadState !== 'unauthorized');
+
+  useDriverEvents({
+    enabled: loadState !== 'unauthorized',
+    entityTypes: ['order', 'parcel', 'laundry'],
+    onEvent: () => {
+      void loadDeliveries();
+    },
+  });
 
   if (loadState === 'loading') {
     return (
@@ -130,6 +140,26 @@ export default function DriverDeliveriesScreen() {
         value={selectedTab}
         onChange={setSelectedTab}
       />
+
+      <Card className="gap-2 rounded-3xl border border-border bg-surface p-4">
+        <View className="flex-row items-center justify-between gap-2">
+          <View className="flex-row items-center gap-2">
+            <Ionicons name="shirt-outline" size={18} color="#2563EB" />
+            <Text className="text-sm font-bold text-foreground">Laundry Pickup & Return Legs</Text>
+          </View>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="rounded-full"
+            onPress={() => router.push('/laundry' as never)}
+          >
+            <Button.Label>Open</Button.Label>
+          </Button>
+        </View>
+        <Text className="text-xs text-muted">
+          View available laundry pickups and return deliveries in your area.
+        </Text>
+      </Card>
 
       {loadState === 'error' && loadError ? (
         <AppEmptyState

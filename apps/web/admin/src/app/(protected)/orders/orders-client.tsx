@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Chip, Tabs } from '@heroui/react';
+import { Button, Chip, Tabs } from '@heroui/react';
 import { AdminDataTable, AppSelect, type AdminDataTableColumn } from '@org/ui-web';
 import type { AdminOrderRow, AdminRideRow } from '../../../lib/admin-types';
 import { adminApi } from '../../../lib/auth';
+import { isUnassignedOrderOver5Min } from '../../../lib/exceptions';
 
 const ORDER_STATUS_OPTIONS = [
   { value: 'all', label: 'All Statuses' },
@@ -67,15 +68,25 @@ function orderStatusColor(status: string): 'success' | 'warning' | 'danger' | 'a
 export function AdminOrdersClient({
   initialOrders,
   initialRides,
+  initialFilter,
 }: {
   initialOrders: AdminOrderRow[] | null;
   initialRides: AdminRideRow[] | null;
+  initialFilter?: 'unassigned';
 }) {
   const [orders, setOrders] = useState<AdminOrderRow[] | null>(initialOrders);
   const [rides, setRides] = useState<AdminRideRow[] | null>(initialRides);
   const [tab, setTab] = useState<'orders' | 'rides'>('orders');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [unassignedOnly, setUnassignedOnly] = useState(initialFilter === 'unassigned');
   const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    if (initialFilter === 'unassigned') {
+      setTab('orders');
+      setUnassignedOnly(true);
+    }
+  }, [initialFilter]);
 
   useEffect(() => {
     setOrders(initialOrders);
@@ -106,6 +117,7 @@ export function AdminOrdersClient({
     if (!orders) return null;
     const term = search.trim().toLowerCase();
     return orders.filter((o) => {
+      if (unassignedOnly && !isUnassignedOrderOver5Min(o)) return false;
       if (statusFilter !== 'all' && o.status !== statusFilter) return false;
       if (!term) return true;
       return [o.orderNumber, o.storeNameSnapshot, o.orderType, o.status, o.paymentMethod]
@@ -113,7 +125,7 @@ export function AdminOrdersClient({
         .toLowerCase()
         .includes(term);
     });
-  }, [orders, search, statusFilter]);
+  }, [orders, search, statusFilter, unassignedOnly]);
 
   const filteredRides = useMemo(() => {
     if (!rides) return null;
@@ -260,13 +272,24 @@ export function AdminOrdersClient({
         </Tabs.ListContainer>
       </Tabs>
 
-      <div className="w-44">
-        <AppSelect
-          label=""
-          value={statusFilter}
-          onChange={setStatusFilter}
-          options={tab === 'rides' ? RIDE_STATUS_OPTIONS : ORDER_STATUS_OPTIONS}
-        />
+      <div className="flex flex-wrap items-center gap-2">
+        {tab === 'orders' ? (
+          <Button
+            size="sm"
+            variant={unassignedOnly ? 'primary' : 'outline'}
+            onPress={() => setUnassignedOnly((prev) => !prev)}
+          >
+            {unassignedOnly ? 'Unassigned >5m (Active)' : 'Unassigned >5m'}
+          </Button>
+        ) : null}
+        <div className="w-44">
+          <AppSelect
+            label=""
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={tab === 'rides' ? RIDE_STATUS_OPTIONS : ORDER_STATUS_OPTIONS}
+          />
+        </div>
       </div>
     </div>
   );

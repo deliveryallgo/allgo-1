@@ -15,13 +15,19 @@ function safetyStatusColor(
   return 'default';
 }
 
+const VALID_SAFETY_FILTERS = new Set(['all', 'open', 'acknowledged', 'resolved', 'false_alarm']);
+
 export function AdminSafetyClient({
   initialEvents,
+  initialStatus,
 }: {
   initialEvents: AdminSafetyEventRow[] | null;
+  initialStatus?: string;
 }) {
   const [events, setEvents] = useState<AdminSafetyEventRow[] | null>(initialEvents);
-  const [filter, setFilter] = useState('all');
+  const [filter, setFilter] = useState(
+    initialStatus && VALID_SAFETY_FILTERS.has(initialStatus) ? initialStatus : 'all',
+  );
   const [search, setSearch] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<AdminSafetyEventRow | null>(null);
@@ -30,6 +36,12 @@ export function AdminSafetyClient({
     const data = await adminApi.get<AdminSafetyEventRow[]>('/admin/safety-events?limit=100');
     setEvents(data);
   }, []);
+
+  useEffect(() => {
+    if (initialStatus && VALID_SAFETY_FILTERS.has(initialStatus)) {
+      setFilter(initialStatus);
+    }
+  }, [initialStatus]);
 
   useEffect(() => {
     if (initialEvents !== null) {
@@ -101,7 +113,10 @@ export function AdminSafetyClient({
         header: 'Location & Notes',
         cell: (e) => (
           <div className="flex flex-col gap-0.5">
-            {e.latitude != null && e.longitude != null && (
+            {e.latitude !== null &&
+              e.latitude !== undefined &&
+              e.longitude !== null &&
+              e.longitude !== undefined && (
               <div className="flex items-center gap-2">
                 <span className="font-mono text-xs text-foreground">
                   {e.latitude.toFixed(5)}, {e.longitude.toFixed(5)}
@@ -179,7 +194,11 @@ export function AdminSafetyClient({
 
   return (
     <div className="space-y-4">
-      {selectedEvent && selectedEvent.latitude != null && selectedEvent.longitude != null ? (
+      {selectedEvent &&
+      selectedEvent.latitude !== null &&
+      selectedEvent.latitude !== undefined &&
+      selectedEvent.longitude !== null &&
+      selectedEvent.longitude !== undefined ? (
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-sm font-semibold text-foreground">

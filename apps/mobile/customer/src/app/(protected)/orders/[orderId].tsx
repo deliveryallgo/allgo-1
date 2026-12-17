@@ -350,7 +350,7 @@ export default function OrderDetailScreen() {
                     });
                   }
                   showToast({ title: 'Added items to cart', tone: 'success' });
-                  router.push('/(protected)/(tabs)/cart');
+                  router.push('/cart');
                 } catch (err) {
                   showToast({
                     title: 'Reorder failed',

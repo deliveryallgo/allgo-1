@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Linking, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Alert, Linking, Platform, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { Button } from 'heroui-native';
 import {
@@ -28,6 +28,30 @@ interface ParcelDetail {
 }
 
 const CANCELLABLE_PARCEL_STATUSES = new Set(['pending_assignment', 'offered', 'accepted']);
+
+async function openExternalMapPoint(
+  latitude: number,
+  longitude: number,
+  label: string,
+): Promise<void> {
+  const coords = `${latitude},${longitude}`;
+  const encodedLabel = encodeURIComponent(label);
+  const primaryUrl = Platform.select({
+    ios: `maps:0,0?q=${encodedLabel}@${coords}`,
+    android: `geo:${coords}?q=${coords}(${encodedLabel})`,
+    default: `https://maps.google.com/?q=${coords}`,
+  });
+  const fallbackUrl =
+    Platform.OS === 'ios'
+      ? `https://maps.apple.com/?ll=${coords}&q=${encodedLabel}`
+      : `https://maps.google.com/?q=${coords}`;
+
+  try {
+    await Linking.openURL(primaryUrl);
+  } catch {
+    await Linking.openURL(fallbackUrl);
+  }
+}
 
 export default function ParcelTrackingScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -152,9 +176,20 @@ export default function ParcelTrackingScreen() {
             <Button
               variant="secondary"
               className="rounded-full"
-              onPress={() =>
-                void Linking.openURL(`geo:${parcel.driver?.latitude},${parcel.driver?.longitude}`)
-              }
+              onPress={() => {
+                const lat = parcel.driver?.latitude;
+                const lng = parcel.driver?.longitude;
+                if (typeof lat !== 'number' || typeof lng !== 'number') return;
+                void openExternalMapPoint(lat, lng, parcel.driver?.name || 'Driver location').catch(
+                  () => {
+                    showToast({
+                      title: 'Unable to open maps',
+                      description: 'No maps application is available on this device.',
+                      tone: 'warning',
+                    });
+                  },
+                );
+              }}
             >
               <Button.Label>Open driver location in Maps</Button.Label>
             </Button>

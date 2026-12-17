@@ -19,8 +19,10 @@ interface LaundryBooking {
   storeName?: string;
   status: string;
   pickupDate?: string;
+  pickupSlot?: string;
   pickupTimeSlot?: string;
   totalAmount?: string | number;
+  adjustedTotalAmount?: string | number | null;
   createdAt: string;
 }
 
@@ -135,29 +137,44 @@ export default function CustomerLaundryHomeScreen() {
           />
         ) : (
           <View className="gap-3">
-            {bookings.map((booking) => (
-              <Card
-                key={booking.id}
-                className="gap-1.5 rounded-3xl border border-border bg-surface p-4"
-              >
-                <View className="flex-row items-center justify-between gap-2">
-                  <Text className="text-sm font-bold text-foreground">
-                    {booking.storeName || booking.bookingNumber || `Booking #${booking.id.slice(0, 8)}`}
-                  </Text>
-                  <StatusBadge kind="order" status={booking.status} />
-                </View>
-                {booking.pickupDate ? (
-                  <Text className="text-xs text-muted">
-                    Pickup: {booking.pickupDate} {booking.pickupTimeSlot ?? ''}
-                  </Text>
-                ) : null}
-                {booking.totalAmount !== undefined ? (
-                  <Text className="text-xs font-semibold text-accent">
-                    Total: ₹{Number(booking.totalAmount).toFixed(2)}
-                  </Text>
-                ) : null}
-              </Card>
-            ))}
+            {bookings.map((booking) => {
+              const displayTotal = booking.adjustedTotalAmount ?? booking.totalAmount;
+              const displaySlot = booking.pickupSlot ?? booking.pickupTimeSlot ?? '';
+              return (
+                <PressableFeedback
+                  key={booking.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Track laundry booking ${booking.id.slice(0, 8)}`}
+                  onPress={() => router.push(`/laundry/bookings/${booking.id}` as never)}
+                >
+                  <Card className="gap-1.5 rounded-3xl border border-border bg-surface p-4">
+                    <View className="flex-row items-center justify-between gap-2">
+                      <Text className="flex-1 text-sm font-bold text-foreground">
+                        {booking.storeName ||
+                          booking.bookingNumber ||
+                          `Booking #${booking.id.slice(0, 8)}`}
+                      </Text>
+                      <StatusBadge kind="order" status={booking.status} />
+                    </View>
+                    {booking.pickupDate ? (
+                      <Text className="text-xs text-muted">
+                        Pickup: {booking.pickupDate} {displaySlot}
+                      </Text>
+                    ) : null}
+                    <View className="flex-row items-center justify-between gap-2 pt-0.5">
+                      {displayTotal !== undefined && displayTotal !== null ? (
+                        <Text className="text-xs font-semibold text-accent">
+                          Total: ₹{Number(displayTotal).toFixed(2)}
+                        </Text>
+                      ) : (
+                        <View />
+                      )}
+                      <Text className="text-xs font-semibold text-accent">Track →</Text>
+                    </View>
+                  </Card>
+                </PressableFeedback>
+              );
+            })}
           </View>
         )}
       </View>

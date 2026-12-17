@@ -1,21 +1,47 @@
 import { z } from 'zod';
 import { imageUrlSchema } from './auth';
 
-export const createCatalogItemSchema = z.object({
-  storeId: z.string().uuid(),
-  categoryId: z.string().uuid().optional(),
-  name: z.string().trim().min(2).max(160),
-  description: z.string().trim().max(1500).optional(),
-  itemType: z.enum(['food', 'grocery', 'product', 'home_food']),
-  imageUrl: imageUrlSchema,
-  basePrice: z.number().nonnegative(),
-  sku: z.string().trim().max(64).optional(),
-  stockQuantity: z.number().int().min(0).default(100),
-  preparationTimeMinutes: z.number().int().min(1).max(240).optional(),
-  ingredients: z.array(z.string().trim().max(80)).optional(),
-  allergens: z.array(z.string().trim().max(80)).optional(),
-  isVegetarian: z.boolean().optional(),
+export const comboItemEntrySchema = z.object({
+  catalogItemId: z.string().uuid().optional(),
+  name: z.string().trim().min(1).max(160),
+  quantity: z.number().int().min(1).max(100),
+  unitLabel: z.string().trim().max(40).optional(),
 });
+
+function hasMinimumComboUnits(items: Array<{ quantity: number }> | undefined): boolean {
+  if (!items || items.length === 0) return false;
+  const totalUnits = items.reduce((sum, entry) => sum + entry.quantity, 0);
+  return totalUnits >= 2;
+}
+
+export const createCatalogItemSchema = z
+  .object({
+    storeId: z.string().uuid(),
+    categoryId: z.string().uuid().optional(),
+    name: z.string().trim().min(2).max(160),
+    description: z.string().trim().max(1500).optional(),
+    itemType: z.enum(['food', 'grocery', 'product', 'home_food']),
+    imageUrl: imageUrlSchema,
+    basePrice: z.number().nonnegative(),
+    compareAtPrice: z.number().nonnegative().nullable().optional(),
+    sku: z.string().trim().max(64).optional(),
+    stockQuantity: z.number().int().min(0).default(100),
+    preparationTimeMinutes: z.number().int().min(1).max(240).optional(),
+    ingredients: z.array(z.string().trim().max(80)).optional(),
+    allergens: z.array(z.string().trim().max(80)).optional(),
+    isVegetarian: z.boolean().optional(),
+    isCombo: z.boolean().optional(),
+    comboItems: z.array(comboItemEntrySchema).max(50).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.isCombo && !hasMinimumComboUnits(data.comboItems)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['comboItems'],
+        message: 'A combo must include at least 2 total items or units',
+      });
+    }
+  });
 
 export const createCatalogCategorySchema = z.object({
   storeId: z.string().uuid(),
@@ -26,16 +52,28 @@ export const createCatalogCategorySchema = z.object({
   isActive: z.boolean().default(true),
 });
 
-export const updateCatalogItemSchema = z.object({
-  categoryId: z.string().uuid().nullable().optional(),
-  name: z.string().trim().min(2).max(160).optional(),
-  description: z.string().trim().max(1500).nullable().optional(),
-  basePrice: z.number().nonnegative().optional(),
-  compareAtPrice: z.number().nonnegative().nullable().optional(),
-  sku: z.string().trim().max(64).nullable().optional(),
-  isAvailable: z.boolean().optional(),
-  isFeatured: z.boolean().optional(),
-});
+export const updateCatalogItemSchema = z
+  .object({
+    categoryId: z.string().uuid().nullable().optional(),
+    name: z.string().trim().min(2).max(160).optional(),
+    description: z.string().trim().max(1500).nullable().optional(),
+    basePrice: z.number().nonnegative().optional(),
+    compareAtPrice: z.number().nonnegative().nullable().optional(),
+    sku: z.string().trim().max(64).nullable().optional(),
+    isAvailable: z.boolean().optional(),
+    isFeatured: z.boolean().optional(),
+    isCombo: z.boolean().optional(),
+    comboItems: z.array(comboItemEntrySchema).max(50).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.isCombo === true && !hasMinimumComboUnits(data.comboItems)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['comboItems'],
+        message: 'A combo must include at least 2 total items or units',
+      });
+    }
+  });
 
 export const createProductVariantSchema = z.object({
   name: z.string().trim().min(1).max(120),

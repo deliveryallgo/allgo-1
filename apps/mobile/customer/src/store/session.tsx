@@ -22,6 +22,7 @@ import {
   subscribeCustomerUnauthorized,
 } from '../lib/auth';
 import { registerCustomerGeocoder } from '../lib/geocoder';
+import { registerCustomerPushNotifications } from '../lib/notifications';
 import {
   createCanonicalCartController,
   createInitialCanonicalCartState,
@@ -175,8 +176,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         }
         setCrashRecoveryRoute(result.crashRecoveryRoute);
         if (result.identity?.customerProfile) {
-          // Push token registration is skipped until expo-notifications is installed
-          // and a real device push token can be obtained (CUS-004).
+          void registerCustomerPushNotifications();
           void cartController.loadAllCarts().catch(() => undefined);
         }
       }

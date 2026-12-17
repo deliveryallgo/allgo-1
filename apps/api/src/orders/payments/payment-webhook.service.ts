@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { DELIVERY_JOB_STATUSES, ORDER_STATUSES, type OrderStatus } from '@org/constants';
@@ -24,6 +25,7 @@ import { verifyProviderWebhookSignature } from '@org/payments';
 import { toMoneyString } from '@org/utils';
 import { paymentWebhookSchema } from '@org/validation';
 import { z } from 'zod';
+import { EventBusService } from '../../events/event-bus.interface';
 import {
   clearSubmittedOrderCartLinesInTx,
   deductCapturedInventoryInTx,
@@ -34,6 +36,8 @@ import {
 
 @Injectable()
 export class PaymentWebhookService {
+  constructor(@Optional() private readonly eventBus?: EventBusService) {}
+
   async handleWebhook(
     provider: string,
     signature: string | undefined,
@@ -42,13 +46,20 @@ export class PaymentWebhookService {
     body: z.infer<typeof paymentWebhookSchema>,
   ) {
     const env = getServerEnv();
-    const secret = env.PAYMENT_WEBHOOK_SECRET;
+    const secret =
+      provider === 'razorpay'
+        ? process.env['RAZORPAY_WEBHOOK_SECRET']?.trim() || env.PAYMENT_WEBHOOK_SECRET
+        : provider === 'stripe'
+          ? process.env['STRIPE_WEBHOOK_SECRET']?.trim() || env.PAYMENT_WEBHOOK_SECRET
+          : env.PAYMENT_WEBHOOK_SECRET;
     if (!secret) {
       throw new UnauthorizedException('Payment webhook secret is not configured');
     }
 
     if (!req.rawBody && env.NODE_ENV !== 'test') {
-      throw new BadRequestException('Raw request body is required for webhook signature verification');
+      throw new BadRequestException(
+        'Raw request body is required for webhook signature verification',
+      );
     }
     const rawPayload = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(body);
 
@@ -61,7 +72,18 @@ export class PaymentWebhookService {
     }
 
     const db = getDb();
-    return db.transaction(async (tx) => {
+    const updatedEvents: Array<{
+      id: string;
+      orderNumber: string;
+      customerId: string;
+      storeId: string;
+      merchantAccountId: string;
+      status: string;
+      previousStatus: string;
+      paymentStatus: string;
+    }> = [];
+
+    const txResult = await db.transaction(async (tx) => {
       const [existingTx] = await tx
         .select({ id: paymentTransactions.id })
         .from(paymentTransactions)
@@ -160,6 +182,16 @@ export class PaymentWebhookService {
               reason: `Payment captured (${body.providerTransactionId})`,
             });
             capturedOrderIds.push(target.id);
+            updatedEvents.push({
+              id: target.id,
+              orderNumber: target.orderNumber,
+              customerId: target.customerId,
+              storeId: target.storeId,
+              merchantAccountId: target.merchantAccountId,
+              status: ORDER_STATUSES.CONFIRMED,
+              previousStatus: target.status,
+              paymentStatus: 'captured',
+            });
           }
 
           if (capturedOrderIds.length > 0) {
@@ -235,6 +267,16 @@ export class PaymentWebhookService {
 
             // oxlint-disable-next-line eslint/no-await-in-loop
             await restockOrReleaseOrderInventoryInTx(tx, target.id, false);
+            updatedEvents.push({
+              id: target.id,
+              orderNumber: target.orderNumber,
+              customerId: target.customerId,
+              storeId: target.storeId,
+              merchantAccountId: target.merchantAccountId,
+              status: ORDER_STATUSES.CANCELLED,
+              previousStatus: target.status,
+              paymentStatus: 'failed',
+            });
           }
         } else if (body.status === 'refunded') {
           const [pendingRefund] = await tx
@@ -312,5 +354,30 @@ export class PaymentWebhookService {
 
       return { received: true, deduplicated: false };
     });
+
+    if (txResult && !txResult.deduplicated) {
+      for (const evt of updatedEvents) {
+        this.eventBus?.publish({
+          entityType: 'order',
+          entityId: evt.id,
+          eventType: 'order.status_changed',
+          status: evt.status,
+          previousStatus: evt.previousStatus,
+          payload: {
+            orderId: evt.id,
+            orderNumber: evt.orderNumber,
+            paymentStatus: evt.paymentStatus,
+          },
+          audience: {
+            customerIds: [evt.customerId],
+            storeIds: [evt.storeId],
+            merchantAccountIds: [evt.merchantAccountId],
+            broadcastAdmins: true,
+          },
+        });
+      }
+    }
+
+    return txResult;
   }
 }

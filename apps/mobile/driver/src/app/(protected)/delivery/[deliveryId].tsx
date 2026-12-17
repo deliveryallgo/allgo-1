@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Platform, RefreshControl, ScrollView, Text, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { Button, PressableFeedback } from 'heroui-native';
+import { Button, Card, PressableFeedback } from 'heroui-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
   AppEmptyState,
@@ -15,6 +15,8 @@ import {
   useToast,
 } from '@org/ui-mobile';
 import { mobileDriverApi, mobileDriverAuthClient } from '../../../lib/auth';
+import { executeOrQueueMutation, useOfflineOutboxStatus } from '../../../lib/offline-outbox';
+import { useDriverEvents } from '../../../hooks/use-driver-events';
 
 interface DeliveryJobDetail {
   id: string;
@@ -67,6 +69,7 @@ export default function DeliveryDetailScreen() {
   const [podPhotoUri, setPodPhotoUri] = useState<string | null>(null);
   const [podPhotoUrl, setPodPhotoUrl] = useState<string | null>(null);
   const [uploadingPod, setUploadingPod] = useState(false);
+  const { pendingCount, isFlushing, flushNow } = useOfflineOutboxStatus();
 
   const loadDelivery = useCallback(async () => {
     if (!deliveryId) {
@@ -114,7 +117,15 @@ export default function DeliveryDetailScreen() {
     void loadDelivery();
   }, [loadDelivery]);
 
-  useLivePolling(loadDelivery, 10_000, Boolean(deliveryId) && loadState !== 'unauthorized');
+  useLivePolling(loadDelivery, 15_000, Boolean(deliveryId) && loadState !== 'unauthorized');
+
+  useDriverEvents({
+    enabled: Boolean(deliveryId) && loadState !== 'unauthorized',
+    entityTypes: ['order', 'parcel'],
+    onEvent: () => {
+      void loadDelivery();
+    },
+  });
 
   const openMaps = (destination: { latitude: number; longitude: number }) => {
     const coords = `${destination.latitude},${destination.longitude}`;
@@ -305,6 +316,24 @@ export default function DeliveryDetailScreen() {
     >
       <BrandHeader roleLabel="PARTNER" subtitle={`DELIVERY #${(deliveryId ?? '').slice(0, 8)}`} />
 
+      {pendingCount > 0 ? (
+        <Card className="rounded-2xl border border-warning/40 bg-warning/10 p-3">
+          <View className="flex-row items-center justify-between gap-2">
+            <Text className="flex-1 text-xs font-semibold text-foreground">
+              {pendingCount} offline update{pendingCount > 1 ? 's' : ''} queued for sync
+            </Text>
+            <Button
+              size="sm"
+              variant="secondary"
+              isDisabled={isFlushing}
+              onPress={() => void flushNow()}
+            >
+              <Button.Label>{isFlushing ? 'Syncing...' : 'Sync Now'}</Button.Label>
+            </Button>
+          </View>
+        </Card>
+      ) : null}
+
       <Text className="text-sm font-semibold text-muted">
         Status: {(job?.status ?? 'assigned').replace(/_/g, ' ').toUpperCase()}
       </Text>
@@ -330,12 +359,23 @@ export default function DeliveryDetailScreen() {
               ? async () => {
                   setSubmitting(true);
                   try {
-                    await mobileDriverApi.request(
-                      `/partners/deliveries/${deliveryId}/stops/${nextStop.id}/complete`,
-                      { method: 'POST' },
-                    );
-                    showToast({ title: 'Stop pickup confirmed', tone: 'success' });
-                    await loadDelivery();
+                    const res = await executeOrQueueMutation({
+                      entityType: 'delivery',
+                      entityId: deliveryId,
+                      actionLabel: `Confirm Stop #${nextStop.stopSequence} Pickup`,
+                      path: `/partners/deliveries/${deliveryId}/stops/${nextStop.id}/complete`,
+                      method: 'POST',
+                    });
+                    if (res.queued) {
+                      showToast({
+                        title: 'Stop update queued offline',
+                        description: 'Will sync automatically when reconnected.',
+                        tone: 'warning',
+                      });
+                    } else {
+                      showToast({ title: 'Stop pickup confirmed', tone: 'success' });
+                      await loadDelivery();
+                    }
                   } catch (err) {
                     showToast({
                       title: 'Stop update failed',
@@ -391,15 +431,26 @@ export default function DeliveryDetailScreen() {
                   if (!deliveryId) return;
                   setSubmitting(true);
                   try {
-                    await mobileDriverApi.request(
-                      `/partners/deliveries/${deliveryId}/arrived-at-merchant`,
-                      { method: 'POST' },
-                    );
-                    showToast({
-                      title: 'Customer & merchant notified of arrival',
-                      tone: 'success',
+                    const res = await executeOrQueueMutation({
+                      entityType: 'delivery',
+                      entityId: deliveryId,
+                      actionLabel: 'Arrived at Store',
+                      path: `/partners/deliveries/${deliveryId}/arrived-at-merchant`,
+                      method: 'POST',
                     });
-                    await loadDelivery();
+                    if (res.queued) {
+                      showToast({
+                        title: 'Arrival queued offline',
+                        description: 'Will sync automatically when reconnected.',
+                        tone: 'warning',
+                      });
+                    } else {
+                      showToast({
+                        title: 'Customer & merchant notified of arrival',
+                        tone: 'success',
+                      });
+                      await loadDelivery();
+                    }
                   } catch (err) {
                     showToast({
                       title: 'Update failed',
@@ -418,11 +469,23 @@ export default function DeliveryDetailScreen() {
                   if (!deliveryId) return;
                   setSubmitting(true);
                   try {
-                    await mobileDriverApi.request(`/partners/deliveries/${deliveryId}/pickup`, {
+                    const res = await executeOrQueueMutation({
+                      entityType: 'delivery',
+                      entityId: deliveryId,
+                      actionLabel: 'Confirm Pickup',
+                      path: `/partners/deliveries/${deliveryId}/pickup`,
                       method: 'POST',
                     });
-                    showToast({ title: 'Pickup confirmed', tone: 'success' });
-                    await loadDelivery();
+                    if (res.queued) {
+                      showToast({
+                        title: 'Pickup queued offline',
+                        description: 'Will sync automatically when reconnected.',
+                        tone: 'warning',
+                      });
+                    } else {
+                      showToast({ title: 'Pickup confirmed', tone: 'success' });
+                      await loadDelivery();
+                    }
                   } catch (err) {
                     showToast({
                       title: 'Pickup failed',
@@ -443,11 +506,23 @@ export default function DeliveryDetailScreen() {
                 if (!deliveryId) return;
                 setSubmitting(true);
                 try {
-                  await mobileDriverApi.request(`/partners/deliveries/${deliveryId}/pickup`, {
+                  const res = await executeOrQueueMutation({
+                    entityType: 'delivery',
+                    entityId: deliveryId,
+                    actionLabel: 'Confirm Pickup',
+                    path: `/partners/deliveries/${deliveryId}/pickup`,
                     method: 'POST',
                   });
-                  showToast({ title: 'Pickup confirmed', tone: 'success' });
-                  await loadDelivery();
+                  if (res.queued) {
+                    showToast({
+                      title: 'Pickup queued offline',
+                      description: 'Will sync automatically when reconnected.',
+                      tone: 'warning',
+                    });
+                  } else {
+                    showToast({ title: 'Pickup confirmed', tone: 'success' });
+                    await loadDelivery();
+                  }
                 } catch (err) {
                   showToast({
                     title: 'Pickup failed',
@@ -471,12 +546,23 @@ export default function DeliveryDetailScreen() {
                 if (!deliveryId) return;
                 setSubmitting(true);
                 try {
-                  await mobileDriverApi.request(
-                    `/partners/deliveries/${deliveryId}/arrived-at-customer`,
-                    { method: 'POST' },
-                  );
-                  showToast({ title: 'Customer notified of arrival', tone: 'success' });
-                  await loadDelivery();
+                  const res = await executeOrQueueMutation({
+                    entityType: 'delivery',
+                    entityId: deliveryId,
+                    actionLabel: 'Arrived at Customer',
+                    path: `/partners/deliveries/${deliveryId}/arrived-at-customer`,
+                    method: 'POST',
+                  });
+                  if (res.queued) {
+                    showToast({
+                      title: 'Arrival queued offline',
+                      description: 'Will sync automatically when reconnected.',
+                      tone: 'warning',
+                    });
+                  } else {
+                    showToast({ title: 'Customer notified of arrival', tone: 'success' });
+                    await loadDelivery();
+                  }
                 } catch (err) {
                   showToast({
                     title: 'Update failed',
@@ -525,19 +611,31 @@ export default function DeliveryDetailScreen() {
             if (!deliveryId) return;
             setSubmitting(true);
             try {
-              await mobileDriverApi.request(`/partners/deliveries/${deliveryId}/complete`, {
+              const res = await executeOrQueueMutation({
+                entityType: 'delivery',
+                entityId: deliveryId,
+                actionLabel: 'Complete Delivery',
+                path: `/partners/deliveries/${deliveryId}/complete`,
                 method: 'POST',
-                body: JSON.stringify({
+                body: {
                   ...values,
                   photoUrl: podPhotoUrl ?? (values as { photoUrl?: string }).photoUrl,
-                }),
+                },
               });
-              showToast({
-                title: 'Delivery completed',
-                description: '3-minute ride handoff window is now active for this customer.',
-                tone: 'success',
-              });
-              router.replace('/rides');
+              if (res.queued) {
+                showToast({
+                  title: 'Delivery saved offline',
+                  description: 'Completion queued in SQLite outbox and will sync on reconnect.',
+                  tone: 'warning',
+                });
+              } else {
+                showToast({
+                  title: 'Delivery completed',
+                  description: '3-minute ride handoff window is now active for this customer.',
+                  tone: 'success',
+                });
+                router.replace('/rides');
+              }
             } catch (err) {
               showToast({
                 title: 'Completion failed',

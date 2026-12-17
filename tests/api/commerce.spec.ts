@@ -5141,15 +5141,21 @@ describe('CatalogController.getCustomerMenu and getItemById', () => {
         from: (table: unknown) => {
           if (table === database.stores) {
             return {
-              where: () => ({
-                limit: async () => [
-                  {
-                    id: 'store-1',
-                    name: 'Spice House',
-                    isOpen: true,
-                    coverImageUrl: 'https://cdn.example.com/cover.jpg',
-                  },
-                ],
+              innerJoin: () => ({
+                where: () => ({
+                  limit: async () => [
+                    {
+                      id: 'store-1',
+                      name: 'Spice House',
+                      isOpen: true,
+                      coverImageUrl: 'https://cdn.example.com/cover.jpg',
+                      businessType: 'restaurant',
+                      ratingAverage: 4.5,
+                      ratingCount: 20,
+                      preparationTimeMinutes: 20,
+                    },
+                  ],
+                }),
               }),
             };
           }
@@ -5250,6 +5256,10 @@ describe('CatalogController.getCustomerMenu and getItemById', () => {
         name: 'Spice House',
         isOpen: true,
         coverImageUrl: 'https://cdn.example.com/cover.jpg',
+        businessType: 'restaurant',
+        ratingAverage: 4.5,
+        ratingCount: 20,
+        estimatedDeliveryMinutes: 25,
       });
       expect(menu.categories).toHaveLength(1);
       expect(menu.offers).toHaveLength(1);
@@ -5299,10 +5309,21 @@ describe('CatalogController.getCustomerMenu and getItemById', () => {
         from: (table: unknown) => {
           if (table === database.stores) {
             return {
-              where: () => ({
-                limit: async () => [
-                  { id: 'store-1', name: 'Mart', isOpen: true, coverImageUrl: null },
-                ],
+              innerJoin: () => ({
+                where: () => ({
+                  limit: async () => [
+                    {
+                      id: 'store-1',
+                      name: 'Mart',
+                      isOpen: true,
+                      coverImageUrl: null,
+                      businessType: 'independent_store',
+                      ratingAverage: 4.2,
+                      ratingCount: 12,
+                      preparationTimeMinutes: 15,
+                    },
+                  ],
+                }),
               }),
             };
           }
