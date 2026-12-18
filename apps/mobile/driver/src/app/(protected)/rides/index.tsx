@@ -9,11 +9,12 @@ import {
   Text,
   View,
 } from 'react-native';
-import { Button, Card, Input } from 'heroui-native';
+import { Button, Card, Chip, Input } from 'heroui-native';
 import {
   AppEmptyState,
   BottomSheet,
   BrandHeader,
+  MapPreview,
   NavigateButton,
   RideHandoffBanner,
   mobileAppName,
@@ -24,6 +25,14 @@ import { mobileDriverApi } from '../../../lib/auth';
 import { executeOrQueueMutation, useOfflineOutboxStatus } from '../../../lib/offline-outbox';
 import { useDriverEvents } from '../../../hooks/use-driver-events';
 
+interface RideWaypointRow {
+  id: string;
+  sequence: number;
+  address: string;
+  latitude: number;
+  longitude: number;
+}
+
 interface AvailableRideRequest {
   id: string;
   tripId?: string | null;
@@ -32,6 +41,10 @@ interface AvailableRideRequest {
   dropoffAddress?: string;
   estimatedFare?: string | number;
   handoffExpiresAt?: string | null;
+  scheduledAt?: string | null;
+  guestName?: string | null;
+  surgeMultiplier?: string | null;
+  waypoints?: RideWaypointRow[];
 }
 
 interface ActivePartnerTrip {
@@ -46,6 +59,13 @@ interface ActivePartnerTrip {
   dropoffLongitude?: number | null;
   estimatedFare?: string;
   paymentMethod?: string;
+  scheduledAt?: string | null;
+  guestName?: string | null;
+  guestPhone?: string | null;
+  surgeMultiplier?: string | null;
+  waitTimeMinutes?: number;
+  tollFee?: string | null;
+  waypoints?: RideWaypointRow[];
   passenger?: { name: string; phone: string | null } | null;
 }
 
@@ -62,6 +82,8 @@ export default function DriverRidesScreen() {
   const [handoffOffers, setHandoffOffers] = useState<AvailableRideRequest[]>([]);
   const [activeTrip, setActiveTrip] = useState<ActivePartnerTrip | null>(null);
   const [startPin, setStartPin] = useState('');
+  const [waitMinutesInput, setWaitMinutesInput] = useState('');
+  const [tollFeeInput, setTollFeeInput] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -82,6 +104,14 @@ export default function DriverRidesScreen() {
         mobileDriverApi.request<AvailableRideRequest[]>('/rides/available').catch(() => []),
       ]);
       setActiveTrip(partnerState?.activeTrip ?? null);
+      if (partnerState?.activeTrip) {
+        if (partnerState.activeTrip.waitTimeMinutes) {
+          setWaitMinutesInput(String(partnerState.activeTrip.waitTimeMinutes));
+        }
+        if (Number.parseFloat(partnerState.activeTrip.tollFee ?? '0') > 0) {
+          setTollFeeInput(String(partnerState.activeTrip.tollFee));
+        }
+      }
       setHandoffOffers(partnerState?.handoffOffers ?? []);
       setRequests(availableList);
     } catch (err) {
@@ -236,8 +266,45 @@ export default function DriverRidesScreen() {
     }
   };
 
+  const handleSaveCharges = async () => {
+    if (!activeTrip) return;
+    const waitingMinutes = waitMinutesInput.trim()
+      ? Math.max(0, Math.round(Number.parseFloat(waitMinutesInput) || 0))
+      : undefined;
+    const tollFee = tollFeeInput.trim()
+      ? Math.max(0, Number.parseFloat(tollFeeInput) || 0)
+      : undefined;
+    if (waitingMinutes === undefined && tollFee === undefined) {
+      showToast({ title: 'Enter wait time or toll fee', tone: 'warning' });
+      return;
+    }
+    setBusyId(activeTrip.id);
+    try {
+      await mobileDriverApi.request(`/rides/trips/${activeTrip.id}/charges`, {
+        method: 'POST',
+        body: JSON.stringify({ waitingMinutes, tollFee }),
+      });
+      showToast({ title: 'Trip charges saved', tone: 'success' });
+      await loadRides();
+    } catch (err) {
+      showToast({
+        title: 'Save failed',
+        description: err instanceof Error ? err.message : 'Unable to save charges',
+        tone: 'danger',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleCompleteTrip = async () => {
     if (!activeTrip) return;
+    const waitingMinutes = waitMinutesInput.trim()
+      ? Math.max(0, Math.round(Number.parseFloat(waitMinutesInput) || 0))
+      : undefined;
+    const tollFee = tollFeeInput.trim()
+      ? Math.max(0, Number.parseFloat(tollFeeInput) || 0)
+      : undefined;
     setBusyId(activeTrip.id);
     try {
       const res = await executeOrQueueMutation({
@@ -246,7 +313,10 @@ export default function DriverRidesScreen() {
         actionLabel: 'Complete Ride',
         path: `/rides/trips/${activeTrip.id}/complete`,
         method: 'POST',
-        body: {},
+        body: {
+          ...(waitingMinutes !== undefined ? { waitingMinutes } : {}),
+          ...(tollFee !== undefined ? { tollFee } : {}),
+        },
       });
       if (res.queued) {
         showToast({
@@ -307,22 +377,16 @@ export default function DriverRidesScreen() {
   const handleConfirmCancelTrip = () => {
     if (!activeTrip) return;
     const resolvedReason =
-      cancelReason === 'Other'
-        ? customCancelReason.trim() || 'Other'
-        : cancelReason;
+      cancelReason === 'Other' ? customCancelReason.trim() || 'Other' : cancelReason;
 
-    Alert.alert(
-      'Cancel this ride?',
-      `Reason: ${resolvedReason}`,
-      [
-        { text: 'Keep Ride', style: 'cancel' },
-        {
-          text: 'Cancel Ride',
-          style: 'destructive',
-          onPress: () => void performCancelTrip(resolvedReason),
-        },
-      ],
-    );
+    Alert.alert('Cancel this ride?', `Reason: ${resolvedReason}`, [
+      { text: 'Keep Ride', style: 'cancel' },
+      {
+        text: 'Cancel Ride',
+        style: 'destructive',
+        onPress: () => void performCancelTrip(resolvedReason),
+      },
+    ]);
   };
 
   const handleSos = async () => {
@@ -410,13 +474,102 @@ export default function DriverRidesScreen() {
                   ? 'Arrived — Verify Passenger PIN'
                   : 'Heading to Pickup'}
             </Text>
-            <Text className="text-xs text-muted">
-              Pickup: {activeTrip.pickupAddress}
-            </Text>
+            {activeTrip.guestName ||
+            activeTrip.scheduledAt ||
+            (activeTrip.waypoints && activeTrip.waypoints.length > 0) ||
+            Number.parseFloat(activeTrip.surgeMultiplier ?? '1') > 1 ? (
+              <View className="flex-row flex-wrap gap-1.5">
+                {activeTrip.guestName ? (
+                  <Chip size="sm" variant="secondary" color="accent">
+                    <Chip.Label>Guest: {activeTrip.guestName}</Chip.Label>
+                  </Chip>
+                ) : null}
+                {activeTrip.scheduledAt ? (
+                  <Chip size="sm" variant="secondary">
+                    <Chip.Label>
+                      Scheduled: {new Date(activeTrip.scheduledAt).toLocaleString()}
+                    </Chip.Label>
+                  </Chip>
+                ) : null}
+                {activeTrip.waypoints && activeTrip.waypoints.length > 0 ? (
+                  <Chip size="sm" variant="secondary">
+                    <Chip.Label>{activeTrip.waypoints.length} Extra Stop(s)</Chip.Label>
+                  </Chip>
+                ) : null}
+                {Number.parseFloat(activeTrip.surgeMultiplier ?? '1') > 1 ? (
+                  <Chip size="sm" variant="secondary" color="warning">
+                    <Chip.Label>{Number(activeTrip.surgeMultiplier).toFixed(2)}x Surge</Chip.Label>
+                  </Chip>
+                ) : null}
+              </View>
+            ) : null}
+            <Text className="text-xs text-muted">Pickup: {activeTrip.pickupAddress}</Text>
+            {activeTrip.waypoints && activeTrip.waypoints.length > 0 ? (
+              <View className="gap-1 rounded-2xl border border-border bg-background p-2.5">
+                {activeTrip.waypoints.map((wp) => (
+                  <Text key={wp.id} className="text-xs text-foreground">
+                    Stop {wp.sequence}: {wp.address}
+                  </Text>
+                ))}
+              </View>
+            ) : null}
             <Text className="text-xs text-muted">
               Dropoff: {activeTrip.dropoffAddress}
               {activeTrip.estimatedFare ? ` • Est. ₹${activeTrip.estimatedFare}` : ''}
             </Text>
+            {activeTrip.pickupLatitude && activeTrip.pickupLongitude ? (
+              <MapPreview
+                point={{
+                  latitude: activeTrip.pickupLatitude,
+                  longitude: activeTrip.pickupLongitude,
+                }}
+                secondaryPoint={
+                  activeTrip.dropoffLatitude && activeTrip.dropoffLongitude
+                    ? {
+                        latitude: activeTrip.dropoffLatitude,
+                        longitude: activeTrip.dropoffLongitude,
+                      }
+                    : null
+                }
+                label="Pickup"
+                secondaryLabel="Dropoff"
+                stops={
+                  activeTrip.waypoints && activeTrip.waypoints.length > 0
+                    ? [
+                        {
+                          id: 'pickup',
+                          label: activeTrip.pickupAddress,
+                          latitude: activeTrip.pickupLatitude,
+                          longitude: activeTrip.pickupLongitude,
+                          sequence: 0,
+                          kind: 'pickup',
+                        },
+                        ...activeTrip.waypoints.map((wp) => ({
+                          id: wp.id,
+                          label: wp.address,
+                          latitude: wp.latitude,
+                          longitude: wp.longitude,
+                          sequence: wp.sequence,
+                          kind: 'stop' as const,
+                        })),
+                        ...(activeTrip.dropoffLatitude && activeTrip.dropoffLongitude
+                          ? [
+                              {
+                                id: 'dropoff',
+                                label: activeTrip.dropoffAddress,
+                                latitude: activeTrip.dropoffLatitude,
+                                longitude: activeTrip.dropoffLongitude,
+                                sequence: activeTrip.waypoints.length + 1,
+                                kind: 'dropoff' as const,
+                              },
+                            ]
+                          : []),
+                      ]
+                    : undefined
+                }
+                compact
+              />
+            ) : null}
             {activeTrip.passenger ? (
               <View className="flex-row items-center justify-between">
                 <Text className="text-xs font-medium text-foreground">
@@ -484,6 +637,35 @@ export default function DriverRidesScreen() {
               </>
             ) : (
               <>
+                <View className="gap-2 rounded-2xl border border-border bg-background p-3">
+                  <Text className="text-xs font-bold text-foreground">
+                    Extra Charges (Optional)
+                  </Text>
+                  <View className="flex-row gap-2">
+                    <Input
+                      value={waitMinutesInput}
+                      onChangeText={setWaitMinutesInput}
+                      keyboardType="numeric"
+                      placeholder="Wait min"
+                      className="flex-1"
+                    />
+                    <Input
+                      value={tollFeeInput}
+                      onChangeText={setTollFeeInput}
+                      keyboardType="numeric"
+                      placeholder="Toll ₹"
+                      className="flex-1"
+                    />
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      isDisabled={busyId === activeTrip.id}
+                      onPress={() => void handleSaveCharges()}
+                    >
+                      <Button.Label>Save</Button.Label>
+                    </Button>
+                  </View>
+                </View>
                 <Button
                   className="rounded-full"
                   isDisabled={busyId === activeTrip.id}
@@ -528,9 +710,43 @@ export default function DriverRidesScreen() {
         requests.map((req) => (
           <Card key={req.id} className="rounded-3xl border border-border bg-surface p-4">
             <View className="gap-2">
+              {req.guestName ||
+              req.scheduledAt ||
+              (req.waypoints && req.waypoints.length > 0) ||
+              Number.parseFloat(req.surgeMultiplier ?? '1') > 1 ? (
+                <View className="flex-row flex-wrap gap-1.5">
+                  {req.guestName ? (
+                    <Chip size="sm" variant="secondary" color="accent">
+                      <Chip.Label>Guest Ride</Chip.Label>
+                    </Chip>
+                  ) : null}
+                  {req.scheduledAt ? (
+                    <Chip size="sm" variant="secondary">
+                      <Chip.Label>
+                        Scheduled: {new Date(req.scheduledAt).toLocaleString()}
+                      </Chip.Label>
+                    </Chip>
+                  ) : null}
+                  {req.waypoints && req.waypoints.length > 0 ? (
+                    <Chip size="sm" variant="secondary">
+                      <Chip.Label>{req.waypoints.length} Stop(s)</Chip.Label>
+                    </Chip>
+                  ) : null}
+                  {Number.parseFloat(req.surgeMultiplier ?? '1') > 1 ? (
+                    <Chip size="sm" variant="secondary" color="warning">
+                      <Chip.Label>{Number(req.surgeMultiplier).toFixed(2)}x Surge</Chip.Label>
+                    </Chip>
+                  ) : null}
+                </View>
+              ) : null}
               <Text className="text-sm font-bold text-foreground">
                 Pickup: {req.pickupAddress ?? 'Nearby'}
               </Text>
+              {req.waypoints && req.waypoints.length > 0 ? (
+                <Text className="text-xs text-muted">
+                  Stops: {req.waypoints.map((w) => w.address).join(' → ')}
+                </Text>
+              ) : null}
               <Text className="text-xs text-muted">
                 Dropoff: {req.dropoffAddress ?? 'Destination'}
                 {req.estimatedFare !== undefined && req.estimatedFare !== null

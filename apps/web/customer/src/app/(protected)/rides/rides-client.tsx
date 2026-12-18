@@ -1,7 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Card, Chip } from '@heroui/react';
+import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Card, Chip, Input } from '@heroui/react';
 import { APP_IDS } from '@org/constants';
 import type { FareEstimateResult, GeoPoint, RideTripSummary } from '@org/types';
 import {
@@ -9,20 +9,87 @@ import {
   AppEmptyState,
   AppSelect,
   AppSpinner,
+  InvoiceReceiptCard,
+  IssueClaimSheet,
   MapPreview,
   PaymentGatewayModal,
   type PaymentCheckoutPayload,
   type PaymentGatewayProvider,
   type PaymentGatewayStatus,
+  PriceSummary,
   RideEstimateCard,
   RideRequestForm,
+  ScheduleSlotPicker,
   StarRatingForm,
   appToast,
+  geocodeAddress,
   useLiveEvents,
 } from '@org/ui-web';
 import { formatCurrency } from '@org/utils';
 import { CustomerShell } from '../../../components/customer-shell';
 import { API_BASE, customerApi } from '../../../lib/auth';
+
+type WebScheduleSlot = ComponentProps<typeof ScheduleSlotPicker>['slots'][number];
+type WebStopPoint = NonNullable<ComponentProps<typeof MapPreview>['stops']>[number];
+type WebFareRow = NonNullable<ComponentProps<typeof PriceSummary>['rows']>[number];
+type WebInvoiceData = ComponentProps<typeof InvoiceReceiptCard>['data'];
+type WebIssueValues = Parameters<ComponentProps<typeof IssueClaimSheet>['onSubmit']>[0];
+type WebReviewExtras = Parameters<ComponentProps<typeof StarRatingForm>['onSubmit']>[2];
+
+type ProFareEstimate = FareEstimateResult & {
+  surgeMultiplier?: number;
+  surgeFare?: number;
+  discountAmount?: number;
+  couponCode?: string | null;
+};
+
+interface RideWaypointDraft {
+  id: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  sequence?: number;
+}
+
+const LOST_ITEM_REASONS = [
+  'Phone / Wallet',
+  'Keys',
+  'Bag / Backpack',
+  'Documents',
+  'Electronics / Headphones',
+  'Other',
+];
+
+const RIDE_REVIEW_TAGS = [
+  'Polite Driver',
+  'Clean Vehicle',
+  'Safe Driving',
+  'On Time',
+  'Smooth Route',
+];
+
+const TIP_PRESETS = [20, 50, 100];
+
+function buildUpcomingRideSlots(): WebScheduleSlot[] {
+  const slots: WebScheduleSlot[] = [];
+  const now = new Date();
+  const baseHour = new Date(now);
+  baseHour.setMinutes(0, 0, 0);
+  for (let offsetHours = 1; offsetHours <= 18; offsetHours += 1) {
+    const start = new Date(baseHour.getTime() + offsetHours * 3600_000);
+    const end = new Date(start.getTime() + 1800_000);
+    const h = start.getHours();
+    if (h < 6 || h > 23) continue;
+    slots.push({
+      id: `slot-${start.toISOString()}`,
+      label: start.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+      startsAt: start.toISOString(),
+      endsAt: end.toISOString(),
+      isAvailable: true,
+    });
+  }
+  return slots;
+}
 
 interface RideCategoryOption {
   id: string;
@@ -47,6 +114,11 @@ interface CustomerRideRow {
   currency?: string;
   paymentMethod?: string | null;
   paymentStatus?: string | null;
+  scheduledAt?: string | null;
+  guestName?: string | null;
+  surgeMultiplier?: string | null;
+  tipAmount?: string | null;
+  waypoints?: RideWaypointDraft[];
   createdAt?: string;
   driver?: {
     name: string;
@@ -61,6 +133,16 @@ interface CustomerRideRow {
 type RideTripWithPayment = RideTripSummary & {
   paymentMethod?: string | null;
   paymentStatus?: string | null;
+  surgeMultiplier?: string | null;
+  scheduledAt?: string | null;
+  couponCode?: string | null;
+  discountAmount?: string | null;
+  guestName?: string | null;
+  waitTimeMinutes?: number;
+  waitTimeFee?: string | null;
+  tollFee?: string | null;
+  tipAmount?: string | null;
+  waypoints?: RideWaypointDraft[];
 };
 
 interface RidePaymentModalState {
@@ -98,12 +180,31 @@ export default function RidesClient() {
   const [dropoff, setDropoff] = useState<GeoPoint | null>(null);
   const [dropoffAddress, setDropoffAddress] = useState('');
   const [estimating, setEstimating] = useState(false);
-  const [estimates, setEstimates] = useState<FareEstimateResult[]>([]);
+  const [estimates, setEstimates] = useState<ProFareEstimate[]>([]);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('');
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'online' | 'wallet'>('cash');
+  const [waypoints, setWaypoints] = useState<RideWaypointDraft[]>([]);
+  const [stopInput, setStopInput] = useState('');
+  const [addingStop, setAddingStop] = useState(false);
+  const [scheduleEnabled, setScheduleEnabled] = useState(false);
+  const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
+  const [scheduledAt, setScheduledAt] = useState<string | null>(null);
+  const [guestEnabled, setGuestEnabled] = useState(false);
+  const [guestName, setGuestName] = useState('');
+  const [guestPhone, setGuestPhone] = useState('');
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
+  const scheduleSlots = useMemo(() => buildUpcomingRideSlots(), []);
   const [requesting, setRequesting] = useState(false);
   const [rides, setRides] = useState<CustomerRideRow[]>([]);
   const [tripDetailsById, setTripDetailsById] = useState<Record<string, RideTripWithPayment>>({});
+  const [receiptsByTripId, setReceiptsByTripId] = useState<Record<string, WebInvoiceData>>({});
+  const [openReceiptTripId, setOpenReceiptTripId] = useState<string | null>(null);
+  const [lostItemTripId, setLostItemTripId] = useState<string | null>(null);
+  const [lostItemSubmitting, setLostItemSubmitting] = useState(false);
+  const [tipInputs, setTipInputs] = useState<Record<string, string>>({});
+  const [tipBusyTripId, setTipBusyTripId] = useState<string | null>(null);
+  const [shareUrlsByTripId, setShareUrlsByTripId] = useState<Record<string, string>>({});
   const [ratingTripId, setRatingTripId] = useState<string | null>(null);
   const [paymentModal, setPaymentModal] = useState<RidePaymentModalState>({
     open: false,
@@ -163,22 +264,37 @@ export default function RidesClient() {
     },
   });
 
-  const handleEstimate = async () => {
+  const handleEstimate = async (overrideCoupon?: string | null) => {
     if (!pickup || !dropoff) {
       appToast.danger('Locations required', 'Enter valid pickup and dropoff addresses.');
       return;
     }
+    const effectiveCoupon = overrideCoupon === undefined ? appliedCoupon : overrideCoupon;
     setEstimating(true);
     try {
-      const list = await customerApi.post<FareEstimateResult[]>('/rides/estimate', {
+      const list = await customerApi.post<ProFareEstimate[]>('/rides/estimate', {
         pickupLatitude: pickup.latitude,
         pickupLongitude: pickup.longitude,
         dropoffLatitude: dropoff.latitude,
         dropoffLongitude: dropoff.longitude,
+        ...(waypoints.length > 0
+          ? {
+              waypoints: waypoints.map((wp, idx) => ({
+                address: wp.address,
+                latitude: wp.latitude,
+                longitude: wp.longitude,
+                sequence: idx + 1,
+              })),
+            }
+          : {}),
+        ...(scheduleEnabled && scheduledAt ? { scheduledAt } : {}),
+        ...(effectiveCoupon ? { couponCode: effectiveCoupon } : {}),
       });
       const res = Array.isArray(list) ? list : [];
       setEstimates(res);
-      if (res[0]) setSelectedCategoryId(res[0].categoryId);
+      if (res[0] && !res.some((e) => e.categoryId === selectedCategoryId)) {
+        setSelectedCategoryId(res[0].categoryId);
+      }
     } catch (err) {
       appToast.danger(
         'Estimate failed',
@@ -186,6 +302,32 @@ export default function RidesClient() {
       );
     } finally {
       setEstimating(false);
+    }
+  };
+
+  const handleAddWaypoint = async () => {
+    const trimmed = stopInput.trim();
+    if (trimmed.length < 3 || waypoints.length >= 3) return;
+    setAddingStop(true);
+    try {
+      const geo = await geocodeAddress(trimmed);
+      if (!geo) {
+        appToast.warning('Stop not found', 'Try a more specific street or landmark.');
+        return;
+      }
+      setWaypoints((prev) => [
+        ...prev,
+        {
+          id: `wp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          address: geo.displayName,
+          latitude: geo.latitude,
+          longitude: geo.longitude,
+        },
+      ]);
+      setStopInput('');
+      setEstimates([]);
+    } finally {
+      setAddingStop(false);
     }
   };
 
@@ -274,6 +416,10 @@ export default function RidesClient() {
       appToast.warning('Select a ride option', 'Estimate fares and select a vehicle category.');
       return;
     }
+    if (guestEnabled && (guestName.trim().length < 2 || guestPhone.trim().length < 7)) {
+      appToast.warning('Guest details required', 'Enter guest name and phone number.');
+      return;
+    }
     setRequesting(true);
     try {
       if (!idempotencyRef.current || idempotencyRef.current.categoryId !== selectedCategoryId) {
@@ -282,24 +428,51 @@ export default function RidesClient() {
           key: `ride_${crypto.randomUUID()}`,
         };
       }
-      const created = await customerApi.post<{ id?: string; tripId?: string | null }>(
-        '/rides/request',
-        {
-          categoryId: selectedCategoryId,
-          pickupAddress: pickupAddress.trim() || 'Pickup Point',
-          pickupLatitude: pickup.latitude,
-          pickupLongitude: pickup.longitude,
-          dropoffAddress: dropoffAddress.trim() || 'Dropoff Point',
-          dropoffLatitude: dropoff.latitude,
-          dropoffLongitude: dropoff.longitude,
-          paymentMethod,
-          idempotencyKey: idempotencyRef.current.key,
-        },
-      );
+      const created = await customerApi.post<{
+        id?: string;
+        tripId?: string | null;
+        request?: { id: string };
+      }>('/rides/request', {
+        categoryId: selectedCategoryId,
+        pickupAddress: pickupAddress.trim() || 'Pickup Point',
+        pickupLatitude: pickup.latitude,
+        pickupLongitude: pickup.longitude,
+        dropoffAddress: dropoffAddress.trim() || 'Dropoff Point',
+        dropoffLatitude: dropoff.latitude,
+        dropoffLongitude: dropoff.longitude,
+        paymentMethod,
+        idempotencyKey: idempotencyRef.current.key,
+        ...(waypoints.length > 0
+          ? {
+              waypoints: waypoints.map((wp, idx) => ({
+                address: wp.address,
+                latitude: wp.latitude,
+                longitude: wp.longitude,
+                sequence: idx + 1,
+              })),
+            }
+          : {}),
+        ...(scheduleEnabled && scheduledAt ? { scheduledAt } : {}),
+        ...(appliedCoupon ? { couponCode: appliedCoupon } : {}),
+        ...(guestEnabled ? { guestName: guestName.trim(), guestPhone: guestPhone.trim() } : {}),
+      });
       idempotencyRef.current = null;
       const selectedEst = estimates.find((e) => e.categoryId === selectedCategoryId);
       setEstimates([]);
-      appToast.success('Ride requested', 'Searching for a nearby mobility partner.');
+      setWaypoints([]);
+      setStopInput('');
+      setScheduleEnabled(false);
+      setSelectedSlotId(null);
+      setScheduledAt(null);
+      setGuestEnabled(false);
+      setGuestName('');
+      setGuestPhone('');
+      setCouponInput('');
+      setAppliedCoupon(null);
+      appToast.success(
+        scheduleEnabled && scheduledAt ? 'Scheduled ride booked' : 'Ride requested',
+        'Searching for a nearby mobility partner.',
+      );
       await loadRides();
       if (paymentMethod === 'online' && created?.tripId) {
         await initiateRidePayment(
@@ -313,6 +486,167 @@ export default function RidesClient() {
       setRequesting(false);
     }
   };
+
+  const handleToggleReceipt = async (tripId: string) => {
+    if (openReceiptTripId === tripId) {
+      setOpenReceiptTripId(null);
+      return;
+    }
+    if (!receiptsByTripId[tripId]) {
+      try {
+        const inv = await customerApi.get<WebInvoiceData>(`/rides/trips/${tripId}/receipt`);
+        setReceiptsByTripId((prev) => ({ ...prev, [tripId]: inv }));
+      } catch (err) {
+        appToast.danger(
+          'Unable to load receipt',
+          err instanceof Error ? err.message : 'Please try again',
+        );
+        return;
+      }
+    }
+    setOpenReceiptTripId(tripId);
+  };
+
+  const handleTipTrip = async (tripId: string, amount: number) => {
+    if (!Number.isFinite(amount) || amount <= 0) {
+      appToast.warning('Invalid tip amount', 'Enter a positive amount.');
+      return;
+    }
+    setTipBusyTripId(tripId);
+    try {
+      await customerApi.post(`/rides/trips/${tripId}/tip`, { tipAmount: amount });
+      appToast.success('Tip sent', `Added ${formatCurrency(amount, 'INR')} driver tip.`);
+      setTipInputs((prev) => ({ ...prev, [tripId]: '' }));
+      setReceiptsByTripId((prev) => {
+        const next = { ...prev };
+        delete next[tripId];
+        return next;
+      });
+      await loadRides();
+    } catch (err) {
+      appToast.danger('Tip failed', err instanceof Error ? err.message : 'Unable to add tip');
+    } finally {
+      setTipBusyTripId(null);
+    }
+  };
+
+  const handleShareTrip = async (tripId: string) => {
+    try {
+      const res = await customerApi.post<{ shareToken: string; sharePath: string }>(
+        `/rides/trips/${tripId}/share`,
+      );
+      const url = `${API_BASE}${res.sharePath}`;
+      setShareUrlsByTripId((prev) => ({ ...prev, [tripId]: url }));
+      if (typeof navigator !== 'undefined' && navigator.clipboard) {
+        await navigator.clipboard.writeText(url).catch(() => undefined);
+      }
+      appToast.success('Live share link ready', url);
+    } catch (err) {
+      appToast.danger(
+        'Share failed',
+        err instanceof Error ? err.message : 'Unable to generate share link',
+      );
+    }
+  };
+
+  const handleSubmitLostItem = async (values: WebIssueValues) => {
+    if (!lostItemTripId) return;
+    setLostItemSubmitting(true);
+    try {
+      await customerApi.post(`/rides/trips/${lostItemTripId}/lost-item`, {
+        category: values.reasons[0] ?? 'Other',
+        description:
+          values.note && values.note.length >= 5
+            ? values.note
+            : `Lost item: ${values.reasons.join(', ')}`,
+        photoUrls: values.photoUrls,
+      });
+      appToast.success('Lost item reported', 'Your driver has been notified.');
+      setLostItemTripId(null);
+    } catch (err) {
+      appToast.danger(
+        'Report failed',
+        err instanceof Error ? err.message : 'Unable to submit lost item report',
+      );
+    } finally {
+      setLostItemSubmitting(false);
+    }
+  };
+
+  const bookingStops = useMemo<WebStopPoint[]>(() => {
+    const out: WebStopPoint[] = [];
+    if (pickup) {
+      out.push({
+        id: 'pickup',
+        label: pickupAddress || 'Pickup',
+        latitude: pickup.latitude,
+        longitude: pickup.longitude,
+        sequence: 0,
+        kind: 'pickup',
+      });
+    }
+    waypoints.forEach((wp, idx) => {
+      out.push({
+        id: wp.id,
+        label: wp.address,
+        latitude: wp.latitude,
+        longitude: wp.longitude,
+        sequence: idx + 1,
+        kind: 'stop',
+      });
+    });
+    if (dropoff) {
+      out.push({
+        id: 'dropoff',
+        label: dropoffAddress || 'Destination',
+        latitude: dropoff.latitude,
+        longitude: dropoff.longitude,
+        sequence: waypoints.length + 1,
+        kind: 'dropoff',
+      });
+    }
+    return out;
+  }, [dropoff, dropoffAddress, pickup, pickupAddress, waypoints]);
+
+  const selectedEstimate = estimates.find((e) => e.categoryId === selectedCategoryId) ?? null;
+  const bookingFareRows = useMemo<WebFareRow[]>(() => {
+    if (!selectedEstimate) return [];
+    const rows: WebFareRow[] = [
+      { key: 'base', label: 'Base Fare', amount: selectedEstimate.baseFare },
+      {
+        key: 'distance',
+        label: 'Distance Fare',
+        amount: selectedEstimate.distanceFare,
+        hint: `${selectedEstimate.distanceKm.toFixed(1)} km`,
+      },
+      {
+        key: 'time',
+        label: 'Time Fare',
+        amount: selectedEstimate.timeFare,
+        hint: `~${selectedEstimate.estimatedDurationMin} min`,
+      },
+    ];
+    if ((selectedEstimate.surgeFare ?? 0) > 0 && (selectedEstimate.surgeMultiplier ?? 1) > 1) {
+      rows.push({
+        key: 'surge',
+        label: 'Peak Surge',
+        amount: selectedEstimate.surgeFare ?? 0,
+        tone: 'fee',
+        hint: `${Number(selectedEstimate.surgeMultiplier).toFixed(2)}x`,
+      });
+    }
+    if ((selectedEstimate.discountAmount ?? 0) > 0) {
+      rows.push({
+        key: 'discount',
+        label: selectedEstimate.couponCode
+          ? `Promo (${selectedEstimate.couponCode})`
+          : 'Promo Discount',
+        amount: selectedEstimate.discountAmount ?? 0,
+        tone: 'discount',
+      });
+    }
+    return rows;
+  }, [selectedEstimate]);
 
   return (
     <CustomerShell activeNav="rides">
@@ -349,6 +683,154 @@ export default function RidesClient() {
               isEstimating={estimating}
             />
 
+            <Card className="rounded-2xl border border-border bg-surface p-3">
+              <Card.Content className="space-y-4">
+                {/* Multi-stop Waypoints */}
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold text-foreground">
+                    Intermediate Stops ({waypoints.length}/3)
+                  </p>
+                  {waypoints.map((wp, idx) => (
+                    <div
+                      key={wp.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface-secondary px-3 py-2 text-xs"
+                    >
+                      <span className="truncate text-foreground">
+                        Stop {idx + 1}: {wp.address}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onPress={() => {
+                          setWaypoints((prev) => prev.filter((item) => item.id !== wp.id));
+                          setEstimates([]);
+                        }}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  ))}
+                  {waypoints.length < 3 ? (
+                    <div className="flex gap-2">
+                      <Input
+                        value={stopInput}
+                        onChange={(e) => setStopInput(e.target.value)}
+                        placeholder="Add stop address..."
+                        aria-label="Intermediate stop address"
+                        className="min-w-0 flex-1"
+                      />
+                      <AppButton
+                        size="sm"
+                        variant="secondary"
+                        isLoading={addingStop}
+                        isDisabled={stopInput.trim().length < 3}
+                        onPress={() => void handleAddWaypoint()}
+                      >
+                        Add Stop
+                      </AppButton>
+                    </div>
+                  ) : null}
+                </div>
+
+                {/* Promo Coupon */}
+                <div className="flex items-center gap-2">
+                  <Input
+                    value={couponInput}
+                    onChange={(e) => setCouponInput(e.target.value)}
+                    placeholder="Promo coupon code"
+                    aria-label="Promo coupon code"
+                    className="min-w-0 flex-1"
+                  />
+                  <AppButton
+                    size="sm"
+                    variant={appliedCoupon ? 'secondary' : 'outline'}
+                    onPress={() => {
+                      if (appliedCoupon) {
+                        setAppliedCoupon(null);
+                        setCouponInput('');
+                        if (pickup && dropoff) void handleEstimate(null);
+                      } else if (couponInput.trim().length >= 2) {
+                        const code = couponInput.trim().toUpperCase();
+                        setAppliedCoupon(code);
+                        if (pickup && dropoff) void handleEstimate(code);
+                      }
+                    }}
+                  >
+                    {appliedCoupon ? 'Clear' : 'Apply'}
+                  </AppButton>
+                </div>
+
+                {/* Schedule Ride */}
+                <div className="space-y-2">
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant={!scheduleEnabled ? 'primary' : 'outline'}
+                      className="flex-1"
+                      onPress={() => {
+                        setScheduleEnabled(false);
+                        setSelectedSlotId(null);
+                        setScheduledAt(null);
+                      }}
+                    >
+                      Ride Now
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={scheduleEnabled ? 'primary' : 'outline'}
+                      className="flex-1"
+                      onPress={() => setScheduleEnabled(true)}
+                    >
+                      Schedule Later
+                    </Button>
+                  </div>
+                  {scheduleEnabled ? (
+                    <ScheduleSlotPicker
+                      slots={scheduleSlots}
+                      value={selectedSlotId}
+                      title="Schedule Pickup Window"
+                      onChange={(slotId, slot) => {
+                        setSelectedSlotId(slotId);
+                        setScheduledAt(slot.startsAt);
+                      }}
+                    />
+                  ) : null}
+                </div>
+
+                {/* Guest Booking */}
+                <div className="space-y-2 border-t border-border pt-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-foreground">
+                      Book for Someone Else (Guest)
+                    </span>
+                    <Button
+                      size="sm"
+                      variant={guestEnabled ? 'primary' : 'outline'}
+                      onPress={() => setGuestEnabled((v) => !v)}
+                    >
+                      {guestEnabled ? 'Guest On' : 'Off'}
+                    </Button>
+                  </div>
+                  {guestEnabled ? (
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <Input
+                        value={guestName}
+                        onChange={(e) => setGuestName(e.target.value)}
+                        placeholder="Guest full name"
+                        aria-label="Guest full name"
+                      />
+                      <Input
+                        value={guestPhone}
+                        onChange={(e) => setGuestPhone(e.target.value)}
+                        placeholder="Guest phone number"
+                        aria-label="Guest phone number"
+                      />
+                    </div>
+                  ) : null}
+                </div>
+              </Card.Content>
+            </Card>
+
             {estimates.length > 0 ? (
               <Card className="rounded-2xl border border-border bg-surface p-2">
                 <Card.Header>
@@ -356,13 +838,35 @@ export default function RidesClient() {
                 </Card.Header>
                 <Card.Content className="space-y-3">
                   {estimates.map((est) => (
-                    <RideEstimateCard
-                      key={est.categoryId}
-                      estimate={est}
-                      selected={selectedCategoryId === est.categoryId}
-                      onSelect={setSelectedCategoryId}
-                    />
+                    <div key={est.categoryId} className="space-y-1">
+                      <RideEstimateCard
+                        estimate={est}
+                        selected={selectedCategoryId === est.categoryId}
+                        onSelect={setSelectedCategoryId}
+                      />
+                      {(est.surgeMultiplier ?? 1) > 1 ? (
+                        <p className="px-1 text-[11px] font-medium text-warning">
+                          Includes {Number(est.surgeMultiplier).toFixed(2)}x peak surge
+                        </p>
+                      ) : null}
+                    </div>
                   ))}
+                  {selectedEstimate ? (
+                    <PriceSummary
+                      summary={{
+                        subtotal:
+                          selectedEstimate.baseFare +
+                          selectedEstimate.distanceFare +
+                          selectedEstimate.timeFare,
+                        deliveryFee: 0,
+                        taxAmount: 0,
+                        discountAmount: selectedEstimate.discountAmount ?? 0,
+                        totalAmount: selectedEstimate.totalFare,
+                      }}
+                      currency={selectedEstimate.currency}
+                      rows={bookingFareRows}
+                    />
+                  ) : null}
                   <AppSelect
                     label="Payment Method"
                     value={paymentMethod}
@@ -394,6 +898,7 @@ export default function RidesClient() {
                 label={pickupAddress || 'Pickup'}
                 secondaryPoint={dropoff}
                 secondaryLabel={dropoffAddress || 'Destination'}
+                stops={bookingStops.length > 2 ? bookingStops : undefined}
                 compact
               />
             ) : null}
@@ -480,10 +985,41 @@ export default function RidesClient() {
                                     Rated {tripDetail.rating} ★
                                   </Chip>
                                 ) : null}
+                                {r.guestName || tripDetail?.guestName ? (
+                                  <Chip size="sm" color="accent" variant="soft">
+                                    Guest: {r.guestName ?? tripDetail?.guestName}
+                                  </Chip>
+                                ) : null}
+                                {r.scheduledAt || tripDetail?.scheduledAt ? (
+                                  <Chip size="sm" color="default" variant="soft">
+                                    Scheduled:{' '}
+                                    {new Date(
+                                      (r.scheduledAt ?? tripDetail?.scheduledAt)!,
+                                    ).toLocaleString()}
+                                  </Chip>
+                                ) : null}
+                                {Number.parseFloat(
+                                  r.surgeMultiplier ?? tripDetail?.surgeMultiplier ?? '1',
+                                ) > 1 ? (
+                                  <Chip size="sm" color="warning" variant="soft">
+                                    {Number(
+                                      r.surgeMultiplier ?? tripDetail?.surgeMultiplier,
+                                    ).toFixed(2)}
+                                    x Surge
+                                  </Chip>
+                                ) : null}
                               </div>
                               <p className="text-xs text-muted">
                                 {r.pickupAddress} → {r.dropoffAddress}
                               </p>
+                              {(r.waypoints?.length ?? tripDetail?.waypoints?.length ?? 0) > 0 ? (
+                                <p className="text-[11px] text-muted">
+                                  Stops:{' '}
+                                  {(r.waypoints ?? tripDetail?.waypoints ?? [])
+                                    .map((w) => w.address)
+                                    .join(' → ')}
+                                </p>
+                              ) : null}
                               {r.driver ? (
                                 <p className="text-xs text-foreground">
                                   Driver: {r.driver.name}
@@ -515,32 +1051,41 @@ export default function RidesClient() {
 
                           <div className="flex flex-wrap justify-end gap-2">
                             {isActive && r.tripId ? (
-                              <Button
-                                size="sm"
-                                variant="danger"
-                                onPress={async () => {
-                                  try {
-                                    await customerApi.post(
-                                      `/rides/trips/${r.tripId}/safety-event`,
-                                      {
-                                        eventType: 'sos',
-                                        notes: 'Customer triggered SOS from Rides page',
-                                      },
-                                    );
-                                    appToast.danger(
-                                      'SOS Alert Sent',
-                                      'Safety team has been alerted.',
-                                    );
-                                  } catch (err) {
-                                    appToast.danger(
-                                      'SOS failed',
-                                      err instanceof Error ? err.message : 'Unable to send SOS',
-                                    );
-                                  }
-                                }}
-                              >
-                                SOS Alert
-                              </Button>
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onPress={() => void handleShareTrip(r.tripId!)}
+                                >
+                                  Share Live Trip
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="danger"
+                                  onPress={async () => {
+                                    try {
+                                      await customerApi.post(
+                                        `/rides/trips/${r.tripId}/safety-event`,
+                                        {
+                                          eventType: 'sos',
+                                          notes: 'Customer triggered SOS from Rides page',
+                                        },
+                                      );
+                                      appToast.danger(
+                                        'SOS Alert Sent',
+                                        'Safety team has been alerted.',
+                                      );
+                                    } catch (err) {
+                                      appToast.danger(
+                                        'SOS failed',
+                                        err instanceof Error ? err.message : 'Unable to send SOS',
+                                      );
+                                    }
+                                  }}
+                                >
+                                  SOS Alert
+                                </Button>
+                              </>
                             ) : null}
 
                             {isActive ? (
@@ -583,6 +1128,25 @@ export default function RidesClient() {
                               </Button>
                             ) : null}
 
+                            {r.status === 'completed' && r.tripId ? (
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onPress={() => void handleToggleReceipt(r.tripId!)}
+                                >
+                                  {openReceiptTripId === r.tripId ? 'Hide Receipt' : 'View Receipt'}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onPress={() => setLostItemTripId(r.tripId!)}
+                                >
+                                  Lost Item
+                                </Button>
+                              </>
+                            ) : null}
+
                             {canRate && r.tripId ? (
                               <Button
                                 size="sm"
@@ -596,15 +1160,78 @@ export default function RidesClient() {
                             ) : null}
                           </div>
 
+                          {r.tripId && shareUrlsByTripId[r.tripId] ? (
+                            <p className="rounded-xl border border-border bg-surface-secondary px-3 py-2 font-mono text-[11px] text-foreground">
+                              Live Share Link: {shareUrlsByTripId[r.tripId]}
+                            </p>
+                          ) : null}
+
+                          {r.status === 'completed' &&
+                          r.tripId &&
+                          Number.parseFloat(r.tipAmount ?? tripDetail?.tipAmount ?? '0') <= 0 ? (
+                            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface-secondary p-3">
+                              <span className="text-xs font-semibold text-foreground">
+                                Tip Driver:
+                              </span>
+                              {TIP_PRESETS.map((amt) => (
+                                <Button
+                                  key={amt}
+                                  size="sm"
+                                  variant="outline"
+                                  isDisabled={tipBusyTripId === r.tripId}
+                                  onPress={() => void handleTipTrip(r.tripId!, amt)}
+                                >
+                                  ₹{amt}
+                                </Button>
+                              ))}
+                              <Input
+                                value={tipInputs[r.tripId] ?? ''}
+                                onChange={(e) =>
+                                  setTipInputs((prev) => ({ ...prev, [r.tripId!]: e.target.value }))
+                                }
+                                placeholder="Custom ₹"
+                                aria-label="Custom tip amount"
+                                className="w-24"
+                              />
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                isDisabled={
+                                  tipBusyTripId === r.tripId || !(tipInputs[r.tripId] ?? '').trim()
+                                }
+                                onPress={() =>
+                                  void handleTipTrip(
+                                    r.tripId!,
+                                    Number.parseFloat(tipInputs[r.tripId!] ?? '0'),
+                                  )
+                                }
+                              >
+                                Send Tip
+                              </Button>
+                            </div>
+                          ) : null}
+
+                          {r.tripId &&
+                          openReceiptTripId === r.tripId &&
+                          receiptsByTripId[r.tripId] ? (
+                            <InvoiceReceiptCard data={receiptsByTripId[r.tripId]!} />
+                          ) : null}
+
                           {ratingTripId && ratingTripId === r.tripId ? (
                             <StarRatingForm
                               title="Rate Your Completed Ride"
                               placeholder="How was your driver and ride experience?"
+                              tags={RIDE_REVIEW_TAGS}
                               onCancel={() => setRatingTripId(null)}
-                              onSubmit={async (rating, reviewComment) => {
+                              onSubmit={async (
+                                rating: number,
+                                reviewComment: string,
+                                extras?: WebReviewExtras,
+                              ) => {
                                 await customerApi.post(`/rides/trips/${r.tripId}/rate`, {
                                   rating,
                                   reviewComment: reviewComment || undefined,
+                                  tags: extras?.tags?.length ? extras.tags : undefined,
                                 });
                                 appToast.success('Thank you!', 'Your ride rating has been saved.');
                                 setRatingTripId(null);
@@ -622,6 +1249,17 @@ export default function RidesClient() {
           </div>
         </div>
       </div>
+
+      <IssueClaimSheet
+        open={Boolean(lostItemTripId)}
+        title="Report Lost Item"
+        reasons={LOST_ITEM_REASONS}
+        isSubmitting={lostItemSubmitting}
+        onSubmit={(values) => void handleSubmitLostItem(values)}
+        onClose={() => {
+          if (!lostItemSubmitting) setLostItemTripId(null);
+        }}
+      />
 
       <PaymentGatewayModal
         open={paymentModal.open}

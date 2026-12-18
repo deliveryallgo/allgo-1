@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  GoneException,
   Injectable,
   NotFoundException,
   Optional,
@@ -22,9 +23,12 @@ import {
   desc,
   eq,
   getDb,
+  gte,
   inArray,
   isNull,
+  lte,
   mobilityPartnerProfiles,
+  offers,
   orderBundles,
   orders,
   partnerAvailability,
@@ -38,12 +42,14 @@ import {
   rideCancellations,
   rideCategories,
   rideFares,
+  rideLostItems,
   ridePayments,
   rideQuotes,
   rideRequests,
   rideSafetyEvents,
   rideStatusHistory,
   rideTrips,
+  rideWaypoints,
   sql,
   user,
 } from '@org/database';
@@ -55,18 +61,21 @@ import {
 } from '@org/domain';
 import { calculateRoadAdjustedDistanceKm, estimateTravelMinutes } from '@org/location';
 import { getServerEnv } from '@org/env';
-import { createMockOrProviderPaymentIntent } from '@org/payments';
+import { calculateCommissionBreakdown, createMockOrProviderPaymentIntent } from '@org/payments';
 import { assertCustomerOwnership, assertPartnerOwnership } from '@org/permissions';
 import type { AuthenticatedIdentity, RideQuoteSummary, RideTripSummary } from '@org/types';
-import { toMoneyString } from '@org/utils';
+import { roundMoney, toMoneyString } from '@org/utils';
 import {
   completeRideTripSchema,
   rateRideTripSchema,
+  recordRideChargesSchema,
+  reportRideLostItemSchema,
   rideEstimateSchema,
   rideHandoffRequestSchema,
   rideHandoffRespondSchema,
   rideRequestSchema,
   startRideTripSchema,
+  tipRideTripSchema,
 } from '@org/validation';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
@@ -114,6 +123,219 @@ export function computeRideCancellationFee(status: string, estimatedFare: string
   return 0;
 }
 
+const MAX_SURGE_MULTIPLIER = 2.5;
+
+export function calculateSurgeMultiplier(
+  activeRequests: number,
+  onlinePartners: number,
+  maxCap = MAX_SURGE_MULTIPLIER,
+): number {
+  if (!Number.isFinite(activeRequests) || activeRequests <= 0) {
+    return 1;
+  }
+  const safeSupply = Math.max(1, Number.isFinite(onlinePartners) ? onlinePartners : 0);
+  const ratio = activeRequests / safeSupply;
+  if (ratio <= 1) {
+    return 1;
+  }
+  const raw = 1 + (ratio - 1) * 0.35;
+  return Math.round(Math.min(maxCap, Math.max(1, raw)) * 100) / 100;
+}
+
+function calculateMultiStopRouteMetrics(
+  pickup: { latitude: number; longitude: number },
+  dropoff: { latitude: number; longitude: number },
+  waypoints?: ReadonlyArray<{ latitude: number; longitude: number }>,
+): { distanceKm: number; durationMin: number } {
+  const ordered = [pickup, ...(waypoints ?? []), dropoff];
+  let distanceKm = 0;
+  for (let i = 0; i < ordered.length - 1; i++) {
+    const from = ordered[i]!;
+    const to = ordered[i + 1]!;
+    distanceKm += calculateRoadAdjustedDistanceKm(from, to);
+  }
+  distanceKm = Math.round(distanceKm * 100) / 100;
+  const stopBufferMin = (waypoints?.length ?? 0) * 3;
+  const durationMin = estimateTravelMinutes(distanceKm, 28) + stopBufferMin;
+  return { distanceKm, durationMin };
+}
+
+async function resolveDynamicSurgeMultiplier(
+  db: ReturnType<typeof getDb>,
+  scheduledAt?: string,
+): Promise<number> {
+  if (scheduledAt) {
+    const scheduledTime = Date.parse(scheduledAt);
+    if (Number.isFinite(scheduledTime) && scheduledTime - Date.now() > 30 * 60 * 1000) {
+      return 1;
+    }
+  }
+  try {
+    const [demandRow] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(rideRequests)
+      .where(
+        inArray(rideRequests.status, [RIDE_STATUSES.REQUESTED, RIDE_STATUSES.SEARCHING_PARTNER]),
+      )
+      .limit(1);
+    const [supplyRow] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(partnerAvailability)
+      .where(eq(partnerAvailability.isOnline, true))
+      .limit(1);
+    const activeRequests = Number(demandRow?.count ?? 0);
+    const onlinePartners = Number(supplyRow?.count ?? 0);
+    if (!Number.isFinite(activeRequests) || activeRequests <= 0) {
+      return 1;
+    }
+    return calculateSurgeMultiplier(activeRequests, onlinePartners, MAX_SURGE_MULTIPLIER);
+  } catch {
+    return 1;
+  }
+}
+
+async function resolveRidePromoOffer(
+  db: ReturnType<typeof getDb>,
+  couponCode?: string,
+): Promise<typeof offers.$inferSelect | null> {
+  const normalized = couponCode?.trim().toUpperCase();
+  if (!normalized) return null;
+  const now = new Date();
+  const [offer] = await db
+    .select()
+    .from(offers)
+    .where(
+      and(
+        eq(offers.scope, 'platform'),
+        eq(offers.code, normalized),
+        eq(offers.isActive, true),
+        lte(offers.startsAt, now),
+        gte(offers.endsAt, now),
+      ),
+    )
+    .limit(1);
+  if (!offer) {
+    throw new BadRequestException('Invalid or expired promo coupon code');
+  }
+  return offer;
+}
+
+function applySurgeAndDiscountToFare(
+  baseResult: ReturnType<typeof calculateRideFare>,
+  surgeMultiplier: number,
+  commissionPercent: number,
+  offer: typeof offers.$inferSelect | null,
+  throwOnMinOrder = false,
+) {
+  const clampedSurge = Math.min(MAX_SURGE_MULTIPLIER, Math.max(1, surgeMultiplier));
+  const surgeFare = clampedSurge > 1 ? roundMoney(baseResult.totalFare * (clampedSurge - 1)) : 0;
+  const surgedTotal = roundMoney(baseResult.totalFare + surgeFare);
+
+  let discountAmount = 0;
+  if (offer) {
+    const minOrder = offer.minOrderAmount ? Number.parseFloat(offer.minOrderAmount) : 0;
+    if (surgedTotal < minOrder) {
+      if (throwOnMinOrder) {
+        throw new BadRequestException(
+          `Minimum ride fare of ${toMoneyString(minOrder)} required for coupon ${offer.code ?? ''}`,
+        );
+      }
+    } else {
+      const discountVal = Number.parseFloat(offer.discountValue) || 0;
+      discountAmount =
+        offer.discountType === 'percentage'
+          ? roundMoney(Math.min(surgedTotal, surgedTotal * (discountVal / 100)))
+          : roundMoney(Math.min(surgedTotal, discountVal));
+    }
+  }
+
+  const totalFare = roundMoney(Math.max(0, surgedTotal - discountAmount));
+  const breakdown = calculateCommissionBreakdown(totalFare, commissionPercent);
+
+  return {
+    ...baseResult,
+    surgeMultiplier: clampedSurge,
+    surgeFare,
+    discountAmount,
+    couponCode: discountAmount > 0 && offer?.code ? offer.code : null,
+    totalFare,
+    platformCommission: breakdown.platformCommission,
+    partnerEarnings: breakdown.netPayableAmount,
+  };
+}
+
+async function safeSelectWaypoints(db: ReturnType<typeof getDb>, rideRequestId: string) {
+  try {
+    const query = db.select().from(rideWaypoints);
+    if (!query || typeof query.where !== 'function') return [];
+    const whereRes = query.where(eq(rideWaypoints.rideRequestId, rideRequestId));
+    if (!whereRes || typeof whereRes.orderBy !== 'function') return [];
+    const rows = await whereRes.orderBy(asc(rideWaypoints.sequence));
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return [];
+  }
+}
+
+async function safeSelectRideFare(db: ReturnType<typeof getDb>, tripId: string) {
+  try {
+    const query = db.select().from(rideFares);
+    if (!query || typeof query.where !== 'function') return null;
+    const whereRes = query.where(eq(rideFares.rideTripId, tripId));
+    if (!whereRes || typeof whereRes.limit !== 'function') return null;
+    const rows = await whereRes.limit(1);
+    return Array.isArray(rows) ? (rows[0] ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function safeSelectLostItems(db: ReturnType<typeof getDb>, tripId: string) {
+  try {
+    const query = db.select().from(rideLostItems);
+    if (!query || typeof query.where !== 'function') return [];
+    const whereRes = query.where(eq(rideLostItems.tripId, tripId));
+    if (!whereRes || typeof whereRes.orderBy !== 'function') return [];
+    const rows = await whereRes.orderBy(desc(rideLostItems.createdAt));
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return [];
+  }
+}
+
+export interface RideInvoiceReceiptData {
+  invoiceNumber: string;
+  orderNumber: string;
+  issuedAt: string;
+  sellerName: string;
+  gstin: string;
+  rows: Array<{
+    key: string;
+    label: string;
+    amount: number;
+    tone?: 'discount' | 'fee' | 'tax' | 'total';
+    hint?: string;
+  }>;
+  totalAmount: number;
+  currency: string;
+  tripId: string;
+  paymentMethod: string;
+  paymentStatus: string;
+  breakdown: {
+    baseFare: number;
+    distanceFare: number;
+    timeFare: number;
+    surgeMultiplier: number;
+    surgeFare: number;
+    waitTimeMinutes: number;
+    waitTimeFee: number;
+    tollFee: number;
+    discountAmount: number;
+    tipAmount: number;
+    totalAmount: number;
+  };
+}
+
 const cancelRideSchema = z.object({
   reason: z.string().min(2).max(300),
 });
@@ -132,19 +354,21 @@ export class RidesService {
 
   async estimateFares(body: z.infer<typeof rideEstimateSchema>) {
     const db = getDb();
-    const categories = await db
-      .select()
-      .from(rideCategories)
-      .where(eq(rideCategories.isActive, true));
+    const [categories, surgeMultiplier, offer] = await Promise.all([
+      db.select().from(rideCategories).where(eq(rideCategories.isActive, true)),
+      resolveDynamicSurgeMultiplier(db, body.scheduledAt),
+      resolveRidePromoOffer(db, body.couponCode),
+    ]);
 
-    const distanceKm = calculateRoadAdjustedDistanceKm(
+    const { distanceKm, durationMin } = calculateMultiStopRouteMetrics(
       { latitude: body.pickupLatitude, longitude: body.pickupLongitude },
       { latitude: body.dropoffLatitude, longitude: body.dropoffLongitude },
+      body.waypoints,
     );
-    const durationMin = estimateTravelMinutes(distanceKm, 28);
 
-    return categories.map((cat) =>
-      calculateRideFare(
+    return categories.map((cat) => {
+      const commissionPct = Number.parseFloat(cat.platformCommissionPercent);
+      const baseFare = calculateRideFare(
         {
           categoryId: cat.id,
           categoryName: cat.name,
@@ -153,37 +377,46 @@ export class RidesService {
           perKmRate: Number.parseFloat(cat.perKmRate),
           perMinuteRate: Number.parseFloat(cat.perMinuteRate),
           minimumFare: Number.parseFloat(cat.minimumFare),
-          platformCommissionPercent: Number.parseFloat(cat.platformCommissionPercent),
+          platformCommissionPercent: commissionPct,
           waitingChargePerMinute: Number.parseFloat(cat.waitingChargePerMinute),
           currency: cat.currency,
         },
         distanceKm,
         durationMin,
-      ),
-    );
+      );
+      return applySurgeAndDiscountToFare(baseFare, surgeMultiplier, commissionPct, offer, false);
+    });
   }
 
   async createQuotes(
     identity: AuthenticatedIdentity,
-
     body: z.infer<typeof rideEstimateSchema>,
-  ): Promise<RideQuoteSummary[]> {
+  ): Promise<
+    Array<
+      RideQuoteSummary & {
+        surgeMultiplier: number;
+        discountAmount: string;
+      }
+    >
+  > {
     const db = getDb();
-    const categories = await db
-      .select()
-      .from(rideCategories)
-      .where(eq(rideCategories.isActive, true));
+    const [categories, surgeMultiplier, offer] = await Promise.all([
+      db.select().from(rideCategories).where(eq(rideCategories.isActive, true)),
+      resolveDynamicSurgeMultiplier(db, body.scheduledAt),
+      resolveRidePromoOffer(db, body.couponCode),
+    ]);
 
-    const distanceKm = calculateRoadAdjustedDistanceKm(
+    const { distanceKm, durationMin } = calculateMultiStopRouteMetrics(
       { latitude: body.pickupLatitude, longitude: body.pickupLongitude },
       { latitude: body.dropoffLatitude, longitude: body.dropoffLongitude },
+      body.waypoints,
     );
-    const durationMin = estimateTravelMinutes(distanceKm, 28);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
     return Promise.all(
       categories.map(async (cat) => {
-        const fare = calculateRideFare(
+        const commissionPct = Number.parseFloat(cat.platformCommissionPercent);
+        const baseFare = calculateRideFare(
           {
             categoryId: cat.id,
             categoryName: cat.name,
@@ -192,12 +425,19 @@ export class RidesService {
             perKmRate: Number.parseFloat(cat.perKmRate),
             perMinuteRate: Number.parseFloat(cat.perMinuteRate),
             minimumFare: Number.parseFloat(cat.minimumFare),
-            platformCommissionPercent: Number.parseFloat(cat.platformCommissionPercent),
+            platformCommissionPercent: commissionPct,
             waitingChargePerMinute: Number.parseFloat(cat.waitingChargePerMinute),
             currency: cat.currency,
           },
           distanceKm,
           durationMin,
+        );
+        const fare = applySurgeAndDiscountToFare(
+          baseFare,
+          surgeMultiplier,
+          commissionPct,
+          offer,
+          false,
         );
 
         const [inserted] = await db
@@ -208,6 +448,7 @@ export class RidesService {
             distanceKm,
             estimatedDurationMin: durationMin,
             totalFare: toMoneyString(fare.totalFare),
+            surgeMultiplier: toMoneyString(fare.surgeMultiplier),
             expiresAt,
           })
           .returning();
@@ -220,6 +461,8 @@ export class RidesService {
           distanceKm,
           estimatedDurationMin: durationMin,
           totalFare: inserted.totalFare,
+          surgeMultiplier: fare.surgeMultiplier,
+          discountAmount: toMoneyString(fare.discountAmount),
           currency: fare.currency,
           expiresAt: inserted.expiresAt.toISOString(),
         };
@@ -227,16 +470,23 @@ export class RidesService {
     );
   }
 
-  async requestRide(
-    identity: AuthenticatedIdentity,
-
-    body: z.infer<typeof rideRequestSchema>,
-  ) {
+  async requestRide(identity: AuthenticatedIdentity, body: z.infer<typeof rideRequestSchema>) {
     if (!identity.customerProfile) {
       throw new BadRequestException('Complete customer onboarding first');
     }
     const customerId = identity.customerProfile.id;
     const db = getDb();
+
+    let scheduledAtDate: Date | null = null;
+    if (body.scheduledAt) {
+      scheduledAtDate = new Date(body.scheduledAt);
+      if (Number.isNaN(scheduledAtDate.getTime())) {
+        throw new BadRequestException('Invalid scheduledAt timestamp');
+      }
+      if (scheduledAtDate.getTime() < Date.now() - 60_000) {
+        throw new BadRequestException('Scheduled ride time must be in the future');
+      }
+    }
 
     const scopedKey = `${customerId}:${body.idempotencyKey}`;
     const [existing] = await db
@@ -276,12 +526,18 @@ export class RidesService {
       throw new NotFoundException('Ride category not found');
     }
 
-    const distanceKm = calculateRoadAdjustedDistanceKm(
+    const [surgeMultiplier, offer] = await Promise.all([
+      resolveDynamicSurgeMultiplier(db, body.scheduledAt),
+      resolveRidePromoOffer(db, body.couponCode),
+    ]);
+
+    const { distanceKm, durationMin } = calculateMultiStopRouteMetrics(
       { latitude: body.pickupLatitude, longitude: body.pickupLongitude },
       { latitude: body.dropoffLatitude, longitude: body.dropoffLongitude },
+      body.waypoints,
     );
-    const durationMin = estimateTravelMinutes(distanceKm, 28);
-    const fare = calculateRideFare(
+    const commissionPct = Number.parseFloat(category.platformCommissionPercent);
+    const baseFare = calculateRideFare(
       {
         categoryId: category.id,
         categoryName: category.name,
@@ -290,13 +546,14 @@ export class RidesService {
         perKmRate: Number.parseFloat(category.perKmRate),
         perMinuteRate: Number.parseFloat(category.perMinuteRate),
         minimumFare: Number.parseFloat(category.minimumFare),
-        platformCommissionPercent: Number.parseFloat(category.platformCommissionPercent),
+        platformCommissionPercent: commissionPct,
       },
       distanceKm,
       durationMin,
     );
+    const fare = applySurgeAndDiscountToFare(baseFare, surgeMultiplier, commissionPct, offer, true);
 
-    const { request, isDuplicate } = await db.transaction(async (tx) => {
+    const { request, waypoints, isDuplicate } = await db.transaction(async (tx) => {
       await lockEntityInTx(tx, `ride_request:customer:${customerId}`);
 
       const [txExisting] = await tx
@@ -308,7 +565,7 @@ export class RidesService {
         .limit(1);
 
       if (txExisting) {
-        return { request: txExisting, isDuplicate: true };
+        return { request: txExisting, waypoints: [], isDuplicate: true };
       }
 
       const [txActive] = await tx
@@ -341,12 +598,31 @@ export class RidesService {
           estimatedDistanceKm: distanceKm,
           estimatedDurationMin: durationMin,
           estimatedFare: toMoneyString(fare.totalFare),
+          surgeMultiplier: toMoneyString(fare.surgeMultiplier),
+          scheduledAt: scheduledAtDate,
+          couponCode: offer?.code ?? null,
+          discountAmount: toMoneyString(fare.discountAmount),
+          guestName: body.guestName ?? null,
+          guestPhone: body.guestPhone ?? null,
           paymentMethod: body.paymentMethod,
           status: RIDE_STATUSES.SEARCHING_PARTNER,
         })
         .returning();
 
-      return { request: inserted, isDuplicate: false };
+      let insertedWaypoints: Array<typeof rideWaypoints.$inferSelect> = [];
+      if (body.waypoints && body.waypoints.length > 0) {
+        const waypointValues = body.waypoints.map((wp, idx) => ({
+          rideRequestId: inserted.id,
+          sequence: wp.sequence ?? idx + 1,
+          address: wp.address,
+          latitude: wp.latitude,
+          longitude: wp.longitude,
+        }));
+        const res = await tx.insert(rideWaypoints).values(waypointValues).returning?.();
+        insertedWaypoints = Array.isArray(res) ? res : [];
+      }
+
+      return { request: inserted, waypoints: insertedWaypoints, isDuplicate: false };
     });
 
     if (isDuplicate) {
@@ -386,7 +662,7 @@ export class RidesService {
       },
     });
 
-    return { request, fareEstimate: fare };
+    return { request, fareEstimate: fare, waypoints };
   }
 
   async requestRideHandoff(
@@ -804,6 +1080,8 @@ export class RidesService {
         .where(eq(customerProfiles.id, trip.customerId))
         .limit(1);
 
+      const waypoints = await safeSelectWaypoints(db, trip.rideRequestId);
+
       activeTrip = {
         id: trip.id,
         rideRequestId: trip.rideRequestId,
@@ -820,6 +1098,20 @@ export class RidesService {
         estimatedDistanceKm: reqRow?.estimatedDistanceKm ?? 0,
         estimatedDurationMin: reqRow?.estimatedDurationMin ?? 0,
         estimatedFare: reqRow?.estimatedFare ?? '0.00',
+        surgeMultiplier: reqRow?.surgeMultiplier ?? '1.00',
+        scheduledAt: reqRow?.scheduledAt ? reqRow.scheduledAt.toISOString() : null,
+        guestName: reqRow?.guestName ?? null,
+        guestPhone: reqRow?.guestPhone ?? null,
+        waitTimeMinutes: trip.waitTimeMinutes ?? 0,
+        tollFee: trip.tollFee ?? '0.00',
+        waypoints: waypoints.map((wp) => ({
+          id: wp.id,
+          sequence: wp.sequence,
+          address: wp.address,
+          latitude: wp.latitude,
+          longitude: wp.longitude,
+          arrivedAt: wp.arrivedAt ? wp.arrivedAt.toISOString() : null,
+        })),
         paymentMethod: reqRow?.paymentMethod ?? 'cash',
         passenger: cust ? { name: cust.fullName, phone: cust.phone ?? null } : null,
       };
@@ -875,12 +1167,28 @@ export class RidesService {
     if (!rideCap) {
       return [];
     }
-    return db
+    const rows = await db
       .select()
       .from(rideRequests)
       .where(eq(rideRequests.status, RIDE_STATUSES.SEARCHING_PARTNER))
       .orderBy(desc(rideRequests.createdAt))
       .limit(20);
+
+    return Promise.all(
+      rows.map(async (row) => {
+        const waypoints = await safeSelectWaypoints(db, row.id);
+        return Object.assign({}, row, {
+          guestPhone: undefined,
+          waypoints: waypoints.map((wp) => ({
+            id: wp.id,
+            sequence: wp.sequence,
+            address: wp.address,
+            latitude: wp.latitude,
+            longitude: wp.longitude,
+          })),
+        });
+      }),
+    );
   }
 
   async acceptRideRequest(identity: AuthenticatedIdentity, requestId: string) {
@@ -1243,13 +1551,22 @@ export class RidesService {
       ? Math.max(1, Math.round((Date.now() - trip.startedAt.getTime()) / 60000))
       : (body?.actualDurationMin ?? reqRow.estimatedDurationMin);
 
-    const waitingMinutes = body?.waitingMinutes ?? 0;
+    const waitingMinutes = body?.waitingMinutes ?? trip.waitTimeMinutes ?? 0;
     const waitingFare =
       Math.round(
         Math.max(0, waitingMinutes) * Number.parseFloat(category.waitingChargePerMinute) * 100,
       ) / 100;
+    const tollFee = roundMoney(
+      Math.max(0, body?.tollFee ?? (Number.parseFloat(trip.tollFee ?? '0') || 0)),
+    );
+    const surgeMultiplier = Math.min(
+      MAX_SURGE_MULTIPLIER,
+      Math.max(1, Number.parseFloat(reqRow.surgeMultiplier ?? '1.00') || 1),
+    );
+    const rawDiscount = Math.max(0, Number.parseFloat(reqRow.discountAmount ?? '0.00') || 0);
+    const commissionPct = Number.parseFloat(category.platformCommissionPercent);
 
-    const fare = calculateRideFare(
+    const baseFareResult = calculateRideFare(
       {
         categoryId: category.id,
         categoryName: category.name,
@@ -1258,7 +1575,7 @@ export class RidesService {
         perKmRate: Number.parseFloat(category.perKmRate),
         perMinuteRate: Number.parseFloat(category.perMinuteRate),
         minimumFare: Number.parseFloat(category.minimumFare),
-        platformCommissionPercent: Number.parseFloat(category.platformCommissionPercent),
+        platformCommissionPercent: commissionPct,
         waitingChargePerMinute: Number.parseFloat(category.waitingChargePerMinute),
         currency: category.currency,
       },
@@ -1266,6 +1583,25 @@ export class RidesService {
       actualDurationMin,
       waitingMinutes,
     );
+
+    const surgeFare =
+      surgeMultiplier > 1 ? roundMoney(baseFareResult.totalFare * (surgeMultiplier - 1)) : 0;
+    const grossBeforeDiscount = roundMoney(baseFareResult.totalFare + surgeFare + tollFee);
+    const discountAmount = roundMoney(Math.min(grossBeforeDiscount, rawDiscount));
+    const finalTotalFare = roundMoney(Math.max(0, grossBeforeDiscount - discountAmount));
+    const commissionBreakdown = calculateCommissionBreakdown(finalTotalFare, commissionPct);
+
+    const fare = {
+      ...baseFareResult,
+      surgeMultiplier,
+      surgeFare,
+      waitingFare,
+      tollFee,
+      discountAmount,
+      totalFare: finalTotalFare,
+      platformCommission: commissionBreakdown.platformCommission,
+      partnerEarnings: commissionBreakdown.netPayableAmount,
+    };
 
     return db
       .transaction(async (tx) => {
@@ -1276,6 +1612,8 @@ export class RidesService {
             completedAt: new Date(),
             actualDistanceKm,
             actualDurationMin,
+            waitTimeMinutes: Math.round(Math.max(0, waitingMinutes)),
+            tollFee: toMoneyString(tollFee),
             finalFare: toMoneyString(fare.totalFare),
           })
           .where(and(eq(rideTrips.id, trip.id), eq(rideTrips.status, RIDE_STATUSES.IN_PROGRESS)))
@@ -1303,6 +1641,13 @@ export class RidesService {
           distanceFare: toMoneyString(fare.distanceFare),
           timeFare: toMoneyString(fare.timeFare),
           waitingFare: toMoneyString(waitingFare),
+          surgeMultiplier: toMoneyString(surgeMultiplier),
+          surgeFare: toMoneyString(surgeFare),
+          waitTimeMinutes: Math.round(Math.max(0, waitingMinutes)),
+          waitTimeFee: toMoneyString(waitingFare),
+          tollFee: toMoneyString(tollFee),
+          discountAmount: toMoneyString(discountAmount),
+          tipAmount: '0.00',
           platformCommission: toMoneyString(fare.platformCommission),
           partnerEarnings: toMoneyString(fare.partnerEarnings),
           totalFare: toMoneyString(fare.totalFare),
@@ -2014,7 +2359,13 @@ export class RidesService {
       }
     }
 
-    return {
+    const [waypoints, fareRow, lostItems] = await Promise.all([
+      safeSelectWaypoints(db, trip.rideRequestId),
+      safeSelectRideFare(db, trip.id),
+      safeSelectLostItems(db, trip.id),
+    ]);
+
+    const summary: RideTripSummary & Record<string, unknown> = {
       id: trip.id,
       rideRequestId: trip.rideRequestId,
       customerId: trip.customerId,
@@ -2033,8 +2384,29 @@ export class RidesService {
       currency: trip.currency,
       rating: trip.rating ?? null,
       reviewComment: trip.reviewComment ?? null,
+      feedbackTags: trip.feedbackTags ?? [],
+      surgeMultiplier: reqRow?.surgeMultiplier ?? fareRow?.surgeMultiplier ?? '1.00',
+      scheduledAt: reqRow?.scheduledAt ? reqRow.scheduledAt.toISOString() : null,
+      couponCode: reqRow?.couponCode ?? null,
+      discountAmount: reqRow?.discountAmount ?? fareRow?.discountAmount ?? '0.00',
+      guestName: reqRow?.guestName ?? null,
+      waitTimeMinutes: fareRow?.waitTimeMinutes ?? trip.waitTimeMinutes ?? 0,
+      waitTimeFee: fareRow?.waitTimeFee ?? fareRow?.waitingFare ?? '0.00',
+      tollFee: fareRow?.tollFee ?? trip.tollFee ?? '0.00',
+      tipAmount: fareRow?.tipAmount ?? trip.tipAmount ?? '0.00',
+      shareToken: isTerminal ? null : (trip.shareToken ?? null),
+      waypoints: waypoints.map((wp) => ({
+        id: wp.id,
+        sequence: wp.sequence,
+        address: wp.address,
+        latitude: wp.latitude,
+        longitude: wp.longitude,
+        arrivedAt: wp.arrivedAt ? wp.arrivedAt.toISOString() : null,
+      })),
+      lostItems,
       createdAt: trip.createdAt.toISOString(),
     };
+    return summary;
   }
 
   async rateTrip(
@@ -2059,6 +2431,7 @@ export class RidesService {
     }
 
     const normalizedComment = body.reviewComment ?? null;
+    const normalizedTags = body.tags ?? [];
     if (trip.rating !== null && trip.rating !== undefined) {
       if (trip.rating === body.rating && (trip.reviewComment ?? null) === normalizedComment) {
         return { ...trip, alreadyRated: true };
@@ -2074,6 +2447,7 @@ export class RidesService {
         .set({
           rating: body.rating,
           reviewComment: normalizedComment,
+          feedbackTags: normalizedTags,
         })
         .where(
           and(
@@ -2101,12 +2475,16 @@ export class RidesService {
       }
 
       if (updated.partnerId) {
+        const feedbackCombined =
+          normalizedTags.length > 0
+            ? [normalizedComment, `[${normalizedTags.join(', ')}]`].filter(Boolean).join(' ')
+            : normalizedComment;
         await tx.insert(partnerRatings).values({
           partnerId: updated.partnerId,
           sourceType: 'ride',
           sourceId: updated.id,
           rating: body.rating,
-          feedback: normalizedComment,
+          feedback: feedbackCombined,
         });
 
         const [agg] = await tx
@@ -2222,6 +2600,8 @@ export class RidesService {
           .orderBy(desc(rideSafetyEvents.createdAt))
       : [];
 
+    const waypoints = await safeSelectWaypoints(db, request.id);
+
     return {
       id: trip?.id ?? request.id,
       rideRequestId: request.id,
@@ -2247,6 +2627,14 @@ export class RidesService {
       driver,
       partner: driver,
       safetyEvents,
+      waypoints: waypoints.map((wp) => ({
+        id: wp.id,
+        sequence: wp.sequence,
+        address: wp.address,
+        latitude: wp.latitude,
+        longitude: wp.longitude,
+        arrivedAt: wp.arrivedAt ? wp.arrivedAt.toISOString() : null,
+      })),
     };
   }
 
@@ -2315,13 +2703,683 @@ export class RidesService {
           }
         }
 
+        const waypoints = await safeSelectWaypoints(db, reqRow.id);
+
         return Object.assign({}, reqRow, {
           tripId: trip?.id ?? null,
           startPin: trip?.startPin ?? null,
           finalFare: trip?.finalFare ?? null,
+          tipAmount: trip?.tipAmount ?? '0.00',
+          shareToken: trip?.shareToken ?? null,
+          waypoints: waypoints.map((wp) => ({
+            id: wp.id,
+            sequence: wp.sequence,
+            address: wp.address,
+            latitude: wp.latitude,
+            longitude: wp.longitude,
+          })),
           driver,
         });
       }),
     );
+  }
+
+  async createOrGetShareLink(identity: AuthenticatedIdentity, tripId: string) {
+    const db = getDb();
+    const [trip] = await db.select().from(rideTrips).where(eq(rideTrips.id, tripId)).limit(1);
+    if (!trip) {
+      throw new NotFoundException('Trip not found');
+    }
+    assertCustomerOwnership(identity, trip.customerId);
+
+    const isActiveTrip = ACTIVE_PARTNER_TRIP_STATUSES.includes(
+      trip.status as (typeof ACTIVE_PARTNER_TRIP_STATUSES)[number],
+    );
+    if (!isActiveTrip) {
+      throw new BadRequestException('Share links are only available for active rides');
+    }
+
+    let shareToken = trip.shareToken;
+    if (!shareToken) {
+      shareToken = randomBytes(16).toString('hex');
+      await db.update(rideTrips).set({ shareToken }).where(eq(rideTrips.id, trip.id));
+    }
+
+    return {
+      tripId: trip.id,
+      shareToken,
+      sharePath: `/api/rides/share/${shareToken}`,
+    };
+  }
+
+  async getShareTripByToken(shareToken: string) {
+    const trimmed = shareToken.trim();
+    if (!trimmed) {
+      throw new NotFoundException('Shared trip not found');
+    }
+    const db = getDb();
+    const [trip] = await db
+      .select()
+      .from(rideTrips)
+      .where(eq(rideTrips.shareToken, trimmed))
+      .limit(1);
+    if (!trip) {
+      throw new NotFoundException('Shared trip not found');
+    }
+
+    const isActiveTrip = ACTIVE_PARTNER_TRIP_STATUSES.includes(
+      trip.status as (typeof ACTIVE_PARTNER_TRIP_STATUSES)[number],
+    );
+    if (!isActiveTrip) {
+      throw new GoneException('This shared trip link has expired because the trip has ended');
+    }
+
+    const [reqRow] = await db
+      .select({
+        estimatedDistanceKm: rideRequests.estimatedDistanceKm,
+        estimatedDurationMin: rideRequests.estimatedDurationMin,
+        pickupLatitude: rideRequests.pickupLatitude,
+        pickupLongitude: rideRequests.pickupLongitude,
+        dropoffLatitude: rideRequests.dropoffLatitude,
+        dropoffLongitude: rideRequests.dropoffLongitude,
+      })
+      .from(rideRequests)
+      .where(eq(rideRequests.id, trip.rideRequestId))
+      .limit(1);
+
+    let driverFirstName: string | null = null;
+    let driverLocation: { latitude: number; longitude: number } | null = null;
+    let vehicle: {
+      vehicleType: string;
+      make: string;
+      model: string;
+      color: string | null;
+      registrationNumber: string;
+    } | null = null;
+
+    if (trip.partnerId) {
+      const [[profile], [vehicleRow]] = await Promise.all([
+        db
+          .select({
+            fullName: mobilityPartnerProfiles.fullName,
+            latitude: partnerAvailability.currentLatitude,
+            longitude: partnerAvailability.currentLongitude,
+          })
+          .from(mobilityPartnerProfiles)
+          .leftJoin(
+            partnerAvailability,
+            eq(partnerAvailability.partnerId, mobilityPartnerProfiles.id),
+          )
+          .where(eq(mobilityPartnerProfiles.id, trip.partnerId))
+          .limit(1),
+        db
+          .select({
+            vehicleType: partnerVehicles.vehicleType,
+            make: partnerVehicles.make,
+            model: partnerVehicles.model,
+            color: partnerVehicles.color,
+            registrationNumber: partnerVehicles.registrationNumber,
+          })
+          .from(partnerVehicles)
+          .where(eq(partnerVehicles.partnerId, trip.partnerId))
+          .limit(1),
+      ]);
+
+      if (profile) {
+        driverFirstName = profile.fullName.trim().split(/\s+/)[0] || null;
+        if (
+          profile.latitude !== null &&
+          profile.latitude !== undefined &&
+          profile.longitude !== null &&
+          profile.longitude !== undefined
+        ) {
+          driverLocation = { latitude: profile.latitude, longitude: profile.longitude };
+        }
+      }
+      if (vehicleRow) {
+        vehicle = {
+          vehicleType: vehicleRow.vehicleType,
+          make: vehicleRow.make,
+          model: vehicleRow.model,
+          color: vehicleRow.color ?? null,
+          registrationNumber: vehicleRow.registrationNumber,
+        };
+      }
+    }
+
+    let etaMinutes: number | null = reqRow?.estimatedDurationMin ?? null;
+    if (driverLocation && reqRow) {
+      const target =
+        trip.status === RIDE_STATUSES.IN_PROGRESS
+          ? { latitude: reqRow.dropoffLatitude, longitude: reqRow.dropoffLongitude }
+          : { latitude: reqRow.pickupLatitude, longitude: reqRow.pickupLongitude };
+      const remainingKm = calculateRoadAdjustedDistanceKm(driverLocation, target);
+      etaMinutes = estimateTravelMinutes(remainingKm, 28);
+    }
+
+    return {
+      tripId: trip.id,
+      status: trip.status,
+      startedAt: trip.startedAt ? trip.startedAt.toISOString() : null,
+      etaMinutes,
+      estimatedDistanceKm: reqRow?.estimatedDistanceKm ?? null,
+      driverFirstName,
+      vehicle,
+      driverLocation,
+    };
+  }
+
+  async recordTripCharges(
+    identity: AuthenticatedIdentity,
+    tripId: string,
+    body: z.infer<typeof recordRideChargesSchema>,
+  ) {
+    if (!identity.mobilityPartner) {
+      throw new BadRequestException('Partner profile required');
+    }
+    const db = getDb();
+    const [trip] = await db.select().from(rideTrips).where(eq(rideTrips.id, tripId)).limit(1);
+    if (!trip || !trip.partnerId) {
+      throw new NotFoundException('Trip not found');
+    }
+    assertPartnerOwnership(identity, trip.partnerId);
+
+    if (
+      trip.status !== RIDE_STATUSES.PARTNER_ARRIVED &&
+      trip.status !== RIDE_STATUSES.IN_PROGRESS
+    ) {
+      throw new BadRequestException(
+        'Wait time and toll charges can only be recorded while arrived or in progress',
+      );
+    }
+
+    const patch: Partial<typeof rideTrips.$inferInsert> = {};
+    if (body.waitingMinutes !== undefined) {
+      patch.waitTimeMinutes = body.waitingMinutes;
+    }
+    if (body.tollFee !== undefined) {
+      patch.tollFee = toMoneyString(body.tollFee);
+    }
+    if (Object.keys(patch).length === 0) {
+      return trip;
+    }
+
+    const [updated] = await db
+      .update(rideTrips)
+      .set(patch)
+      .where(eq(rideTrips.id, trip.id))
+      .returning();
+    return updated ?? trip;
+  }
+
+  async tipTrip(
+    identity: AuthenticatedIdentity,
+    tripId: string,
+    body: z.infer<typeof tipRideTripSchema>,
+  ) {
+    if (!identity.customerProfile) {
+      throw new BadRequestException('Complete customer onboarding first');
+    }
+    const db = getDb();
+    const tipAmount = roundMoney(body.tipAmount);
+
+    const txResult = await db.transaction(async (tx) => {
+      await lockEntityInTx(tx, `ride_tip:${tripId}`);
+
+      const [trip] = await tx.select().from(rideTrips).where(eq(rideTrips.id, tripId)).limit(1);
+      if (!trip) {
+        throw new NotFoundException('Trip not found');
+      }
+      assertCustomerOwnership(identity, trip.customerId);
+      if (trip.status !== RIDE_STATUSES.COMPLETED) {
+        throw new BadRequestException('Tips can only be added to completed rides');
+      }
+
+      const [fare] = await tx
+        .select()
+        .from(rideFares)
+        .where(eq(rideFares.rideTripId, trip.id))
+        .limit(1);
+
+      const existingTip = Number.parseFloat(fare?.tipAmount ?? trip.tipAmount ?? '0') || 0;
+      if (existingTip > 0) {
+        if (toMoneyString(existingTip) === toMoneyString(tipAmount)) {
+          return {
+            tripId: trip.id,
+            partnerId: trip.partnerId,
+            currency: trip.currency,
+            tipAmount: toMoneyString(existingTip),
+            totalFare: fare?.totalFare ?? trip.finalFare ?? '0.00',
+            alreadyTipped: true,
+            needsOnlineCheckout: false,
+            tipPaymentId: null as string | null,
+          };
+        }
+        throw new ConflictException('A tip has already been recorded for this trip');
+      }
+
+      const prevFinalFare = Number.parseFloat(fare?.totalFare ?? trip.finalFare ?? '0') || 0;
+      const newTotalFare = roundMoney(prevFinalFare + tipAmount);
+
+      await tx
+        .update(rideTrips)
+        .set({
+          tipAmount: toMoneyString(tipAmount),
+          finalFare: toMoneyString(newTotalFare),
+        })
+        .where(eq(rideTrips.id, trip.id));
+
+      if (fare) {
+        const prevPartnerEarnings = Number.parseFloat(fare.partnerEarnings) || 0;
+        await tx
+          .update(rideFares)
+          .set({
+            tipAmount: toMoneyString(tipAmount),
+            totalFare: toMoneyString(newTotalFare),
+            partnerEarnings: toMoneyString(prevPartnerEarnings + tipAmount),
+          })
+          .where(eq(rideFares.id, fare.id));
+      }
+
+      const [payment] = await tx
+        .select()
+        .from(ridePayments)
+        .where(eq(ridePayments.rideTripId, trip.id))
+        .orderBy(asc(ridePayments.createdAt))
+        .limit(1);
+
+      let needsOnlineCheckout = false;
+      let tipPaymentId: string | null = null;
+      let tipCaptured = false;
+
+      if (payment?.paymentMethod === 'wallet') {
+        if (!this.walletService) {
+          throw new BadRequestException('Wallet service is unavailable');
+        }
+        const [cust] = await tx
+          .select({ userId: customerProfiles.userId })
+          .from(customerProfiles)
+          .where(eq(customerProfiles.id, trip.customerId))
+          .limit(1);
+        if (!cust) {
+          throw new NotFoundException('Customer profile not found');
+        }
+        const ledgerEntry = await this.walletService.debitUser(
+          {
+            userId: cust.userId,
+            amountPaise: Math.round(tipAmount * 100),
+            idempotencyKey: `ride-trip-tip-wallet:${trip.id}`,
+            description: `Driver tip for ride ${trip.id}`,
+            referenceType: 'ride_trip_tip',
+            referenceId: trip.id,
+          },
+          tx as never,
+        );
+        const [insertedTipPay] = await tx
+          .insert(ridePayments)
+          .values({
+            rideTripId: trip.id,
+            paymentMethod: 'wallet',
+            amount: toMoneyString(tipAmount),
+            status: PAYMENT_STATUSES.CAPTURED,
+            providerTransactionId: ledgerEntry.id,
+          })
+          .returning();
+        tipPaymentId = insertedTipPay?.id ?? null;
+        tipCaptured = true;
+      } else if (payment?.paymentMethod === 'online') {
+        if (payment.status === PAYMENT_STATUSES.PENDING) {
+          const prevPayAmount = Number.parseFloat(payment.amount) || 0;
+          await tx
+            .update(ridePayments)
+            .set({ amount: toMoneyString(prevPayAmount + tipAmount) })
+            .where(eq(ridePayments.id, payment.id));
+        } else {
+          const [insertedTipPay] = await tx
+            .insert(ridePayments)
+            .values({
+              rideTripId: trip.id,
+              paymentMethod: 'online',
+              amount: toMoneyString(tipAmount),
+              status: PAYMENT_STATUSES.PENDING,
+            })
+            .returning();
+          tipPaymentId = insertedTipPay?.id ?? null;
+          needsOnlineCheckout = true;
+        }
+      } else if (payment?.paymentMethod === 'cash') {
+        if (payment.status === PAYMENT_STATUSES.PENDING) {
+          const prevPayAmount = Number.parseFloat(payment.amount) || 0;
+          await tx
+            .update(ridePayments)
+            .set({ amount: toMoneyString(prevPayAmount + tipAmount) })
+            .where(eq(ridePayments.id, payment.id));
+        } else if (payment.status === PAYMENT_STATUSES.CAPTURED) {
+          tipCaptured = true;
+        }
+      }
+
+      if (tipCaptured && trip.partnerId) {
+        const [existingEarning] = await tx
+          .select()
+          .from(partnerEarnings)
+          .where(and(eq(partnerEarnings.sourceType, 'ride'), eq(partnerEarnings.sourceId, trip.id)))
+          .limit(1);
+        if (existingEarning) {
+          await tx
+            .update(partnerEarnings)
+            .set({
+              grossAmount: toMoneyString(
+                (Number.parseFloat(existingEarning.grossAmount) || 0) + tipAmount,
+              ),
+              netAmount: toMoneyString(
+                (Number.parseFloat(existingEarning.netAmount) || 0) + tipAmount,
+              ),
+            })
+            .where(eq(partnerEarnings.id, existingEarning.id));
+        } else {
+          await tx.insert(partnerEarnings).values({
+            partnerId: trip.partnerId,
+            sourceType: 'bonus',
+            sourceId: trip.id,
+            grossAmount: toMoneyString(tipAmount),
+            platformCommission: '0.00',
+            netAmount: toMoneyString(tipAmount),
+            currency: trip.currency,
+          });
+        }
+      }
+
+      return {
+        tripId: trip.id,
+        partnerId: trip.partnerId,
+        currency: trip.currency,
+        tipAmount: toMoneyString(tipAmount),
+        totalFare: toMoneyString(newTotalFare),
+        alreadyTipped: false,
+        needsOnlineCheckout,
+        tipPaymentId,
+      };
+    });
+
+    let checkout: Awaited<ReturnType<typeof createMockOrProviderPaymentIntent>> | null = null;
+    if (txResult.needsOnlineCheckout && txResult.tipPaymentId) {
+      const env = getServerEnv();
+      checkout = await createMockOrProviderPaymentIntent(
+        env.PAYMENT_PROVIDER as 'mock' | 'stripe' | 'razorpay',
+        {
+          referenceId: txResult.tripId,
+          amount: tipAmount,
+          currency: txResult.currency ?? 'INR',
+          idempotencyKey: `ride-trip-tip:${txResult.tripId}:1`,
+          customerUserId: identity.userId,
+          metadata: {
+            rideTripId: txResult.tripId,
+            type: 'ride_tip',
+          },
+        },
+      );
+      await db
+        .update(ridePayments)
+        .set({
+          providerTransactionId: checkout.providerTransactionId,
+          status:
+            checkout.status === 'captured' ? PAYMENT_STATUSES.CAPTURED : PAYMENT_STATUSES.PENDING,
+        })
+        .where(eq(ridePayments.id, txResult.tipPaymentId));
+
+      if (checkout.status === 'captured' && txResult.partnerId) {
+        const [existingEarning] = await db
+          .select()
+          .from(partnerEarnings)
+          .where(
+            and(
+              eq(partnerEarnings.sourceType, 'ride'),
+              eq(partnerEarnings.sourceId, txResult.tripId),
+            ),
+          )
+          .limit(1);
+        if (existingEarning) {
+          await db
+            .update(partnerEarnings)
+            .set({
+              grossAmount: toMoneyString(
+                (Number.parseFloat(existingEarning.grossAmount) || 0) + tipAmount,
+              ),
+              netAmount: toMoneyString(
+                (Number.parseFloat(existingEarning.netAmount) || 0) + tipAmount,
+              ),
+            })
+            .where(eq(partnerEarnings.id, existingEarning.id));
+        }
+      }
+    }
+
+    if (!txResult.alreadyTipped && txResult.partnerId) {
+      try {
+        const [partner] = await db
+          .select({ userId: mobilityPartnerProfiles.userId })
+          .from(mobilityPartnerProfiles)
+          .where(eq(mobilityPartnerProfiles.id, txResult.partnerId))
+          .limit(1);
+        if (partner) {
+          await this.realtime.notifyUser({
+            userId: partner.userId,
+            appId: APP_IDS.DRIVER,
+            eventType: 'ride.tip_received',
+            title: 'You received a tip!',
+            body: `Passenger tipped ${txResult.currency} ${txResult.tipAmount} for your ride.`,
+            payload: { tripId: txResult.tripId, tipAmount: txResult.tipAmount },
+          });
+        }
+      } catch {
+        // Non-fatal notification failure
+      }
+    }
+
+    return {
+      tripId: txResult.tripId,
+      tipAmount: txResult.tipAmount,
+      totalFare: txResult.totalFare,
+      alreadyTipped: txResult.alreadyTipped,
+      checkout,
+    };
+  }
+
+  async getTripReceipt(
+    identity: AuthenticatedIdentity,
+    tripId: string,
+  ): Promise<RideInvoiceReceiptData> {
+    const db = getDb();
+    const [trip] = await db.select().from(rideTrips).where(eq(rideTrips.id, tripId)).limit(1);
+    if (!trip) {
+      throw new NotFoundException('Trip not found');
+    }
+    assertCustomerOwnership(identity, trip.customerId);
+
+    if (trip.status !== RIDE_STATUSES.COMPLETED) {
+      throw new BadRequestException('Receipt is only available for completed rides');
+    }
+
+    const [[reqRow], [fareRow], [payment], partnerRows] = await Promise.all([
+      db.select().from(rideRequests).where(eq(rideRequests.id, trip.rideRequestId)).limit(1),
+      db.select().from(rideFares).where(eq(rideFares.rideTripId, trip.id)).limit(1),
+      db
+        .select()
+        .from(ridePayments)
+        .where(eq(ridePayments.rideTripId, trip.id))
+        .orderBy(asc(ridePayments.createdAt))
+        .limit(1),
+      trip.partnerId
+        ? db
+            .select({ fullName: mobilityPartnerProfiles.fullName })
+            .from(mobilityPartnerProfiles)
+            .where(eq(mobilityPartnerProfiles.id, trip.partnerId))
+            .limit(1)
+        : Promise.resolve([]),
+    ]);
+
+    const partnerName = partnerRows[0]?.fullName ?? null;
+    const baseFare = roundMoney(Number.parseFloat(fareRow?.baseFare ?? '0') || 0);
+    const distanceFare = roundMoney(Number.parseFloat(fareRow?.distanceFare ?? '0') || 0);
+    const timeFare = roundMoney(Number.parseFloat(fareRow?.timeFare ?? '0') || 0);
+    const surgeMultiplier =
+      Number.parseFloat(fareRow?.surgeMultiplier ?? reqRow?.surgeMultiplier ?? '1.00') || 1;
+    const surgeFare = roundMoney(Number.parseFloat(fareRow?.surgeFare ?? '0') || 0);
+    const waitTimeMinutes = fareRow?.waitTimeMinutes ?? trip.waitTimeMinutes ?? 0;
+    const waitTimeFee = roundMoney(
+      Number.parseFloat(fareRow?.waitTimeFee ?? fareRow?.waitingFare ?? '0') || 0,
+    );
+    const tollFee = roundMoney(Number.parseFloat(fareRow?.tollFee ?? trip.tollFee ?? '0') || 0);
+    const discountAmount = roundMoney(
+      Number.parseFloat(fareRow?.discountAmount ?? reqRow?.discountAmount ?? '0') || 0,
+    );
+    const tipAmount = roundMoney(
+      Number.parseFloat(fareRow?.tipAmount ?? trip.tipAmount ?? '0') || 0,
+    );
+    const totalAmount = roundMoney(
+      Number.parseFloat(fareRow?.totalFare ?? trip.finalFare ?? reqRow?.estimatedFare ?? '0') || 0,
+    );
+
+    const distanceKm = trip.actualDistanceKm ?? reqRow?.estimatedDistanceKm ?? 0;
+    const durationMin = trip.actualDurationMin ?? reqRow?.estimatedDurationMin ?? 0;
+
+    const rows: RideInvoiceReceiptData['rows'] = [
+      { key: 'base', label: 'Base Fare', amount: baseFare },
+      {
+        key: 'distance',
+        label: 'Distance Fare',
+        amount: distanceFare,
+        hint: `${distanceKm.toFixed(1)} km`,
+      },
+      {
+        key: 'time',
+        label: 'Ride Time Fare',
+        amount: timeFare,
+        hint: `${durationMin} min`,
+      },
+    ];
+
+    if (surgeFare > 0 || surgeMultiplier > 1) {
+      rows.push({
+        key: 'surge',
+        label: 'Peak Surge Pricing',
+        amount: surgeFare,
+        tone: 'fee',
+        hint: `${surgeMultiplier.toFixed(2)}x`,
+      });
+    }
+    if (waitTimeFee > 0) {
+      rows.push({
+        key: 'wait_time',
+        label: 'Wait Time Fee',
+        amount: waitTimeFee,
+        tone: 'fee',
+        hint: `${waitTimeMinutes} min`,
+      });
+    }
+    if (tollFee > 0) {
+      rows.push({
+        key: 'toll',
+        label: 'Toll Charges',
+        amount: tollFee,
+        tone: 'fee',
+      });
+    }
+    if (discountAmount > 0) {
+      rows.push({
+        key: 'discount',
+        label: reqRow?.couponCode ? `Promo (${reqRow.couponCode})` : 'Promo Discount',
+        amount: discountAmount,
+        tone: 'discount',
+      });
+    }
+    if (tipAmount > 0) {
+      rows.push({
+        key: 'tip',
+        label: 'Driver Tip',
+        amount: tipAmount,
+        tone: 'fee',
+      });
+    }
+
+    return {
+      invoiceNumber: `RIDE-${trip.id.slice(0, 8).toUpperCase()}`,
+      orderNumber: trip.id.slice(0, 8).toUpperCase(),
+      issuedAt: (trip.completedAt ?? trip.createdAt).toISOString(),
+      sellerName: partnerName ? `AllGo Mobility · ${partnerName}` : 'AllGo Mobility',
+      gstin: '29AABCA1234F1Z5',
+      rows,
+      totalAmount,
+      currency: trip.currency,
+      tripId: trip.id,
+      paymentMethod: payment?.paymentMethod ?? reqRow?.paymentMethod ?? 'cash',
+      paymentStatus: payment?.status ?? 'pending',
+      breakdown: {
+        baseFare,
+        distanceFare,
+        timeFare,
+        surgeMultiplier,
+        surgeFare,
+        waitTimeMinutes,
+        waitTimeFee,
+        tollFee,
+        discountAmount,
+        tipAmount,
+        totalAmount,
+      },
+    };
+  }
+
+  async reportLostItem(
+    identity: AuthenticatedIdentity,
+    tripId: string,
+    body: z.infer<typeof reportRideLostItemSchema>,
+  ) {
+    if (!identity.customerProfile) {
+      throw new BadRequestException('Complete customer onboarding first');
+    }
+    const db = getDb();
+    const [trip] = await db.select().from(rideTrips).where(eq(rideTrips.id, tripId)).limit(1);
+    if (!trip) {
+      throw new NotFoundException('Trip not found');
+    }
+    assertCustomerOwnership(identity, trip.customerId);
+
+    const [claim] = await db
+      .insert(rideLostItems)
+      .values({
+        tripId: trip.id,
+        customerId: trip.customerId,
+        category: body.category,
+        description: body.description,
+        photoUrls: body.photoUrls ?? [],
+        status: 'reported',
+      })
+      .returning();
+
+    if (trip.partnerId) {
+      try {
+        const [partner] = await db
+          .select({ userId: mobilityPartnerProfiles.userId })
+          .from(mobilityPartnerProfiles)
+          .where(eq(mobilityPartnerProfiles.id, trip.partnerId))
+          .limit(1);
+        if (partner) {
+          await this.realtime.notifyUser({
+            userId: partner.userId,
+            appId: APP_IDS.DRIVER,
+            eventType: 'ride.lost_item_reported',
+            title: 'Lost Item Reported',
+            body: `Passenger reported a lost item (${body.category}) from a recent ride.`,
+            payload: { tripId: trip.id, claimId: claim.id, category: body.category },
+          });
+        }
+      } catch {
+        // Non-fatal notification failure
+      }
+    }
+
+    return claim;
   }
 }

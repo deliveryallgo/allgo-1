@@ -4,16 +4,19 @@ import type { AuthenticatedIdentity, RideQuoteSummary, RideTripSummary } from '@
 import {
   completeRideTripSchema,
   rateRideTripSchema,
+  recordRideChargesSchema,
+  reportRideLostItemSchema,
   rideEstimateSchema,
   rideHandoffRequestSchema,
   rideHandoffRespondSchema,
   rideRequestSchema,
   startRideTripSchema,
+  tipRideTripSchema,
 } from '@org/validation';
 import { z } from 'zod';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
-import { RidesService } from './rides.service';
+import { type RideInvoiceReceiptData, RidesService } from './rides.service';
 
 const safetyEventSchema = z.object({
   eventType: z.enum(['sos', 'route_deviation', 'support_alert']),
@@ -43,6 +46,12 @@ export class RidesController {
   @Get('categories')
   async listCategories() {
     return this.service.listCategories();
+  }
+
+  @Get('share/:shareToken')
+  @ApiOperation({ summary: 'Public sanitized live trip tracking via share token' })
+  async getSharedTrip(@Param('shareToken') shareToken: string) {
+    return this.service.getShareTripByToken(shareToken);
   }
 
   @Post('estimate')
@@ -241,6 +250,67 @@ export class RidesController {
     body: z.infer<typeof safetyEventSchema>,
   ) {
     return this.service.reportSafetyEvent(identity, tripId, body);
+  }
+
+  @Post('trips/:tripId/charges')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async recordTripCharges(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
+    @Body(new ZodValidationPipe(recordRideChargesSchema))
+    body: z.infer<typeof recordRideChargesSchema>,
+  ) {
+    return this.service.recordTripCharges(identity, tripId, body);
+  }
+
+  @Post('trips/:tripId/share')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async createShareLink(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
+  ) {
+    return this.service.createOrGetShareLink(identity, tripId);
+  }
+
+  @Post('trips/:tripId/tip')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async tipTrip(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
+    @Body(new ZodValidationPipe(tipRideTripSchema))
+    body: z.infer<typeof tipRideTripSchema>,
+  ) {
+    return this.service.tipTrip(identity, tripId, body);
+  }
+
+  @Get('trips/:tripId/receipt')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async getTripReceipt(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
+  ): Promise<RideInvoiceReceiptData> {
+    return this.service.getTripReceipt(identity, tripId);
+  }
+
+  @Post('trips/:tripId/lost-item')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async reportLostItem(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
+    @Body(new ZodValidationPipe(reportRideLostItemSchema))
+    body: z.infer<typeof reportRideLostItemSchema>,
+  ) {
+    return this.service.reportLostItem(identity, tripId, body);
   }
 
   @Get('requests/:requestId')

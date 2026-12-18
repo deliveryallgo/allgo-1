@@ -29,15 +29,19 @@ import {
 import { Button, Card, Chip, Input, PressableFeedback } from 'heroui-native';
 import { useThemeColor } from 'heroui-native/hooks';
 import type { FareEstimateResult, RideTripSummary } from '@org/types';
+import type { SharedFareRow, SharedScheduleSlot, SharedStopPoint } from '@org/app-core';
 import {
   AppEmptyState,
   BottomSheet,
   DriverInfoCard,
+  MapPreview,
   type MobilePaymentCheckoutPayload,
   type MobilePaymentGatewayProvider,
   type MobilePaymentGatewayStatus,
   PaymentGatewaySheet,
+  PriceSummary,
   RidePitStopCard,
+  ScheduleSlotPicker,
   SosButton,
   TripStatusCard,
   detectCurrentLocation,
@@ -57,6 +61,42 @@ interface RideCategory {
   vehicleType: string;
   baseFare?: string | number;
   minimumFare?: string | number;
+}
+
+type ProFareEstimate = FareEstimateResult & {
+  surgeMultiplier?: number;
+  surgeFare?: number;
+  discountAmount?: number;
+  couponCode?: string | null;
+};
+
+interface RideWaypointDraft {
+  id: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+}
+
+function buildUpcomingRideSlots(): SharedScheduleSlot[] {
+  const slots: SharedScheduleSlot[] = [];
+  const now = new Date();
+  const baseHour = new Date(now);
+  baseHour.setMinutes(0, 0, 0);
+  for (let offsetHours = 1; offsetHours <= 18; offsetHours += 1) {
+    const start = new Date(baseHour.getTime() + offsetHours * 3600_000);
+    const end = new Date(start.getTime() + 1800_000);
+    const h = start.getHours();
+    if (h < 6 || h > 23) continue;
+    const label = start.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    slots.push({
+      id: `slot-${start.toISOString()}`,
+      label,
+      startsAt: start.toISOString(),
+      endsAt: end.toISOString(),
+      isAvailable: true,
+    });
+  }
+  return slots;
 }
 
 function formatRideStatusLabel(status: string): string {
@@ -241,7 +281,19 @@ export default function CustomerRidesScreen() {
   }, [paramPaymentMethod]);
   const [pitStopEnabled, setPitStopEnabled] = useState(false);
   const [pitStopNote, setPitStopNote] = useState('');
-  const [fareEstimates, setFareEstimates] = useState<FareEstimateResult[]>([]);
+  const [waypoints, setWaypoints] = useState<RideWaypointDraft[]>([]);
+  const [waypointInput, setWaypointInput] = useState('');
+  const [waypointSuggestions, setWaypointSuggestions] = useState<CustomerGeocodedLocation[]>([]);
+  const [scheduleEnabled, setScheduleEnabled] = useState(false);
+  const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
+  const [scheduledAt, setScheduledAt] = useState<string | null>(null);
+  const [guestEnabled, setGuestEnabled] = useState(false);
+  const [guestName, setGuestName] = useState('');
+  const [guestPhone, setGuestPhone] = useState('');
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
+  const scheduleSlots = useMemo(() => buildUpcomingRideSlots(), []);
+  const [fareEstimates, setFareEstimates] = useState<ProFareEstimate[]>([]);
   const [estimating, setEstimating] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -435,6 +487,29 @@ export default function CustomerRidesScreen() {
     };
   }, [dropoffAddress, dropoffCoords]);
 
+  useEffect(() => {
+    const trimmed = waypointInput.trim();
+    if (trimmed.length < 3) {
+      setWaypointSuggestions([]);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      void (async () => {
+        try {
+          const items = await searchCustomerAddresses(trimmed);
+          if (active) setWaypointSuggestions(items.slice(0, 4));
+        } catch {
+          if (active) setWaypointSuggestions([]);
+        }
+      })();
+    }, 350);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [waypointInput]);
+
   const recentDestinations = useMemo(() => {
     const savedTexts = new Set(
       savedAddresses.map((addr) => `${addr.addressLine1}, ${addr.city}`.trim().toLowerCase()),
@@ -547,13 +622,25 @@ export default function CustomerRidesScreen() {
           return;
         }
 
-        const estimates = await mobileCustomerApi.request<FareEstimateResult[]>('/rides/estimate', {
+        const estimates = await mobileCustomerApi.request<ProFareEstimate[]>('/rides/estimate', {
           method: 'POST',
           body: JSON.stringify({
             pickupLatitude: resolvedPickup.lat,
             pickupLongitude: resolvedPickup.lng,
             dropoffLatitude: resolvedDropoff.lat,
             dropoffLongitude: resolvedDropoff.lng,
+            ...(waypoints.length > 0
+              ? {
+                  waypoints: waypoints.map((wp, idx) => ({
+                    address: wp.address,
+                    latitude: wp.latitude,
+                    longitude: wp.longitude,
+                    sequence: idx + 1,
+                  })),
+                }
+              : {}),
+            ...(scheduleEnabled && scheduledAt ? { scheduledAt } : {}),
+            ...(appliedCoupon ? { couponCode: appliedCoupon } : {}),
           }),
         });
         setFareEstimates(Array.isArray(estimates) ? estimates : []);
@@ -569,7 +656,16 @@ export default function CustomerRidesScreen() {
         setEstimating(false);
       }
     },
-    [dropoffAddress, dropoffCoords, resolveEndpoints, showToast],
+    [
+      appliedCoupon,
+      dropoffAddress,
+      dropoffCoords,
+      resolveEndpoints,
+      scheduleEnabled,
+      scheduledAt,
+      showToast,
+      waypoints,
+    ],
   );
 
   useEffect(() => {
@@ -585,7 +681,18 @@ export default function CustomerRidesScreen() {
       void fetchEstimate(true);
     }, 600);
     return () => clearTimeout(timer);
-  }, [dropoffAddress, dropoffCoords, fetchEstimate, gpsPickup, pickupAddress, pickupCoords]);
+  }, [
+    appliedCoupon,
+    dropoffAddress,
+    dropoffCoords,
+    fetchEstimate,
+    gpsPickup,
+    pickupAddress,
+    pickupCoords,
+    scheduleEnabled,
+    scheduledAt,
+    waypoints,
+  ]);
 
   const handleBookRide = async () => {
     if (!selectedCategoryId || dropoffAddress.trim().length < 3) {
@@ -619,18 +726,39 @@ export default function CustomerRidesScreen() {
       }
 
       const estimates = await mobileCustomerApi
-        .request<FareEstimateResult[]>('/rides/estimate', {
+        .request<ProFareEstimate[]>('/rides/estimate', {
           method: 'POST',
           body: JSON.stringify({
             pickupLatitude: resolvedPickup.lat,
             pickupLongitude: resolvedPickup.lng,
             dropoffLatitude: resolvedDropoff.lat,
             dropoffLongitude: resolvedDropoff.lng,
+            ...(waypoints.length > 0
+              ? {
+                  waypoints: waypoints.map((wp, idx) => ({
+                    address: wp.address,
+                    latitude: wp.latitude,
+                    longitude: wp.longitude,
+                    sequence: idx + 1,
+                  })),
+                }
+              : {}),
+            ...(scheduleEnabled && scheduledAt ? { scheduledAt } : {}),
+            ...(appliedCoupon ? { couponCode: appliedCoupon } : {}),
           }),
         })
         .catch(() => []);
       if (Array.isArray(estimates) && estimates.length > 0) {
         setFareEstimates(estimates);
+      }
+
+      if (guestEnabled && (guestName.trim().length < 2 || guestPhone.trim().length < 7)) {
+        showToast({
+          title: 'Guest details required',
+          description: 'Enter guest name and phone number, or turn off Guest Ride.',
+          tone: 'warning',
+        });
+        return;
       }
 
       const idempotencyKey = bookingKeyRef.current;
@@ -673,11 +801,24 @@ export default function CustomerRidesScreen() {
             dropoffLongitude: resolvedDropoff.lng,
             paymentMethod,
             idempotencyKey,
+            ...(waypoints.length > 0
+              ? {
+                  waypoints: waypoints.map((wp, idx) => ({
+                    address: wp.address,
+                    latitude: wp.latitude,
+                    longitude: wp.longitude,
+                    sequence: idx + 1,
+                  })),
+                }
+              : {}),
+            ...(scheduleEnabled && scheduledAt ? { scheduledAt } : {}),
+            ...(appliedCoupon ? { couponCode: appliedCoupon } : {}),
+            ...(guestEnabled ? { guestName: guestName.trim(), guestPhone: guestPhone.trim() } : {}),
           }),
         });
         createdTripId = res?.tripId ?? null;
         showToast({
-          title: 'Ride requested',
+          title: scheduleEnabled && scheduledAt ? 'Scheduled ride booked' : 'Ride requested',
           description: `Searching for a nearby ${mobileAppName} partner.`,
           tone: 'success',
         });
@@ -688,6 +829,16 @@ export default function CustomerRidesScreen() {
       setFareEstimates([]);
       setPitStopEnabled(false);
       setPitStopNote('');
+      setWaypoints([]);
+      setWaypointInput('');
+      setScheduleEnabled(false);
+      setSelectedSlotId(null);
+      setScheduledAt(null);
+      setGuestEnabled(false);
+      setGuestName('');
+      setGuestPhone('');
+      setCouponInput('');
+      setAppliedCoupon(null);
       await loadData();
       if (paymentMethod === 'online' && createdTripId) {
         await initiateRidePayment(createdTripId);
@@ -764,6 +915,81 @@ export default function CustomerRidesScreen() {
     fareEstimates.find((e) => e.categoryId === selectedCategoryId) ?? fareEstimates[0] ?? null;
   const selectedTierMeta = selectedCategory ? getVehicleTierMeta(selectedCategory) : null;
   const paymentLabel = PAYMENT_OPTIONS.find((opt) => opt.value === paymentMethod)?.label ?? 'Cash';
+
+  const resolvedMapPickup = pickupCoords ?? gpsPickup;
+  const mapStops = useMemo<SharedStopPoint[]>(() => {
+    const out: SharedStopPoint[] = [];
+    if (resolvedMapPickup) {
+      out.push({
+        id: 'pickup',
+        label: pickupAddress || 'Pickup',
+        latitude: resolvedMapPickup.lat,
+        longitude: resolvedMapPickup.lng,
+        sequence: 0,
+        kind: 'pickup',
+      });
+    }
+    waypoints.forEach((wp, idx) => {
+      out.push({
+        id: wp.id,
+        label: wp.address,
+        latitude: wp.latitude,
+        longitude: wp.longitude,
+        sequence: idx + 1,
+        kind: 'stop',
+      });
+    });
+    if (dropoffCoords) {
+      out.push({
+        id: 'dropoff',
+        label: dropoffAddress || 'Destination',
+        latitude: dropoffCoords.lat,
+        longitude: dropoffCoords.lng,
+        sequence: waypoints.length + 1,
+        kind: 'dropoff',
+      });
+    }
+    return out;
+  }, [dropoffAddress, dropoffCoords, pickupAddress, resolvedMapPickup, waypoints]);
+
+  const fareSummaryRows = useMemo<SharedFareRow[]>(() => {
+    if (!selectedEstimate) return [];
+    const rows: SharedFareRow[] = [
+      { key: 'base', label: 'Base Fare', amount: selectedEstimate.baseFare },
+      {
+        key: 'distance',
+        label: 'Distance Fare',
+        amount: selectedEstimate.distanceFare,
+        hint: `${selectedEstimate.distanceKm.toFixed(1)} km`,
+      },
+      {
+        key: 'time',
+        label: 'Time Fare',
+        amount: selectedEstimate.timeFare,
+        hint: `~${selectedEstimate.estimatedDurationMin} min`,
+      },
+    ];
+    if ((selectedEstimate.surgeFare ?? 0) > 0 && (selectedEstimate.surgeMultiplier ?? 1) > 1) {
+      rows.push({
+        key: 'surge',
+        label: 'Peak Surge',
+        amount: selectedEstimate.surgeFare ?? 0,
+        tone: 'fee',
+        hint: `${Number(selectedEstimate.surgeMultiplier).toFixed(2)}x`,
+      });
+    }
+    if ((selectedEstimate.discountAmount ?? 0) > 0) {
+      rows.push({
+        key: 'discount',
+        label: selectedEstimate.couponCode
+          ? `Promo (${selectedEstimate.couponCode})`
+          : 'Promo Discount',
+        amount: selectedEstimate.discountAmount ?? 0,
+        tone: 'discount',
+      });
+    }
+    return rows;
+  }, [selectedEstimate]);
 
   return (
     <View className="flex-1 bg-background">
@@ -1029,7 +1255,93 @@ export default function CustomerRidesScreen() {
                     </View>
                   </ScrollView>
                 ) : null}
+
+                {!deliveryJobId ? (
+                  <View className="mt-1 gap-2 border-t border-separator pt-2.5">
+                    <View className="flex-row items-center justify-between">
+                      <Text className="text-[10px] font-bold tracking-wider text-muted uppercase">
+                        Intermediate Stops ({waypoints.length}/3)
+                      </Text>
+                    </View>
+                    {waypoints.map((wp, idx) => (
+                      <View
+                        key={wp.id}
+                        className="flex-row items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3 py-2"
+                      >
+                        <Text
+                          className="flex-1 text-xs font-medium text-foreground"
+                          numberOfLines={1}
+                        >
+                          Stop {idx + 1}: {wp.address}
+                        </Text>
+                        <PressableFeedback
+                          onPress={() =>
+                            setWaypoints((prev) => prev.filter((item) => item.id !== wp.id))
+                          }
+                          accessibilityRole="button"
+                          accessibilityLabel={`Remove stop ${idx + 1}`}
+                        >
+                          <Text className="text-xs font-bold text-danger">Remove</Text>
+                        </PressableFeedback>
+                      </View>
+                    ))}
+                    {waypoints.length < 3 ? (
+                      <>
+                        <Input
+                          value={waypointInput}
+                          onChangeText={setWaypointInput}
+                          placeholder="Add an intermediate stop (up to 3)"
+                        />
+                        {waypointSuggestions.length > 0 ? (
+                          <View className="overflow-hidden rounded-2xl border border-border bg-surface">
+                            {waypointSuggestions.map((item) => (
+                              <PressableFeedback
+                                key={`wp-sug-${item.id}`}
+                                onPress={() => {
+                                  setWaypoints((prev) => [
+                                    ...prev,
+                                    {
+                                      id: `wp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                                      address: item.displayName,
+                                      latitude: item.latitude,
+                                      longitude: item.longitude,
+                                    },
+                                  ]);
+                                  setWaypointInput('');
+                                  setWaypointSuggestions([]);
+                                }}
+                                className="border-b border-separator px-3 py-2"
+                              >
+                                <Text
+                                  className="text-xs font-medium text-foreground"
+                                  numberOfLines={2}
+                                >
+                                  + {item.displayName}
+                                </Text>
+                              </PressableFeedback>
+                            ))}
+                          </View>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </View>
+                ) : null}
               </View>
+
+              {resolvedMapPickup ? (
+                <MapPreview
+                  point={{ latitude: resolvedMapPickup.lat, longitude: resolvedMapPickup.lng }}
+                  label={pickupAddress || 'Pickup'}
+                  secondaryPoint={
+                    dropoffCoords
+                      ? { latitude: dropoffCoords.lat, longitude: dropoffCoords.lng }
+                      : null
+                  }
+                  secondaryLabel={dropoffAddress || 'Destination'}
+                  stops={mapStops.length > 2 ? mapStops : undefined}
+                  compact
+                />
+              ) : null}
 
               {/* Vehicle Tier Cards */}
               {categories.length > 0 ? (
@@ -1112,9 +1424,16 @@ export default function CustomerRidesScreen() {
 
                           <View className="items-end gap-1">
                             {est ? (
-                              <Text className="text-base font-extrabold text-accent">
-                                ₹{est.totalFare}
-                              </Text>
+                              <View className="items-end">
+                                <Text className="text-base font-extrabold text-accent">
+                                  ₹{est.totalFare}
+                                </Text>
+                                {(est.surgeMultiplier ?? 1) > 1 ? (
+                                  <Text className="text-[10px] font-bold text-warning">
+                                    {Number(est.surgeMultiplier).toFixed(2)}x Peak
+                                  </Text>
+                                ) : null}
+                              </View>
                             ) : estimating ? (
                               <ActivityIndicator size="small" />
                             ) : cat.minimumFare || cat.baseFare ? (
@@ -1161,6 +1480,120 @@ export default function CustomerRidesScreen() {
                 pitStopNote={pitStopNote}
                 onChangeNote={setPitStopNote}
               />
+
+              {!deliveryJobId ? (
+                <View className="gap-3">
+                  {/* Promo Coupon */}
+                  <View className="flex-row items-center gap-2 rounded-2xl border border-border bg-background p-2.5">
+                    <Input
+                      value={couponInput}
+                      onChangeText={setCouponInput}
+                      placeholder="Promo coupon code"
+                      className="flex-1"
+                    />
+                    <Button
+                      size="sm"
+                      variant={appliedCoupon ? 'secondary' : 'primary'}
+                      onPress={() => {
+                        if (appliedCoupon) {
+                          setAppliedCoupon(null);
+                          setCouponInput('');
+                        } else if (couponInput.trim().length >= 2) {
+                          setAppliedCoupon(couponInput.trim().toUpperCase());
+                        }
+                      }}
+                    >
+                      <Button.Label>{appliedCoupon ? 'Clear' : 'Apply'}</Button.Label>
+                    </Button>
+                  </View>
+
+                  {/* Schedule Ride Toggle + Picker */}
+                  <View className="gap-2">
+                    <View className="flex-row gap-2">
+                      <Button
+                        size="sm"
+                        variant={!scheduleEnabled ? 'primary' : 'secondary'}
+                        className="flex-1 rounded-full"
+                        onPress={() => {
+                          setScheduleEnabled(false);
+                          setSelectedSlotId(null);
+                          setScheduledAt(null);
+                        }}
+                      >
+                        <Button.Label>Ride Now</Button.Label>
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant={scheduleEnabled ? 'primary' : 'secondary'}
+                        className="flex-1 rounded-full"
+                        onPress={() => setScheduleEnabled(true)}
+                      >
+                        <Button.Label>Schedule Later</Button.Label>
+                      </Button>
+                    </View>
+                    {scheduleEnabled ? (
+                      <ScheduleSlotPicker
+                        slots={scheduleSlots}
+                        value={selectedSlotId}
+                        title="Schedule Pickup Time"
+                        onChange={(slotId, slot) => {
+                          setSelectedSlotId(slotId);
+                          setScheduledAt(slot.startsAt);
+                        }}
+                      />
+                    ) : null}
+                  </View>
+
+                  {/* Guest Booking */}
+                  <View className="gap-2 rounded-2xl border border-border bg-background p-3">
+                    <View className="flex-row items-center justify-between">
+                      <Text className="text-xs font-bold text-foreground">
+                        Book for Someone Else (Guest)
+                      </Text>
+                      <Button
+                        size="sm"
+                        variant={guestEnabled ? 'primary' : 'secondary'}
+                        className="rounded-full"
+                        onPress={() => setGuestEnabled((v) => !v)}
+                      >
+                        <Button.Label>{guestEnabled ? 'On' : 'Off'}</Button.Label>
+                      </Button>
+                    </View>
+                    {guestEnabled ? (
+                      <View className="gap-2">
+                        <Input
+                          value={guestName}
+                          onChangeText={setGuestName}
+                          placeholder="Guest full name"
+                        />
+                        <Input
+                          value={guestPhone}
+                          onChangeText={setGuestPhone}
+                          keyboardType="phone-pad"
+                          placeholder="Guest phone number"
+                        />
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
+
+              {selectedEstimate ? (
+                <PriceSummary
+                  summary={{
+                    subtotal:
+                      selectedEstimate.baseFare +
+                      selectedEstimate.distanceFare +
+                      selectedEstimate.timeFare,
+                    deliveryFee: 0,
+                    taxAmount: 0,
+                    discountAmount: selectedEstimate.discountAmount ?? 0,
+                    totalAmount: selectedEstimate.totalFare,
+                  }}
+                  currency={selectedEstimate.currency}
+                  rows={fareSummaryRows}
+                />
+              ) : null}
 
               {!selectedEstimate ? (
                 <View className="flex-row gap-2">

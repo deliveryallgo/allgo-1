@@ -4,6 +4,7 @@ import {
   doublePrecision,
   index,
   integer,
+  jsonb,
   pgTable,
   text,
   timestamp,
@@ -70,6 +71,16 @@ export const rideRequests = pgTable(
     estimatedDistanceKm: doublePrecision('estimated_distance_km').notNull(),
     estimatedDurationMin: integer('estimated_duration_min').notNull(),
     estimatedFare: decimal('estimated_fare', { precision: 12, scale: 2 }).notNull(),
+    surgeMultiplier: decimal('surge_multiplier', { precision: 4, scale: 2 })
+      .notNull()
+      .default('1.00'),
+    scheduledAt: timestamp('scheduled_at'),
+    couponCode: text('coupon_code'),
+    discountAmount: decimal('discount_amount', { precision: 12, scale: 2 })
+      .notNull()
+      .default('0.00'),
+    guestName: text('guest_name'),
+    guestPhone: text('guest_phone'),
     paymentMethod: text('payment_method').notNull().default('cash'),
     status: text('status').notNull().default('requested'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -97,6 +108,9 @@ export const rideQuotes = pgTable(
     distanceKm: doublePrecision('distance_km').notNull(),
     estimatedDurationMin: integer('estimated_duration_min').notNull(),
     totalFare: decimal('total_fare', { precision: 12, scale: 2 }).notNull(),
+    surgeMultiplier: decimal('surge_multiplier', { precision: 4, scale: 2 })
+      .notNull()
+      .default('1.00'),
     expiresAt: timestamp('expires_at').notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
@@ -144,10 +158,14 @@ export const rideTrips = pgTable(
     completedAt: timestamp('completed_at'),
     actualDistanceKm: doublePrecision('actual_distance_km'),
     actualDurationMin: integer('actual_duration_min'),
+    waitTimeMinutes: integer('wait_time_minutes').notNull().default(0),
+    tollFee: decimal('toll_fee', { precision: 12, scale: 2 }).notNull().default('0.00'),
+    tipAmount: decimal('tip_amount', { precision: 12, scale: 2 }).notNull().default('0.00'),
     finalFare: decimal('final_fare', { precision: 12, scale: 2 }),
     currency: text('currency').notNull().default('INR'),
     rating: integer('rating'),
     reviewComment: text('review_comment'),
+    feedbackTags: jsonb('feedback_tags').$type<string[]>().notNull().default([]),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()
@@ -187,6 +205,15 @@ export const rideFares = pgTable('ride_fares', {
   distanceFare: decimal('distance_fare', { precision: 12, scale: 2 }).notNull(),
   timeFare: decimal('time_fare', { precision: 12, scale: 2 }).notNull(),
   waitingFare: decimal('waiting_fare', { precision: 12, scale: 2 }).notNull().default('0.00'),
+  surgeMultiplier: decimal('surge_multiplier', { precision: 4, scale: 2 })
+    .notNull()
+    .default('1.00'),
+  surgeFare: decimal('surge_fare', { precision: 12, scale: 2 }).notNull().default('0.00'),
+  waitTimeMinutes: integer('wait_time_minutes').notNull().default(0),
+  waitTimeFee: decimal('wait_time_fee', { precision: 12, scale: 2 }).notNull().default('0.00'),
+  tollFee: decimal('toll_fee', { precision: 12, scale: 2 }).notNull().default('0.00'),
+  discountAmount: decimal('discount_amount', { precision: 12, scale: 2 }).notNull().default('0.00'),
+  tipAmount: decimal('tip_amount', { precision: 12, scale: 2 }).notNull().default('0.00'),
   platformCommission: decimal('platform_commission', {
     precision: 12,
     scale: 2,
@@ -244,4 +271,43 @@ export const rideSafetyEvents = pgTable(
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => [index('ride_safety_events_trip_idx').on(t.rideTripId)],
+);
+
+export const rideWaypoints = pgTable(
+  'ride_waypoints',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    rideRequestId: uuid('ride_request_id')
+      .notNull()
+      .references(() => rideRequests.id, { onDelete: 'cascade' }),
+    sequence: integer('sequence').notNull(),
+    address: text('address').notNull(),
+    latitude: doublePrecision('latitude').notNull(),
+    longitude: doublePrecision('longitude').notNull(),
+    arrivedAt: timestamp('arrived_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [index('ride_waypoints_request_seq_idx').on(t.rideRequestId, t.sequence)],
+);
+
+export const rideLostItems = pgTable(
+  'ride_lost_items',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    tripId: uuid('trip_id')
+      .notNull()
+      .references(() => rideTrips.id, { onDelete: 'cascade' }),
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customerProfiles.id, { onDelete: 'cascade' }),
+    category: text('category').notNull(),
+    description: text('description').notNull(),
+    photoUrls: jsonb('photo_urls').$type<string[]>().notNull().default([]),
+    status: text('status').notNull().default('reported'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [
+    index('ride_lost_items_trip_idx').on(t.tripId),
+    index('ride_lost_items_customer_idx').on(t.customerId),
+  ],
 );
