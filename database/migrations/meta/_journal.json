@@ -85,6 +85,41 @@
       "when": 1797239102000,
       "tag": "0011_auth_jwks",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797239103000,
+      "tag": "0012_laundry_service",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797239104000,
+      "tag": "0013_grocery_combos",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797239105000,
+      "tag": "0014_ride_trip_ratings",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797239106000,
+      "tag": "0015_laundry_intake_and_windows",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797239107000,
+      "tag": "0016_platform_indexes",
+      "breakpoints": true
     }
   ]
 }

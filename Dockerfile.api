@@ -9,6 +9,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml nx.json tsconfig.base.json 
 COPY apps/api ./apps/api
 COPY libs ./libs
 COPY database ./database
+COPY packages ./packages
 RUN pnpm install --frozen-lockfile
 RUN pnpm build:api
 RUN CI=true pnpm prune --prod
