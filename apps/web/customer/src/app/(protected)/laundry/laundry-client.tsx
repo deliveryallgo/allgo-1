@@ -135,6 +135,7 @@ export default function LaundryClient() {
           setServices(Array.isArray(res) ? res : []);
           setQuantities({});
         }
+        return res;
       })
       .catch(() => {
         if (!cancelled) setServices([]);

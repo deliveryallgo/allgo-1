@@ -137,4 +137,66 @@ describe('PaymentWebhookService refund handling (#8, #11)', () => {
 
     await expect(service.handleWebhook('mock', sig, {}, body)).rejects.toThrow(BadRequestException);
   });
+
+  it('captures completed ride payments and creates driver earnings once', async () => {
+    const body = {
+      rideTripId: 'trip-1',
+      providerTransactionId: 'ride_tx_1',
+      status: 'captured' as const,
+      amount: 125,
+      currency: 'INR',
+    };
+    const sig = signPayload(body);
+    const ridePayment = {
+      id: 'ride-pay-1',
+      rideTripId: 'trip-1',
+      paymentMethod: 'online',
+      amount: '125.00',
+      status: 'pending',
+    };
+    const rideTrip = {
+      id: 'trip-1',
+      partnerId: 'partner-1',
+      currency: 'INR',
+      status: 'completed',
+    };
+    const fare = {
+      rideTripId: 'trip-1',
+      totalFare: '125.00',
+      platformCommission: '20.00',
+      partnerEarnings: '105.00',
+      currency: 'INR',
+    };
+    const tx = {
+      select: vi
+        .fn()
+        .mockReturnValueOnce(makeSelectChain([]))
+        .mockReturnValueOnce(makeSelectChain([rideTrip]))
+        .mockReturnValueOnce(makeSelectChain([ridePayment]))
+        .mockReturnValueOnce(makeSelectChain([fare]))
+        .mockReturnValueOnce(makeSelectChain([])),
+      update: vi.fn().mockReturnValue({
+        set: vi.fn().mockReturnValue({
+          where: vi.fn().mockReturnValue({ returning: vi.fn().mockResolvedValue([ridePayment]) }),
+        }),
+      }),
+      insert: vi
+        .fn()
+        .mockReturnValueOnce({ values: vi.fn().mockResolvedValue(undefined) })
+        .mockReturnValueOnce({
+          values: vi.fn().mockReturnValue({
+            onConflictDoNothing: vi.fn().mockReturnValue({
+              returning: vi.fn().mockResolvedValue([{ id: 'payment-tx-1' }]),
+            }),
+          }),
+        }),
+    };
+    mockDb.transaction.mockImplementation(async (cb: (t: typeof tx) => Promise<unknown>) => cb(tx));
+
+    const result = await service.handleWebhook('mock', sig, {}, body);
+
+    expect(result).toEqual({ received: true, deduplicated: false });
+    expect(tx.insert).toHaveBeenCalledTimes(2);
+    expect(tx.update).toHaveBeenCalledTimes(1);
+  });
 });

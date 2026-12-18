@@ -401,6 +401,23 @@ export class CatalogService {
       brandId: store.brandId,
     });
 
+    if (body.categoryId) {
+      const [category] = await db
+        .select({ id: catalogCategories.id })
+        .from(catalogCategories)
+        .where(
+          and(
+            eq(catalogCategories.id, body.categoryId),
+            eq(catalogCategories.storeId, store.id),
+            eq(catalogCategories.isActive, true),
+          ),
+        )
+        .limit(1);
+      if (!category) {
+        throw new BadRequestException('Category must belong to the selected store');
+      }
+    }
+
     return db.transaction(async (tx) => {
       if (body.comboItems && body.comboItems.length > 0) {
         await this.validateComboItemsForStore(tx, body.storeId, body.comboItems);
@@ -533,6 +550,23 @@ export class CatalogService {
       brandId: store.brandId,
     });
 
+    if (body.parentId) {
+      const [parent] = await db
+        .select({ id: catalogCategories.id })
+        .from(catalogCategories)
+        .where(
+          and(
+            eq(catalogCategories.id, body.parentId),
+            eq(catalogCategories.storeId, store.id),
+            eq(catalogCategories.isActive, true),
+          ),
+        )
+        .limit(1);
+      if (!parent) {
+        throw new BadRequestException('Parent category must belong to the selected store');
+      }
+    }
+
     const [created] = await db
       .insert(catalogCategories)
       .values({
@@ -583,6 +617,22 @@ export class CatalogService {
     }
     if (body.comboItems && body.comboItems.length > 0) {
       await this.validateComboItemsForStore(db, item.storeId, body.comboItems, itemId);
+    }
+    if (body.categoryId) {
+      const [category] = await db
+        .select({ id: catalogCategories.id })
+        .from(catalogCategories)
+        .where(
+          and(
+            eq(catalogCategories.id, body.categoryId),
+            eq(catalogCategories.storeId, store.id),
+            eq(catalogCategories.isActive, true),
+          ),
+        )
+        .limit(1);
+      if (!category) {
+        throw new BadRequestException('Category must belong to the selected store');
+      }
     }
 
     const [updated] = await db
@@ -753,6 +803,16 @@ export class CatalogService {
     });
 
     return db.transaction(async (tx) => {
+      const itemIds = Array.from(new Set((body.items ?? []).map((item) => item.catalogItemId)));
+      if (itemIds.length > 0) {
+        const matchingItems = await tx
+          .select({ id: catalogItems.id })
+          .from(catalogItems)
+          .where(and(inArray(catalogItems.id, itemIds), eq(catalogItems.storeId, store.id)));
+        if (matchingItems.length !== itemIds.length) {
+          throw new BadRequestException('Every menu item must belong to the selected store');
+        }
+      }
       const [menu] = await tx
         .insert(menus)
         .values({

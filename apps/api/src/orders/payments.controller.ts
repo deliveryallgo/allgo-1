@@ -3,7 +3,13 @@ import { ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 import { normalizeProviderWebhookPayload } from '@org/payments';
 import { paymentWebhookSchema } from '@org/validation';
+import { z } from 'zod';
 import { PaymentWebhookService } from './payments/payment-webhook.service';
+
+const extendedPaymentWebhookSchema = paymentWebhookSchema.extend({
+  rideTripId: z.string().uuid().optional(),
+  currency: z.string().trim().min(3).max(10).optional(),
+});
 
 @ApiTags('Payments')
 @Controller('payments')
@@ -29,7 +35,7 @@ export class PaymentsController {
           : undefined);
 
     const normalized = normalizeProviderWebhookPayload(provider, rawPayload ?? {});
-    const parsed = paymentWebhookSchema.safeParse(normalized ?? rawPayload);
+    const parsed = extendedPaymentWebhookSchema.safeParse(normalized ?? rawPayload);
     if (!parsed.success) {
       throw new BadRequestException({
         message: 'Validation failed',

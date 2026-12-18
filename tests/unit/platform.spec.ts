@@ -318,10 +318,17 @@ describe('Environment, CORS, Payments & Validation', () => {
       BETTER_AUTH_SECRET: 'a-very-secure-32-character-secret-key-1234',
       BETTER_AUTH_URL: 'http://localhost:3000/api/auth',
     };
+    const prodSmsEnv = {
+      SMS_PROVIDER: 'twilio' as const,
+      TWILIO_ACCOUNT_SID: 'ACtestaccountsid1234567890',
+      TWILIO_AUTH_TOKEN: 'test-auth-token-1234567890',
+      TWILIO_FROM_NUMBER: '+15551234567',
+    };
 
     expect(() =>
       getServerEnv({
         ...baseEnv,
+        ...prodSmsEnv,
         NODE_ENV: 'production',
         PAYMENT_PROVIDER: 'mock',
       }),
@@ -330,6 +337,7 @@ describe('Environment, CORS, Payments & Validation', () => {
     expect(() =>
       getServerEnv({
         ...baseEnv,
+        ...prodSmsEnv,
         NODE_ENV: 'production',
       }),
     ).toThrow(/PAYMENT_PROVIDER=mock is forbidden/);
@@ -337,6 +345,7 @@ describe('Environment, CORS, Payments & Validation', () => {
     expect(
       getServerEnv({
         ...baseEnv,
+        ...prodSmsEnv,
         NODE_ENV: 'production',
         PAYMENT_PROVIDER: 'stripe',
       }).PAYMENT_PROVIDER,
@@ -357,6 +366,30 @@ describe('Environment, CORS, Payments & Validation', () => {
         PAYMENT_PROVIDER: 'mock',
       }).PAYMENT_PROVIDER,
     ).toBe('mock');
+  });
+
+  it('rejects console SMS provider and missing Twilio credentials in production', () => {
+    const baseProdEnv = {
+      DATABASE_URL: 'postgresql://localhost/test',
+      BETTER_AUTH_SECRET: 'a-very-secure-32-character-secret-key-1234',
+      BETTER_AUTH_URL: 'http://localhost:3000/api/auth',
+      NODE_ENV: 'production',
+      PAYMENT_PROVIDER: 'stripe',
+    };
+
+    expect(() =>
+      getServerEnv({
+        ...baseProdEnv,
+        SMS_PROVIDER: 'console',
+      }),
+    ).toThrow(/SMS_PROVIDER=console is forbidden when NODE_ENV=production/);
+
+    expect(() =>
+      getServerEnv({
+        ...baseProdEnv,
+        SMS_PROVIDER: 'twilio',
+      }),
+    ).toThrow(/TWILIO_ACCOUNT_SID.*TWILIO_AUTH_TOKEN.*TWILIO_FROM_NUMBER|required when SMS_PROVIDER=twilio/i);
   });
 
   it('fails explicitly for unsupported stripe/razorpay providers without fabricating captures', async () => {

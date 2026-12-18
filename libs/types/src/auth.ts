@@ -46,6 +46,7 @@ export interface MobilityPartnerSummary {
   id: string;
   fullName: string;
   verificationStatus: VerificationStatus;
+  status?: AccountStatus;
   capabilities: PartnerCapability[];
   isOnline: boolean;
   activeCapability: PartnerCapability | null;

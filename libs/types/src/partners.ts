@@ -5,12 +5,13 @@ export interface DeliveryJobSummary {
   orderId: string;
   partnerId: string | null;
   status: DeliveryJobStatus;
-  pickupLatitude: number;
-  pickupLongitude: number;
-  dropoffLatitude: number;
-  dropoffLongitude: number;
+  pickupLatitude?: number;
+  pickupLongitude?: number;
+  dropoffLatitude?: number;
+  dropoffLongitude?: number;
   estimatedDistanceKm: number;
   payoutAmount: string;
+  currency?: string;
 }
 
 export interface PartnerDocumentSummary {

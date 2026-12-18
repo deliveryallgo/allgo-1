@@ -224,6 +224,16 @@ export class MerchantsService {
       brandId: body.brandId ?? null,
     });
     const db = getDb();
+    if (body.brandId) {
+      const [brand] = await db
+        .select({ id: brands.id })
+        .from(brands)
+        .where(and(eq(brands.id, body.brandId), eq(brands.merchantAccountId, merchantId)))
+        .limit(1);
+      if (!brand) {
+        throw new NotFoundException('Brand not found for this merchant account');
+      }
+    }
     return db.transaction(async (tx) => {
       const [store] = await tx
         .insert(stores)
@@ -261,11 +271,34 @@ export class MerchantsService {
     merchantId: string,
     body: z.infer<typeof inviteMerchantMemberSchema>,
   ) {
+    const db = getDb();
+    if (body.brandId) {
+      const [brand] = await db
+        .select({ id: brands.id })
+        .from(brands)
+        .where(and(eq(brands.id, body.brandId), eq(brands.merchantAccountId, merchantId)))
+        .limit(1);
+      if (!brand) {
+        throw new NotFoundException('Brand not found for this merchant account');
+      }
+    }
+    if (body.storeId) {
+      const [store] = await db
+        .select({ id: stores.id, brandId: stores.brandId })
+        .from(stores)
+        .where(and(eq(stores.id, body.storeId), eq(stores.merchantAccountId, merchantId)))
+        .limit(1);
+      if (!store) {
+        throw new NotFoundException('Store not found for this merchant account');
+      }
+      if (body.brandId && store.brandId !== body.brandId) {
+        throw new BadRequestException('The selected store does not belong to the selected brand');
+      }
+    }
     assertMerchantAccess(identity, merchantId, 'staff:manage', {
       storeId: body.storeId ?? null,
       brandId: body.brandId ?? null,
     });
-    const db = getDb();
     const [inv] = await db
       .insert(merchantInvitations)
       .values({

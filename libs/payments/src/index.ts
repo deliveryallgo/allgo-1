@@ -126,6 +126,8 @@ export interface NormalizedWebhookPayload {
   providerTransactionId: string;
   status: 'pending' | 'authorized' | 'captured' | 'failed' | 'refunded';
   orderId?: string;
+  rideTripId?: string;
+  currency?: string;
   amount?: number;
   rawPayload?: Record<string, unknown>;
 }
@@ -146,6 +148,8 @@ export function normalizeProviderWebhookPayload(
       providerTransactionId: body['providerTransactionId'],
       status: body['status'] as NormalizedWebhookPayload['status'],
       orderId: typeof body['orderId'] === 'string' ? body['orderId'] : undefined,
+      rideTripId: typeof body['rideTripId'] === 'string' ? body['rideTripId'] : undefined,
+      currency: typeof body['currency'] === 'string' ? body['currency'].toUpperCase() : undefined,
       amount: typeof body['amount'] === 'number' ? body['amount'] : undefined,
       rawPayload:
         body['rawPayload'] && typeof body['rawPayload'] === 'object'
@@ -175,8 +179,11 @@ export function normalizeProviderWebhookPayload(
     const notes = entity['notes'] as Record<string, unknown> | undefined;
     const rawOrderId = typeof notes?.['orderId'] === 'string' ? notes['orderId'] : undefined;
     const orderId = rawOrderId && UUID_REGEX.test(rawOrderId) ? rawOrderId : undefined;
+    const rawRideTripId = typeof notes?.['rideTripId'] === 'string' ? notes['rideTripId'] : undefined;
+    const rideTripId = rawRideTripId && UUID_REGEX.test(rawRideTripId) ? rawRideTripId : undefined;
     const amountPaise = typeof entity['amount'] === 'number' ? entity['amount'] : undefined;
     const amount = amountPaise !== undefined ? roundMoney(amountPaise / 100) : undefined;
+    const currency = typeof entity['currency'] === 'string' ? entity['currency'].toUpperCase() : undefined;
 
     let status: NormalizedWebhookPayload['status'] = 'pending';
     if (event === 'payment.captured' || event === 'order.paid') status = 'captured';
@@ -189,6 +196,8 @@ export function normalizeProviderWebhookPayload(
       providerTransactionId: txId,
       status,
       orderId,
+      rideTripId,
+      currency,
       amount,
       rawPayload: body,
     };
@@ -203,6 +212,9 @@ export function normalizeProviderWebhookPayload(
     const metadata = dataObj['metadata'] as Record<string, unknown> | undefined;
     const rawOrderId = typeof metadata?.['orderId'] === 'string' ? metadata['orderId'] : undefined;
     const orderId = rawOrderId && UUID_REGEX.test(rawOrderId) ? rawOrderId : undefined;
+    const rawRideTripId =
+      typeof metadata?.['rideTripId'] === 'string' ? metadata['rideTripId'] : undefined;
+    const rideTripId = rawRideTripId && UUID_REGEX.test(rawRideTripId) ? rawRideTripId : undefined;
     const rawAmount =
       typeof dataObj['amount_refunded'] === 'number' && event === 'charge.refunded'
         ? dataObj['amount_refunded']
@@ -212,6 +224,7 @@ export function normalizeProviderWebhookPayload(
             ? dataObj['amount']
             : undefined;
     const amount = rawAmount !== undefined ? roundMoney(rawAmount / 100) : undefined;
+    const currency = typeof dataObj['currency'] === 'string' ? dataObj['currency'].toUpperCase() : undefined;
 
     let status: NormalizedWebhookPayload['status'] = 'pending';
     if (event === 'payment_intent.succeeded') status = 'captured';
@@ -225,6 +238,8 @@ export function normalizeProviderWebhookPayload(
       providerTransactionId: dataObj['id'],
       status,
       orderId,
+      rideTripId,
+      currency,
       amount,
       rawPayload: body,
     };

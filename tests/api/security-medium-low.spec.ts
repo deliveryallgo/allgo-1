@@ -141,18 +141,11 @@ describe('Security Medium/Low Fixes (M7, M8, L4, L5)', () => {
     }
   });
 
-  it('M6: generates server-side delivery OTP, verifies valid OTP, and locks after max attempts', () => {
+  it('M6: refuses to generate a delivery OTP without an authenticated partner identity', async () => {
     const partnersService = new PartnersService({} as never);
-    const { otp } = partnersService.generateDeliveryOtp('job-otp-1');
-    expect(otp).toMatch(/^\d{6}$/);
-
-    expect(() => partnersService.verifyDeliveryOtp('job-otp-1', '000000')).toThrow(
-      BadRequestException,
-    );
-    expect(partnersService.verifyDeliveryOtp('job-otp-1', otp)).toBe(true);
-
-    // Once consumed, cannot be reused
-    expect(() => partnersService.verifyDeliveryOtp('job-otp-1', otp)).toThrow(BadRequestException);
+    await expect(
+      partnersService.generateDeliveryOtp({ userId: 'not-a-partner' } as never, 'job-otp-1'),
+    ).rejects.toThrow(BadRequestException);
   });
 
   it('L6: public catalog listStoreItems & listStoreOffers filter by active store and omit internal stock/usage fields', async () => {

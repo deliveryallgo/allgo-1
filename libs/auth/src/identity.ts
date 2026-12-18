@@ -91,6 +91,7 @@ export async function resolveAuthenticatedIdentity(
       id: partner.id,
       fullName: partner.fullName,
       verificationStatus: partner.verificationStatus as VerificationStatus,
+      status: partner.status as AccountStatus,
       capabilities: caps.map((c) => c.capability as PartnerCapability),
       isOnline: avail?.isOnline ?? false,
       activeCapability: (avail?.activeCapability as PartnerCapability | null) ?? null,

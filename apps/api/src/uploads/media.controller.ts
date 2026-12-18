@@ -9,6 +9,8 @@ import {
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { AuthenticatedIdentity } from '@org/types';
+import { hasPlatformPermission } from '@org/permissions';
+import type { PlatformRole } from '@org/constants';
 import type { Response as ExpressResponse } from 'express';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 import { StorageService } from './storage.service';
@@ -67,15 +69,15 @@ export class MediaController {
     const blockedStatuses = new Set(['suspended', 'revoked', 'deleted', 'deactivated']);
     const isActiveAdminWithPermission =
       identity.platformStaff?.status === 'active' &&
-      (identity.platformStaff.role === 'super_admin' ||
-        identity.platformPermissions.includes('partners:verify') ||
-        identity.platformPermissions.includes('partners:read') ||
-        identity.platformPermissions.includes('merchants:verify'));
+      hasPlatformPermission(identity.platformStaff.role as PlatformRole, 'partners:verify');
 
     const isOwner = identity.userId === userId;
     const isOwnerSuspended =
-      (identity.mobilityPartner?.status && blockedStatuses.has(identity.mobilityPartner.status)) ||
-      identity.appAccess.some((access) => blockedStatuses.has(access.status));
+      (identity.mobilityPartner?.status !== undefined &&
+        blockedStatuses.has(identity.mobilityPartner.status)) ||
+      identity.appAccess.some(
+        (access) => access.appId === 'driver' && blockedStatuses.has(access.status),
+      );
 
     if (!isActiveAdminWithPermission && (!isOwner || isOwnerSuspended)) {
       throw new ForbiddenException('You do not have access to this partner document');

@@ -1,8 +1,9 @@
 import '../styles.css';
 import type { ReactNode } from 'react';
 import { headers } from 'next/headers';
-import { isRTL } from '@heroui/react';
 import { ClientProviders, type AppBrand } from './providers';
+
+const RTL_LANGUAGES = new Set(['ar', 'fa', 'he', 'ps', 'sd', 'ug', 'ur', 'yi']);
 
 export interface WebRootLayoutProps {
   children: ReactNode;
@@ -21,10 +22,11 @@ export async function WebRootLayout({
   const headerList = await headers();
   const acceptLanguage = headerList.get('accept-language');
   const lang = acceptLanguage?.split(/[,;]/)[0] || 'en-US';
+  const isRtl = RTL_LANGUAGES.has(lang.split('-')[0]?.toLowerCase() ?? '');
   const nonce = headerList.get('x-nonce') ?? undefined;
 
   return (
-    <html lang={lang} dir={isRTL(lang) ? 'rtl' : 'ltr'} data-brand={brand} suppressHydrationWarning>
+    <html lang={lang} dir={isRtl ? 'rtl' : 'ltr'} data-brand={brand} suppressHydrationWarning>
       <head>
         {nonce ? <meta property="csp-nonce" content={nonce} /> : null}
         <meta name="viewport" content="width=device-width, initial-scale=1" />

@@ -1,4 +1,4 @@
-import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
 import type { AuthenticatedIdentity, RideQuoteSummary, RideTripSummary } from '@org/types';
 import {
@@ -164,6 +164,15 @@ export class RidesController {
     body?: z.infer<typeof completeRideTripWithPaymentSchema>,
   ) {
     return this.service.completeTrip(identity, tripId, body);
+  }
+
+  @Post('trips/:tripId/payment/intent')
+  @ApiOperation({ summary: 'Create or retry online payment intent for completed ride' })
+  async createOnlinePaymentIntent(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
+  ) {
+    return this.service.createOnlinePaymentIntent(identity, tripId);
   }
 
   @Post('trips/:tripId/payment/confirm')

@@ -54,6 +54,8 @@ import {
   isRideHandoffWindowActive,
 } from '@org/domain';
 import { calculateRoadAdjustedDistanceKm, estimateTravelMinutes } from '@org/location';
+import { getServerEnv } from '@org/env';
+import { createMockOrProviderPaymentIntent } from '@org/payments';
 import { assertCustomerOwnership, assertPartnerOwnership } from '@org/permissions';
 import type { AuthenticatedIdentity, RideQuoteSummary, RideTripSummary } from '@org/types';
 import { toMoneyString } from '@org/utils';
@@ -355,7 +357,7 @@ export class RidesService {
       await this.realtime.broadcastToOnlinePartners({
         eventType: 'ride.available',
         title: `New ${category.name} Ride Request`,
-        body: `${body.pickupAddress} → ${body.dropoffAddress} (Est. ₹${toMoneyString(fare.totalFare)})`,
+        body: `New ${category.name} ride request available (Est. ₹${toMoneyString(fare.totalFare)})`,
         payload: {
           rideRequestId: request.id,
           categoryId: category.id,
@@ -1415,8 +1417,102 @@ export class RidesService {
             broadcastAdmins: true,
           },
         });
-        return result;
+        let checkout: Awaited<ReturnType<typeof createMockOrProviderPaymentIntent>> | null = null;
+        if (reqRow.paymentMethod === 'online' && result.fare.totalFare > 0) {
+          const env = getServerEnv();
+          checkout = await createMockOrProviderPaymentIntent(
+            env.PAYMENT_PROVIDER as 'mock' | 'stripe' | 'razorpay',
+            {
+              referenceId: trip.id,
+              amount: result.fare.totalFare,
+              currency: result.fare.currency ?? 'INR',
+              idempotencyKey: `ride-trip:${trip.id}:attempt:1`,
+              customerUserId: identity.userId,
+              metadata: {
+                rideTripId: trip.id,
+                customerId: trip.customerId,
+                type: 'ride',
+              },
+            },
+          );
+          await db
+            .update(ridePayments)
+            .set({ providerTransactionId: checkout.providerTransactionId })
+            .where(eq(ridePayments.rideTripId, trip.id));
+          result.payment.providerTransactionId = checkout.providerTransactionId;
+        }
+
+        return { ...result, checkout };
       });
+  }
+
+  async createOnlinePaymentIntent(identity: AuthenticatedIdentity, tripId: string) {
+    const db = getDb();
+    const [trip] = await db.select().from(rideTrips).where(eq(rideTrips.id, tripId)).limit(1);
+    if (!trip) {
+      throw new NotFoundException('Trip not found');
+    }
+    if (trip.status !== RIDE_STATUSES.COMPLETED) {
+      throw new BadRequestException('Payment intent can only be created for completed rides');
+    }
+
+    const isCustomer = identity.customerProfile?.id === trip.customerId;
+    const isAdmin = identity.role === 'admin' || identity.platformStaff?.status === 'active';
+    if (!isCustomer && !isAdmin) {
+      throw new ForbiddenException('You are not authorized to pay for this trip');
+    }
+
+    const [payment] = await db
+      .select()
+      .from(ridePayments)
+      .where(eq(ridePayments.rideTripId, trip.id))
+      .limit(1);
+
+    if (!payment) {
+      throw new NotFoundException('Ride payment record not found');
+    }
+    if (payment.paymentMethod !== 'online') {
+      throw new BadRequestException('Payment intent is only available for online ride payments');
+    }
+    if (payment.status === PAYMENT_STATUSES.CAPTURED) {
+      return { payment, alreadyCaptured: true, checkout: null };
+    }
+
+    const amount = Number.parseFloat(payment.amount);
+    const env = getServerEnv();
+    const attemptKey =
+      payment.status === PAYMENT_STATUSES.FAILED
+        ? `ride-trip:${trip.id}:retry:${payment.providerTransactionId ?? '1'}`
+        : `ride-trip:${trip.id}:attempt:1`;
+
+    const checkout = await createMockOrProviderPaymentIntent(
+      env.PAYMENT_PROVIDER as 'mock' | 'stripe' | 'razorpay',
+      {
+        referenceId: trip.id,
+        amount,
+        currency: trip.currency ?? 'INR',
+        idempotencyKey: attemptKey,
+        customerUserId: identity.userId,
+        metadata: {
+          rideTripId: trip.id,
+          customerId: trip.customerId,
+          type: 'ride',
+        },
+      },
+    );
+
+    if (payment.providerTransactionId !== checkout.providerTransactionId) {
+      await db
+        .update(ridePayments)
+        .set({ providerTransactionId: checkout.providerTransactionId })
+        .where(eq(ridePayments.id, payment.id));
+    }
+
+    return {
+      payment: { ...payment, providerTransactionId: checkout.providerTransactionId },
+      alreadyCaptured: false,
+      checkout,
+    };
   }
 
   async confirmRidePayment(

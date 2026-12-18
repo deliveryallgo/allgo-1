@@ -3149,9 +3149,17 @@ export class OrdersService {
                 })
                 .returning();
               if (walletPayment) {
+                const [customer] = await tx
+                  .select({ userId: customerProfiles.userId })
+                  .from(customerProfiles)
+                  .where(eq(customerProfiles.id, order.customerId))
+                  .limit(1);
+                if (!customer) {
+                  throw new NotFoundException('Customer account not found');
+                }
                 await this.walletService.creditUser(
                   {
-                    userId: identity.userId,
+                    userId: customer.userId,
                     amountPaise: Math.round(remaining * 100),
                     type: 'credit_refund',
                     idempotencyKey: `refund:${refund.id}`,
@@ -3355,7 +3363,7 @@ export class OrdersService {
       throw new BadRequestException('Only cancelled or delivered orders can be refunded');
     }
 
-    if (order.paymentStatus !== 'captured') {
+    if (order.paymentStatus !== 'captured' && order.paymentStatus !== 'wallet_credited') {
       throw new BadRequestException('Only orders with captured payments can be refunded');
     }
 
@@ -3369,14 +3377,29 @@ export class OrdersService {
       const resolved = await resolveOrderPaymentTarget(tx, order);
       const targetOrders = resolved.targetOrders;
       const targetOrderIds = targetOrders.map((t) => t.id);
+      const refundAmount = toMoneyString(body.amount);
+      const existingRefunds = await tx
+        .select()
+        .from(refunds)
+        .where(inArray(refunds.orderId, targetOrderIds));
+      const duplicateRefund = existingRefunds.find(
+        (refund) =>
+          refund.orderId === order.id &&
+          refund.amount === refundAmount &&
+          refund.reason === body.reason &&
+          refund.processedByUserId === identity.userId &&
+          refund.status === 'wallet_credited',
+      );
+      if (duplicateRefund) {
+        return { ...duplicateRefund, payoutMethod: 'wallet' };
+      }
+      if (order.paymentStatus !== 'captured') {
+        throw new BadRequestException('Only captured orders can receive an additional refund');
+      }
+
       const total = Number.parseFloat(
         resolved.bundle ? resolved.bundle.totalAmount : order.totalAmount,
       );
-
-      const existingRefunds = await tx
-        .select({ amount: refunds.amount, status: refunds.status })
-        .from(refunds)
-        .where(inArray(refunds.orderId, targetOrderIds));
 
       const alreadyRefunded = roundMoney(
         existingRefunds
@@ -3401,7 +3424,7 @@ export class OrdersService {
         .values({
           orderId: order.id,
           orderPaymentId: payment?.id ?? null,
-          amount: toMoneyString(body.amount),
+          amount: refundAmount,
           reason: body.reason,
           status: 'wallet_credited',
           processedByUserId: identity.userId,

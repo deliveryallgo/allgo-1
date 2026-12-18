@@ -17,7 +17,14 @@ export interface PublicStatusEventData {
 
 @Injectable()
 export class EventsService {
+  private eventSeq = 0;
+
   constructor(private readonly eventBus: EventBusService) {}
+
+  private nextEventId(prefix: string): string {
+    this.eventSeq += 1;
+    return `${prefix}-${Date.now()}-${this.eventSeq}`;
+  }
 
   isEventRelevantToIdentity(
     event: DomainStatusEvent,
@@ -76,6 +83,7 @@ export class EventsService {
     const heartbeatMs = Math.max(10_000, Number(process.env['REALTIME_HEARTBEAT_MS'] || 30_000));
 
     const connected$: Observable<MessageEvent> = of({
+      id: this.nextEventId('connected'),
       type: 'events.connected',
       data: {
         userId: identity.userId,
@@ -107,6 +115,7 @@ export class EventsService {
 
     const keepalive$: Observable<MessageEvent> = interval(heartbeatMs).pipe(
       map(() => ({
+        id: this.nextEventId('ping'),
         type: 'ping',
         data: { ts: Date.now() },
       })),

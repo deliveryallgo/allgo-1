@@ -594,7 +594,7 @@ describe('Refund cap inside transaction (POST orders/:orderId/refund)', () => {
       ],
     } as never;
 
-    const priorRefunds: Array<{ amount: string; status: string }> = [
+    const priorRefunds: Array<Record<string, unknown>> = [
       { amount: '150.00', status: 'processed' },
     ];
     const insertedTransactions: Array<Record<string, unknown>> = [];
@@ -623,7 +623,14 @@ describe('Refund cap inside transaction (POST orders/:orderId/refund)', () => {
       insert: (table: unknown) => ({
         values: (vals: Record<string, unknown>) => {
           if (table === database.refunds) {
-            priorRefunds.push({ amount: String(vals.amount), status: String(vals.status) });
+              priorRefunds.push({
+                id: 'ref-2',
+                orderId: 'ord-1',
+                amount: String(vals.amount),
+                status: String(vals.status),
+                reason: vals.reason,
+                processedByUserId: vals.processedByUserId,
+              });
           }
           if (table === database.paymentTransactions) {
             insertedTransactions.push(vals);
@@ -698,6 +705,14 @@ describe('Refund cap inside transaction (POST orders/:orderId/refund)', () => {
         provider: 'wallet',
         status: 'wallet_credited',
       });
+
+      const duplicate = await controller.refundOrder(merchantIdentity, 'ord-1', {
+        amount: 50,
+        reason: 'Remaining balance',
+      });
+      expect(duplicate.id).toBe(ok.id);
+      expect(creditUserMock).toHaveBeenCalledTimes(1);
+      expect(insertedTransactions).toHaveLength(1);
 
       // Any further refund fails
       await expect(
@@ -6270,6 +6285,73 @@ describe('OrdersController wallet checkout, honest refunds, and platform/store c
       expect(
         merchOnlineInserted.find((r) => r.table === database.paymentTransactions)?.vals.status,
       ).toBe('pending');
+
+      const merchWalletInserted: Array<{ table: unknown; vals: Record<string, unknown> }> = [];
+      dbSpy.mockReturnValue({
+        select: () => ({
+          from: (table: unknown) => ({
+            where: () => ({
+              limit: async () =>
+                table === database.stores
+                  ? [{ brandId: null }]
+                  : [{
+                      id: 'ord-wal-merchant-cancel',
+                      orderNumber: 'ORD-WMC-1',
+                      customerId: 'cust-1',
+                      merchantAccountId: 'merch-1',
+                      storeId: 'store-1',
+                      bundleId: null,
+                      status: 'confirmed',
+                      paymentMethod: 'wallet',
+                      paymentStatus: 'captured',
+                      totalAmount: '80.00',
+                    }],
+            }),
+          }),
+        }),
+        transaction: async (cb: (tx: unknown) => Promise<unknown>) =>
+          cb({
+            select: () => ({
+              from: (table: unknown) => ({
+                where: () => {
+                  if (table === database.orderPayments) {
+                    return { limit: async () => [{ id: 'pay-wal-merchant', provider: 'wallet' }] };
+                  }
+                  if (table === database.customerProfiles) {
+                    return { limit: async () => [{ userId: 'customer-user-1' }] };
+                  }
+                  return Object.assign(Promise.resolve([]), { limit: async () => [] });
+                },
+              }),
+            }),
+            update: () => ({
+              set: () => ({
+                where: () => ({
+                  returning: async () => [{ id: 'ord-wal-merchant-cancel', status: 'cancelled' }],
+                }),
+              }),
+            }),
+            insert: (table: unknown) => ({
+              values: (vals: Record<string, unknown>) => {
+                merchWalletInserted.push({ table, vals });
+                return { returning: async () => [{ id: 'ref-wal-merchant', ...vals }] };
+              },
+            }),
+            delete: () => ({ where: async () => [] }),
+          }),
+      } as never);
+      creditUserMock.mockClear();
+      await controller.transitionOrderStatus(merchantIdentity, 'ord-wal-merchant-cancel', {
+        status: 'cancelled',
+      });
+      expect(creditUserMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'customer-user-1',
+          amountPaise: 8000,
+          idempotencyKey: 'refund:ref-wal-merchant',
+        }),
+        expect.anything(),
+      );
 
       // 3. cancelParcel: wallet parcel credits wallet; online parcel marks refund_pending (never refunded)
       creditUserMock.mockClear();

@@ -319,7 +319,9 @@ async function isDeviceOnline(): Promise<boolean> {
     if (state.isInternetReachable === false) return false;
     return true;
   } catch {
-    return typeof navigator !== 'undefined' && 'onLine' in navigator ? navigator.onLine : true;
+    return typeof navigator !== 'undefined' && 'onLine' in navigator
+      ? Boolean(navigator.onLine)
+      : true;
   }
 }
 
@@ -420,15 +422,23 @@ export function startOutboxSync(): () => void {
   const handleWindowOnline = () => {
     void flushOutbox();
   };
-  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.addEventListener) {
-    window.addEventListener('online', handleWindowOnline);
+  const browserWindow = (
+    globalThis as typeof globalThis & {
+      window?: {
+        addEventListener?: (type: string, listener: () => void) => void;
+        removeEventListener?: (type: string, listener: () => void) => void;
+      };
+    }
+  ).window;
+  if (Platform.OS === 'web' && browserWindow?.addEventListener) {
+    browserWindow.addEventListener('online', handleWindowOnline);
   }
 
   syncStopFn = () => {
     networkSub?.remove();
     appStateSub.remove();
-    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.removeEventListener) {
-      window.removeEventListener('online', handleWindowOnline);
+    if (Platform.OS === 'web' && browserWindow?.removeEventListener) {
+      browserWindow.removeEventListener('online', handleWindowOnline);
     }
     syncStopFn = null;
   };

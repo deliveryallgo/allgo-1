@@ -127,6 +127,14 @@ export class PartnersController {
     return this.service.arrivedAtCustomer(identity, jobId);
   }
 
+  @Post('deliveries/:jobId/otp')
+  async generateDeliveryOtp(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('jobId', ParseUUIDPipe) jobId: string,
+  ) {
+    return this.service.generateDeliveryOtp(jobId, identity);
+  }
+
   @Post('deliveries/:jobId/complete')
   async completeDeliveryJob(
     @CurrentIdentity() identity: AuthenticatedIdentity,

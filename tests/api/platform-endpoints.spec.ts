@@ -153,6 +153,52 @@ describe('Platform Endpoints (Wave 1)', () => {
       ).rejects.toThrow(NotFoundException);
     });
 
+    it('createStore rejects a brand owned by another merchant', async () => {
+      const service = new MerchantsService({} as never);
+      const identity = makeIdentity();
+      const limit = vi.fn().mockResolvedValue([]);
+      const where = vi.fn().mockReturnValue({ limit });
+      const from = vi.fn().mockReturnValue({ where });
+      mockDb.select.mockReturnValue({ from });
+
+      await expect(
+        service.createStore(identity, 'merch_1', {
+          brandId: '00000000-0000-4000-8000-000000000001',
+          name: 'Shop',
+          imageUrl: 'https://cdn.example.com/shop.jpg',
+          coverImageUrl: 'https://cdn.example.com/cover.jpg',
+          addressLine1: '123 Main Street',
+          city: 'Bengaluru',
+          state: 'Karnataka',
+          postalCode: '560001',
+          latitude: 12.97,
+          longitude: 77.59,
+          serviceRadiusKm: 5,
+          preparationTimeMinutes: 25,
+        }),
+      ).rejects.toThrow(NotFoundException);
+      expect(mockDb.transaction).not.toHaveBeenCalled();
+    });
+
+    it('inviteStaff rejects a store owned by another merchant', async () => {
+      const service = new MerchantsService({} as never);
+      const identity = makeIdentity();
+      const limit = vi.fn().mockResolvedValue([]);
+      const where = vi.fn().mockReturnValue({ limit });
+      const from = vi.fn().mockReturnValue({ where });
+      mockDb.select.mockReturnValue({ from });
+
+      await expect(
+        service.inviteStaff(identity, 'merch_1', {
+          phoneNumber: '+919876543211',
+          name: 'Store Manager',
+          role: 'store_manager',
+          storeId: '00000000-0000-4000-8000-000000000002',
+        }),
+      ).rejects.toThrow(NotFoundException);
+      expect(mockDb.insert).not.toHaveBeenCalled();
+    });
+
     it('createContent inserts merchant content', async () => {
       const service = new MerchantsService({} as never);
       const identity = makeIdentity();

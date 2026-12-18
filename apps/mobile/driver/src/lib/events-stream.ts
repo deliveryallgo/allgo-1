@@ -77,7 +77,7 @@ class DriverEventsStreamClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private abortCurrent: (() => void) | null = null;
   private running = false;
-  private appState: AppStateStatus | string = AppState.currentState;
+  private appState: AppStateStatus | string | null | undefined = AppState.currentState;
   private appStateSub: { remove(): void } | null = null;
 
   subscribe(listener: DriverEventListener): () => void {

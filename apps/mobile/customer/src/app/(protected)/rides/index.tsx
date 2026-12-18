@@ -22,10 +22,8 @@ import type { FareEstimateResult, RideTripSummary } from '@org/types';
 import {
   AppEmptyState,
   BottomSheet,
-  BrandHeader,
   DriverInfoCard,
   RidePitStopCard,
-  SegmentedControl,
   SosButton,
   TripStatusCard,
   detectCurrentLocation,
@@ -45,6 +43,13 @@ interface RideCategory {
   vehicleType: string;
   baseFare?: string | number;
   minimumFare?: string | number;
+}
+
+function formatRideStatusLabel(status: string): string {
+  return status
+    .replaceAll('_', ' ')
+    .toLowerCase()
+    .replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
 interface SavedAddressSummary {
@@ -103,7 +108,10 @@ function getVehicleTierMeta(cat: RideCategory): {
 
 export default function CustomerRidesScreen() {
   const insets = useSafeAreaInsets();
-  const { deliveryJobId } = useLocalSearchParams<{ deliveryJobId?: string }>();
+  const { deliveryJobId, paymentMethod: paramPaymentMethod } = useLocalSearchParams<{
+    deliveryJobId?: string;
+    paymentMethod?: string;
+  }>();
   const { showToast } = useToast();
   const { identity } = useSession();
   const [accent, muted] = useThemeColor(['accent', 'muted']);
@@ -119,6 +127,16 @@ export default function CustomerRidesScreen() {
   const [pickupSuggestions, setPickupSuggestions] = useState<CustomerGeocodedLocation[]>([]);
   const [dropoffSuggestions, setDropoffSuggestions] = useState<CustomerGeocodedLocation[]>([]);
   const [paymentMethod, setPaymentMethod] = useState<RidePaymentMethod>('cash');
+
+  useEffect(() => {
+    if (
+      paramPaymentMethod === 'cash' ||
+      paramPaymentMethod === 'online' ||
+      paramPaymentMethod === 'wallet'
+    ) {
+      setPaymentMethod(paramPaymentMethod);
+    }
+  }, [paramPaymentMethod]);
   const [pitStopEnabled, setPitStopEnabled] = useState(false);
   const [pitStopNote, setPitStopNote] = useState('');
   const [fareEstimates, setFareEstimates] = useState<FareEstimateResult[]>([]);
@@ -562,27 +580,59 @@ export default function CustomerRidesScreen() {
 
   return (
     <View className="flex-1 bg-background">
-      <ScrollView
-        className="flex-1"
-        keyboardShouldPersistTaps="handled"
-        contentContainerClassName="gap-4 p-4"
-        contentContainerStyle={{
-          paddingBottom: selectedEstimate ? Math.max(148, insets.bottom + 132) : 40,
-        }}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={async () => {
-              setRefreshing(true);
-              await loadData();
-              setRefreshing(false);
-            }}
-          />
-        }
-      >
-        <BrandHeader
-          subtitle={deliveryJobId ? '3-MINUTE SAME-PARTNER HANDOFF' : 'BIKE, AUTO & CAR RIDES'}
-        />
+      {/* Top Map (Rapido-style split view) */}
+      <View className="relative h-[40%] w-full items-center justify-center bg-surface-secondary px-6">
+        <View className="w-full rounded-3xl border border-border bg-background/90 p-4 shadow-sm gap-2.5">
+          <View className="flex-row items-center gap-2">
+            <View className="h-3 w-3 rounded-full bg-emerald-500" />
+            <Text className="flex-1 text-xs font-semibold text-foreground" numberOfLines={1}>
+              {pickupAddress || 'Current GPS Location'}
+            </Text>
+          </View>
+          <View className="ml-1.5 h-4 w-0.5 bg-border" />
+          <View className="flex-row items-center gap-2">
+            <View className="h-3 w-3 rounded-full bg-rose-500" />
+            <Text className="flex-1 text-xs font-semibold text-foreground" numberOfLines={1}>
+              {dropoffAddress || 'Select drop location'}
+            </Text>
+          </View>
+          {activeTrip ? (
+            <Text className="mt-1 text-xs font-bold text-accent">
+              {formatRideStatusLabel(activeTrip.status)}
+            </Text>
+          ) : null}
+        </View>
+        <PressableFeedback
+          onPress={() => router.back()}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          style={{ top: Math.max(12, insets.top + 4) }}
+          className="absolute left-4 h-10 w-10 items-center justify-center rounded-full border border-border bg-background/95 shadow-sm"
+        >
+          <Text className="text-lg font-bold text-foreground">‹</Text>
+        </PressableFeedback>
+      </View>
+
+      {/* Bottom Sheet */}
+      <View className="flex-1 -mt-4 rounded-t-3xl border-t border-border bg-background overflow-hidden">
+        <ScrollView
+          className="flex-1"
+          keyboardShouldPersistTaps="handled"
+          contentContainerClassName="gap-4 p-4"
+          contentContainerStyle={{
+            paddingBottom: selectedEstimate ? Math.max(148, insets.bottom + 132) : 40,
+          }}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={async () => {
+                setRefreshing(true);
+                await loadData();
+                setRefreshing(false);
+              }}
+            />
+          }
+        >
 
         <Card className="rounded-3xl border border-border bg-surface p-4 shadow-sm">
           <View className="gap-3.5">
@@ -897,14 +947,17 @@ export default function CustomerRidesScreen() {
               </View>
             ) : null}
 
-            <View className="gap-1.5">
-              <Text className="text-xs font-semibold text-muted">Payment Method</Text>
-              <SegmentedControl
-                options={PAYMENT_OPTIONS}
-                value={paymentMethod}
-                onChange={setPaymentMethod}
-              />
-            </View>
+            <PressableFeedback
+              onPress={() =>
+                router.push(`/rides/payment?current=${encodeURIComponent(paymentMethod)}` as never)
+              }
+              accessibilityRole="button"
+              accessibilityLabel="Select Ride Payment Method"
+              className="flex-row items-center justify-between rounded-2xl border border-border bg-surface px-4 py-3"
+            >
+              <Text className="text-sm font-semibold text-foreground">Payment: {paymentLabel}</Text>
+              <Text className="text-sm font-bold text-accent">Change &gt;</Text>
+            </PressableFeedback>
 
             <RidePitStopCard
               enabled={pitStopEnabled}
@@ -1126,6 +1179,7 @@ export default function CustomerRidesScreen() {
           </View>
         </BottomSheet>
       </ScrollView>
+      </View>
 
       {selectedEstimate ? (
         <View

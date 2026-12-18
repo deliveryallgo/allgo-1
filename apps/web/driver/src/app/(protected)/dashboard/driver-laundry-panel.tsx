@@ -85,7 +85,7 @@ export function DriverLaundryPanel({ partnerId }: { partnerId: string }) {
               }
             }),
           );
-          const valid = hydrated.filter((item): item is ActiveLaundryBooking => item !== null);
+          const valid = hydrated.filter((item) => item !== null);
           setActiveLegs(valid);
           window.localStorage.setItem(
             getStorageKey(partnerId),

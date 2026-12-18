@@ -15,6 +15,7 @@ export default defineConfig({
       '@org/domain': resolve(__dirname, 'libs/domain/src/index.ts'),
       '@org/app-core': resolve(__dirname, 'libs/app-core/src/index.ts'),
       '@org/database': resolve(__dirname, 'libs/database/src/index.ts'),
+      '@org/notifications': resolve(__dirname, 'packages/notifications/src/index.ts'),
     },
   },
   test: {

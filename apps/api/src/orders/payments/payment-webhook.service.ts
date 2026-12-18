@@ -5,7 +5,13 @@ import {
   Optional,
   UnauthorizedException,
 } from '@nestjs/common';
-import { DELIVERY_JOB_STATUSES, ORDER_STATUSES, type OrderStatus } from '@org/constants';
+import {
+  DELIVERY_JOB_STATUSES,
+  ORDER_STATUSES,
+  PAYMENT_STATUSES,
+  RIDE_STATUSES,
+  type OrderStatus,
+} from '@org/constants';
 import {
   and,
   deliveryJobs,
@@ -17,7 +23,11 @@ import {
   orders,
   orderStatusHistory,
   paymentTransactions,
+  partnerEarnings,
   refunds,
+  rideFares,
+  ridePayments,
+  rideTrips,
 } from '@org/database';
 import { assertOrderTransition } from '@org/domain';
 import { getServerEnv } from '@org/env';
@@ -43,7 +53,7 @@ export class PaymentWebhookService {
     signature: string | undefined,
     req: { rawBody?: Buffer },
 
-    body: z.infer<typeof paymentWebhookSchema>,
+    body: z.infer<typeof paymentWebhookSchema> & { rideTripId?: string; currency?: string },
   ) {
     const env = getServerEnv();
     const secret =
@@ -70,6 +80,9 @@ export class PaymentWebhookService {
     if (provider !== env.PAYMENT_PROVIDER) {
       throw new BadRequestException(`Unsupported payment provider: ${provider}`);
     }
+    if (Boolean(body.orderId) === Boolean(body.rideTripId)) {
+      throw new BadRequestException('Webhook must reference exactly one order or ride trip');
+    }
 
     const db = getDb();
     const updatedEvents: Array<{
@@ -95,6 +108,95 @@ export class PaymentWebhookService {
       }
 
       let orderPaymentId: string | null = null;
+
+      if (body.rideTripId) {
+        await lockEntityInTx(tx, `ride_payment:${body.rideTripId}`);
+        const [trip] = await tx
+          .select()
+          .from(rideTrips)
+          .where(eq(rideTrips.id, body.rideTripId))
+          .limit(1);
+        if (!trip) {
+          throw new NotFoundException('Ride trip not found');
+        }
+        if (trip.status !== RIDE_STATUSES.COMPLETED) {
+          throw new BadRequestException('Ride payment webhook is only valid for completed trips');
+        }
+
+        const [ridePayment] = await tx
+          .select()
+          .from(ridePayments)
+          .where(eq(ridePayments.rideTripId, trip.id))
+          .limit(1);
+        if (!ridePayment || ridePayment.paymentMethod !== 'online') {
+          throw new BadRequestException('Online ride payment record not found');
+        }
+        if (
+          body.amount === undefined ||
+          toMoneyString(body.amount) !== ridePayment.amount ||
+          (body.currency && body.currency.toUpperCase() !== trip.currency.toUpperCase())
+        ) {
+          throw new BadRequestException('Webhook amount or currency does not match ride payment');
+        }
+
+        if (body.status === 'captured') {
+          if (ridePayment.status !== PAYMENT_STATUSES.CAPTURED) {
+            const [captured] = await tx
+              .update(ridePayments)
+              .set({ status: PAYMENT_STATUSES.CAPTURED, providerTransactionId: body.providerTransactionId })
+              .where(
+                and(
+                  eq(ridePayments.id, ridePayment.id),
+                  ne(ridePayments.status, PAYMENT_STATUSES.CAPTURED),
+                  ne(ridePayments.status, PAYMENT_STATUSES.REFUNDED),
+                ),
+              )
+              .returning();
+            if (!captured) {
+              throw new BadRequestException('Ride payment status changed concurrently');
+            }
+
+            if (trip.partnerId) {
+              const [fare] = await tx
+                .select()
+                .from(rideFares)
+                .where(eq(rideFares.rideTripId, trip.id))
+                .limit(1);
+              const [earning] = await tx
+                .select({ id: partnerEarnings.id })
+                .from(partnerEarnings)
+                .where(
+                  and(eq(partnerEarnings.sourceType, 'ride'), eq(partnerEarnings.sourceId, trip.id)),
+                )
+                .limit(1);
+              if (fare && !earning) {
+                await tx.insert(partnerEarnings).values({
+                  partnerId: trip.partnerId,
+                  sourceType: 'ride',
+                  sourceId: trip.id,
+                  grossAmount: fare.totalFare,
+                  platformCommission: fare.platformCommission,
+                  netAmount: fare.partnerEarnings,
+                  currency: fare.currency,
+                });
+              }
+            }
+          }
+        } else if (body.status === 'refunded') {
+          if (ridePayment.status !== PAYMENT_STATUSES.CAPTURED) {
+            throw new BadRequestException('Cannot refund a ride payment that was not captured');
+          }
+          await tx
+            .update(ridePayments)
+            .set({ status: PAYMENT_STATUSES.REFUNDED })
+            .where(eq(ridePayments.id, ridePayment.id));
+        } else if (ridePayment.status !== PAYMENT_STATUSES.CAPTURED) {
+          await tx
+            .update(ridePayments)
+            .set({ status: body.status })
+            .where(eq(ridePayments.id, ridePayment.id));
+        }
+      }
 
       if (body.orderId) {
         const [initialOrder] = await tx

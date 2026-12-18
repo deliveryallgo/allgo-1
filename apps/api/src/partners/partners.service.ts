@@ -1,4 +1,4 @@
-import { createHash, randomInt } from 'node:crypto';
+import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import {
   BadRequestException,
   ForbiddenException,
@@ -13,6 +13,7 @@ import {
   DELIVERY_STOP_TYPES,
   ORDER_STATUSES,
   PARTNER_CAPABILITIES,
+  RIDE_STATUSES,
   RIDE_HANDOFF_WINDOW_SECONDS,
   type DeliveryJobStatus,
 } from '@org/constants';
@@ -56,6 +57,7 @@ import type {
   PartnerRatingSummary,
 } from '@org/types';
 import { toMoneyString } from '@org/utils';
+import { sendOtpSms } from '@org/notifications';
 import {
   deliveryProofSchema,
   paginationQuerySchema,
@@ -76,6 +78,26 @@ const locationUpdateSchema = z.object({
   activeJobType: z.enum(['delivery', 'ride']).optional(),
   activeJobId: z.string().uuid().optional(),
 });
+
+const MAX_LOCATION_SPEED_KMH = 200;
+const LOCATION_FRESHNESS_WINDOW_MS = 5 * 60_000;
+const ACTIVE_DELIVERY_STATUSES = new Set<string>([
+  DELIVERY_JOB_STATUSES.ACCEPTED,
+  DELIVERY_JOB_STATUSES.ARRIVED_AT_MERCHANT,
+  DELIVERY_JOB_STATUSES.PICKED_UP,
+  DELIVERY_JOB_STATUSES.ARRIVED_AT_CUSTOMER,
+]);
+
+const radians = (value: number) => (value * Math.PI) / 180;
+
+function distanceKm(aLat: number, aLng: number, bLat: number, bLng: number): number {
+  const dLat = radians(bLat - aLat);
+  const dLng = radians(bLng - aLng);
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(radians(aLat)) * Math.cos(radians(bLat)) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
 @Injectable()
 export class PartnersService {
   private static readonly MAX_OTP_ATTEMPTS = 5;
@@ -83,8 +105,47 @@ export class PartnersService {
 
   async generateDeliveryOtp(
     jobId: string,
-  ): Promise<{ deliveryJobId: string; otpIssued: boolean; expiresAt: string }> {
+    identity: AuthenticatedIdentity,
+  ): Promise<{
+    deliveryJobId: string;
+    otpIssued: boolean;
+    issued: boolean;
+    expiresAt: string;
+    maskedDestination: string;
+    deliveryStatus: string;
+  }> {
     const db = getDb();
+    if (!identity.mobilityPartner) {
+      throw new BadRequestException('Partner profile required');
+    }
+    const [job] = await db.select().from(deliveryJobs).where(eq(deliveryJobs.id, jobId)).limit(1);
+    if (!job || !job.partnerId) {
+      throw new NotFoundException('Delivery job not found');
+    }
+    assertPartnerOwnership(identity, job.partnerId);
+    if (
+      !canTransitionDeliveryJob(job.status as DeliveryJobStatus, DELIVERY_JOB_STATUSES.DELIVERED)
+    ) {
+      throw new BadRequestException('Cannot issue delivery OTP from current job state');
+    }
+    const destinationPhone = job.recipientPhone?.trim();
+    if (!destinationPhone) {
+      throw new BadRequestException('Delivery recipient phone is unavailable');
+    }
+
+    // Invalidate any prior active OTPs for this job
+    if (typeof db.update === 'function') {
+      await db
+        .update(deliveryTrackingEvents)
+        .set({ status: 'delivery_otp_superseded' })
+        .where(
+          and(
+            eq(deliveryTrackingEvents.deliveryJobId, jobId),
+            eq(deliveryTrackingEvents.status, 'delivery_otp_issued'),
+          ),
+        );
+    }
+
     const otp = String(randomInt(100000, 999999));
     const hash = createHash('sha256').update(`${jobId}:${otp}`).digest('hex');
     const expiresAt = new Date(Date.now() + PartnersService.OTP_TTL_MS).toISOString();
@@ -95,64 +156,115 @@ export class PartnersService {
       note: JSON.stringify({ hash, expiresAt }),
     });
 
-    return { deliveryJobId: jobId, otpIssued: true, expiresAt };
+    const smsResult = await sendOtpSms(destinationPhone, otp);
+    if (!smsResult.delivered) {
+      throw new BadRequestException(smsResult.error ?? 'Failed to dispatch delivery OTP SMS');
+    }
+
+    const maskedDestination =
+      destinationPhone.length <= 4
+        ? '****'
+        : `${destinationPhone.slice(0, 3)}******${destinationPhone.slice(-4)}`;
+
+    return {
+      deliveryJobId: jobId,
+      otpIssued: true,
+      issued: true,
+      expiresAt,
+      maskedDestination,
+      deliveryStatus: smsResult.status,
+    };
   }
 
   async verifyDeliveryOtp(jobId: string, submittedOtp: string): Promise<boolean> {
     const db = getDb();
-    const issuedEvents = await db
-      .select()
-      .from(deliveryTrackingEvents)
-      .where(
-        and(
-          eq(deliveryTrackingEvents.deliveryJobId, jobId),
-          eq(deliveryTrackingEvents.status, 'delivery_otp_issued'),
-        ),
-      )
-      .orderBy(desc(deliveryTrackingEvents.createdAt))
-      .limit(1);
 
-    const issued = issuedEvents[0];
-    if (!issued?.note) {
-      throw new BadRequestException('Delivery OTP is missing or expired');
-    }
+    type VerificationResult = true | 'missing' | 'expired' | 'attempts_exceeded' | 'invalid' | 'consumed';
+    const runVerification = async (tx: typeof db): Promise<VerificationResult> => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`delivery-otp:${jobId}`}))`);
+      const issuedEvents = await tx
+        .select()
+        .from(deliveryTrackingEvents)
+        .where(
+          and(
+            eq(deliveryTrackingEvents.deliveryJobId, jobId),
+            eq(deliveryTrackingEvents.status, 'delivery_otp_issued'),
+          ),
+        )
+        .orderBy(desc(deliveryTrackingEvents.createdAt))
+        .limit(1);
 
-    let parsed: { hash?: string; expiresAt?: string };
-    try {
-      parsed = JSON.parse(issued.note) as { hash?: string; expiresAt?: string };
-    } catch {
-      throw new BadRequestException('Delivery OTP is missing or expired');
-    }
+      const issued = issuedEvents[0];
+      if (!issued?.note) {
+        return 'missing';
+      }
 
-    if (!parsed.hash || !parsed.expiresAt || Date.now() > new Date(parsed.expiresAt).getTime()) {
-      throw new BadRequestException('Delivery OTP is missing or expired');
-    }
+      let parsed: { hash?: string; expiresAt?: string };
+      try {
+        parsed = JSON.parse(issued.note) as { hash?: string; expiresAt?: string };
+      } catch {
+        return 'missing';
+      }
 
-    const failedAttempts = await db
-      .select()
-      .from(deliveryTrackingEvents)
-      .where(
-        and(
-          eq(deliveryTrackingEvents.deliveryJobId, jobId),
-          eq(deliveryTrackingEvents.status, 'delivery_otp_failed'),
-        ),
-      );
+      const expiresAt = parsed.expiresAt ? new Date(parsed.expiresAt).getTime() : Number.NaN;
+      if (!parsed.hash || !Number.isFinite(expiresAt)) {
+        return 'missing';
+      }
+      if (Date.now() > expiresAt) {
+        return 'expired';
+      }
 
-    if (failedAttempts.length >= PartnersService.MAX_OTP_ATTEMPTS) {
+      const failedAttempts = await tx
+        .select()
+        .from(deliveryTrackingEvents)
+        .where(
+          and(
+            eq(deliveryTrackingEvents.deliveryJobId, jobId),
+            eq(deliveryTrackingEvents.status, 'delivery_otp_failed'),
+          ),
+        );
+
+      if (failedAttempts.length >= PartnersService.MAX_OTP_ATTEMPTS) {
+        return 'attempts_exceeded';
+      }
+
+      const submittedHash = createHash('sha256').update(`${jobId}:${submittedOtp}`).digest('hex');
+      const expectedHash = Buffer.from(parsed.hash, 'hex');
+      const actualHash = Buffer.from(submittedHash, 'hex');
+      if (expectedHash.length !== actualHash.length || !timingSafeEqual(expectedHash, actualHash)) {
+        await tx.insert(deliveryTrackingEvents).values({
+          deliveryJobId: jobId,
+          status: 'delivery_otp_failed',
+          note: 'Invalid delivery OTP attempt',
+        });
+        return 'invalid';
+      }
+
+      // Atomically consume the OTP so concurrent requests cannot both succeed
+      const [consumed] = await tx
+        .update(deliveryTrackingEvents)
+        .set({ status: 'delivery_otp_verified' })
+        .where(
+          and(
+            eq(deliveryTrackingEvents.id, issued.id),
+            eq(deliveryTrackingEvents.status, 'delivery_otp_issued'),
+          ),
+        )
+        .returning({ id: deliveryTrackingEvents.id });
+      if (!consumed) {
+        return 'consumed';
+      }
+
+      return true;
+    };
+
+    const result = await db.transaction(async (tx) => runVerification(tx as unknown as typeof db));
+    if (result === true) return true;
+    if (result === 'attempts_exceeded') {
       throw new BadRequestException('Maximum delivery OTP verification attempts exceeded');
     }
-
-    const submittedHash = createHash('sha256').update(`${jobId}:${submittedOtp}`).digest('hex');
-    if (submittedHash !== parsed.hash) {
-      await db.insert(deliveryTrackingEvents).values({
-        deliveryJobId: jobId,
-        status: 'delivery_otp_failed',
-        note: 'Invalid delivery OTP attempt',
-      });
-      throw new BadRequestException('Invalid delivery OTP');
-    }
-
-    return true;
+    if (result === 'invalid') throw new BadRequestException('Invalid delivery OTP');
+    throw new BadRequestException('Delivery OTP is missing or expired, or has already been used');
   }
   constructor(
     private readonly realtime: RealtimeService,
@@ -361,8 +473,6 @@ export class PartnersService {
       .set({
         isOnline: body.isOnline,
         ...(body.activeCapability ? { activeCapability: body.activeCapability } : {}),
-        ...(body.latitude !== undefined ? { currentLatitude: body.latitude } : {}),
-        ...(body.longitude !== undefined ? { currentLongitude: body.longitude } : {}),
         lastHeartbeatAt: new Date(),
       })
       .where(eq(partnerAvailability.partnerId, identity.mobilityPartner.id))
@@ -379,7 +489,88 @@ export class PartnersService {
     if (!identity.mobilityPartner) {
       throw new BadRequestException('Partner profile required');
     }
+    if (body.activeJobId && !body.activeJobType) {
+      throw new BadRequestException('Active job type is required with active job ID');
+    }
+    if (body.speedKmh !== undefined && (body.speedKmh < 0 || body.speedKmh > MAX_LOCATION_SPEED_KMH)) {
+      throw new BadRequestException('Reported location speed is invalid');
+    }
     const db = getDb();
+    const [partner] = await db
+      .select({
+        status: mobilityPartnerProfiles.status,
+        verificationStatus: mobilityPartnerProfiles.verificationStatus,
+        isOnline: partnerAvailability.isOnline,
+        currentLatitude: partnerAvailability.currentLatitude,
+        currentLongitude: partnerAvailability.currentLongitude,
+        lastHeartbeatAt: partnerAvailability.lastHeartbeatAt,
+      })
+      .from(mobilityPartnerProfiles)
+      .innerJoin(partnerAvailability, eq(partnerAvailability.partnerId, mobilityPartnerProfiles.id))
+      .where(eq(mobilityPartnerProfiles.id, identity.mobilityPartner.id))
+      .limit(1);
+
+    if (!partner || partner.status !== 'active') {
+      throw new ForbiddenException('Partner account is not active');
+    }
+    if (partner.verificationStatus !== 'approved') {
+      throw new ForbiddenException('Partner account must be approved before updating location');
+    }
+    if (!partner.isOnline) {
+      throw new ForbiddenException('Go online before updating your location');
+    }
+
+    if (body.activeJobId && body.activeJobType === 'delivery') {
+      const [job] = await db
+        .select({ status: deliveryJobs.status })
+        .from(deliveryJobs)
+        .where(
+          and(eq(deliveryJobs.id, body.activeJobId), eq(deliveryJobs.partnerId, identity.mobilityPartner.id)),
+        )
+        .limit(1);
+      if (
+        !job ||
+        !ACTIVE_DELIVERY_STATUSES.has(job.status)
+      ) {
+        throw new ForbiddenException('Active delivery does not belong to this partner');
+      }
+    } else if (body.activeJobId && body.activeJobType === 'ride') {
+      const [trip] = await db
+        .select({ status: rideTrips.status })
+        .from(rideTrips)
+        .where(and(eq(rideTrips.id, body.activeJobId), eq(rideTrips.partnerId, identity.mobilityPartner.id)))
+        .limit(1);
+      if (
+        !trip ||
+        trip.status === RIDE_STATUSES.COMPLETED ||
+        trip.status.startsWith('cancelled')
+      ) {
+        throw new ForbiddenException('Active ride does not belong to this partner');
+      }
+    }
+
+    if (
+      partner.lastHeartbeatAt &&
+      partner.currentLatitude !== null &&
+      partner.currentLongitude !== null
+    ) {
+      const elapsedMs = Date.now() - partner.lastHeartbeatAt.getTime();
+      if (elapsedMs > 0 && elapsedMs <= LOCATION_FRESHNESS_WINDOW_MS) {
+        const observedSpeed =
+          (distanceKm(
+            partner.currentLatitude,
+            partner.currentLongitude,
+            body.latitude,
+            body.longitude,
+          ) /
+            elapsedMs) *
+          3_600_000;
+        if (observedSpeed > MAX_LOCATION_SPEED_KMH) {
+          throw new BadRequestException('Location update exceeds plausible travel speed');
+        }
+      }
+    }
+
     await db
       .update(partnerAvailability)
       .set({
@@ -573,7 +764,17 @@ export class PartnersService {
       .orderBy(desc(deliveryJobs.createdAt))
       .limit(40);
 
-    return openJobs.filter((j) => !declinedIds.has(j.id)).slice(0, 25);
+    return openJobs
+      .filter((j) => !declinedIds.has(j.id))
+      .slice(0, 25)
+      .map((job) => ({
+        id: job.id,
+        orderId: job.orderId ?? job.bundleId ?? job.id,
+        status: job.status,
+        estimatedDistanceKm: job.estimatedDistanceKm,
+        payoutAmount: job.payoutAmount,
+        currency: job.currency,
+      }));
   }
 
   async declineDeliveryJob(identity: AuthenticatedIdentity, jobId: string) {
@@ -980,7 +1181,7 @@ export class PartnersService {
       throw new BadRequestException('Delivery proof photo or recipient name is required');
     }
 
-    const submittedOtp = body.otpVerified?.trim();
+    const submittedOtp = body.otpCode?.trim() || body.otpVerified?.trim();
     let verifiedOtp: string | null = null;
     if (submittedOtp && submittedOtp.length > 0) {
       const ok = await this.verifyDeliveryOtp(job.id, submittedOtp);

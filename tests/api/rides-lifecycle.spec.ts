@@ -23,6 +23,8 @@ vi.mock('@org/database', async () => {
   };
 });
 
+vi.mock('@org/env', () => ({ getServerEnv: () => ({ PAYMENT_PROVIDER: 'mock' }) }));
+
 function makePartnerIdentity(
   overrides: Partial<AuthenticatedIdentity> = {},
 ): AuthenticatedIdentity {
@@ -65,10 +67,13 @@ function makeCustomerIdentity(
   };
 }
 
+let broadcastToOnlinePartners = vi.fn().mockResolvedValue(undefined);
+
 function makeRealtimeMock() {
+  broadcastToOnlinePartners = vi.fn().mockResolvedValue(undefined);
   return {
     notifyUser: vi.fn().mockResolvedValue(undefined),
-    broadcastToOnlinePartners: vi.fn().mockResolvedValue(undefined),
+    broadcastToOnlinePartners,
   };
 }
 
@@ -164,7 +169,6 @@ describe('Rides lifecycle, concurrency, payment states & earnings (#3, #4, #5, #
         };
         return cb(tx);
       });
-
       const service = new RidesService(makeRealtimeMock() as never);
       const result = await service.completeTrip(partner, 'trip-1', {
         actualDistanceKm: 5,
@@ -329,6 +333,9 @@ describe('Rides lifecycle, concurrency, payment states & earnings (#3, #4, #5, #
           }),
         };
         return cb(tx);
+      });
+      mockDb.update.mockReturnValue({
+        set: () => ({ where: async () => undefined }),
       });
 
       const service = new RidesService(makeRealtimeMock() as never);
@@ -761,6 +768,10 @@ describe('Rides lifecycle, concurrency, payment states & earnings (#3, #4, #5, #
       expect(lockCalls).toHaveLength(2);
       expect(r1.status).toBe('fulfilled');
       expect(r2.status).toBe('rejected');
+      expect(broadcastToOnlinePartners).toHaveBeenCalledTimes(1);
+      const publicOffer = broadcastToOnlinePartners.mock.calls[0]?.[0];
+      expect(publicOffer.body).not.toContain(payloadBase.pickupAddress);
+      expect(publicOffer.body).not.toContain(payloadBase.dropoffAddress);
       if (r2.status === 'rejected') {
         expect(r2.reason).toBeInstanceOf(BadRequestException);
       }

@@ -19,6 +19,8 @@ vi.mock('@org/database', async () => {
   };
 });
 
+vi.mock('@org/env', () => ({ getServerEnv: () => ({ PAYMENT_PROVIDER: 'mock' }) }));
+
 function makePartnerIdentity(): AuthenticatedIdentity {
   return {
     userId: 'user-partner-1',
@@ -150,6 +152,9 @@ describe('Ride Payment & Fare Integrity', () => {
       };
       return cb(tx);
     });
+    mockDb.update.mockReturnValue({
+      set: () => ({ where: async () => undefined }),
+    });
 
     const result = await service.completeTrip(makePartnerIdentity(), 'trip-1', {
       actualDistanceKm: 999,
@@ -157,7 +162,8 @@ describe('Ride Payment & Fare Integrity', () => {
     });
 
     expect(result.payment.status).toBe(PAYMENT_STATUSES.PENDING);
-    expect(result.payment.providerTransactionId).toBeNull();
+    expect(result.payment.providerTransactionId).toBeTruthy();
+    expect(result.payment.providerTransactionId).not.toBe('forged_tx_12345');
     // Distance must ignore untrusted driver-supplied actualDistanceKm (999) and use server-authoritative estimatedDistanceKm (6)
     expect(result.trip.actualDistanceKm).toBe(6);
     // No partnerEarnings row should be created for unconfirmed online payment

@@ -29,8 +29,6 @@ export const partnerOnboardingSchema = z.object({
 export const partnerAvailabilitySchema = z.object({
   isOnline: z.boolean(),
   activeCapability: z.enum([PARTNER_CAPABILITIES.DELIVERY, PARTNER_CAPABILITIES.RIDE]).optional(),
-  latitude: z.number().min(-90).max(90).optional(),
-  longitude: z.number().min(-180).max(180).optional(),
 });
 
 export const requestPayoutSchema = z.object({
@@ -41,6 +39,7 @@ export const requestPayoutSchema = z.object({
 export const deliveryProofSchema = z.object({
   recipientName: z.string().trim().min(1).max(120).optional(),
   photoUrl: z.string().url().optional(),
+  otpCode: z.string().trim().min(4).max(12).optional(),
   otpVerified: z.string().trim().min(4).max(12).optional(),
   notes: z.string().trim().max(300).optional(),
 });

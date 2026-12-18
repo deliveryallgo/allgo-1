@@ -16,8 +16,8 @@ import {
   useLiveEvents,
 } from '@org/ui-web';
 import { formatCurrency } from '@org/utils';
-import { CustomerShell } from '../../../components/customer-shell';
-import { API_BASE, customerApi } from '../../../lib/auth';
+import { CustomerShell } from '../../../../components/customer-shell';
+import { API_BASE, customerApi } from '../../../../lib/auth';
 
 interface OrderDetailResponse {
   id: string;
