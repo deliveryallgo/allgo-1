@@ -451,7 +451,9 @@ export class LaundryService {
       await db
         .update(laundryBookings)
         .set({ paymentStatus: 'captured', updatedAt: new Date() })
-        .where(and(eq(laundryBookings.id, booking.id), ne(laundryBookings.paymentStatus, 'captured')));
+        .where(
+          and(eq(laundryBookings.id, booking.id), ne(laundryBookings.paymentStatus, 'captured')),
+        );
       return {
         ...intent,
         bookingId: booking.id,

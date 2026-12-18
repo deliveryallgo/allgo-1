@@ -57,3 +57,49 @@ This file records verified fixes completed during the master remediation pass (`
 - **Root Cause:** 32 files from prior commits and active remediation edits had Prettier formatting differences (`pnpm format:check` exited `1`).
 - **Fix:** Executed `pnpm format` (`nx format:write`) across the workspace and verified the full local quality gate.
 - **Verification:** `pnpm format:check` (exit 0), `pnpm sync:check` (exit 0), `pnpm drizzle-kit check` (exit 0), `pnpm lint` (28/28, exit 0), `pnpm typecheck` (37/37, exit 0), `pnpm exec vitest run` (35/35 files, 258/258 tests, 0 errors, exit 0), and `pnpm build:api` (13/13, exit 0).
+
+## Wave 1–3 Remediation Fixes (`49b3cac` – Wave 3 QA)
+
+### Lane 1A (`49b3cac`) — `BUG-02`, `BUG-06`, `BUG-07`, `BUG-08`, `SEC-STRIPE`
+
+- **BUG-02 (P0):** Added `@UseGuards(AuthGuard)`, `@ApiBearerAuth()`, and `@ApiCookieAuth('allgo.session_token')` to `RidesController.createOnlinePaymentIntent` (`POST /rides/trips/:tripId/payment/intent`) in `apps/api/src/rides/rides.controller.ts`.
+- **BUG-06 (P0):** Updated `StorageService.uploadObject` in `apps/api/src/uploads/storage.service.ts` and `UploadsService` (`uploadDeliveryProof`, `uploadPartnerDocument`) in `apps/api/src/uploads/uploads.service.ts` so `isPrivate: true` never returns `S3_PUBLIC_URL`, always returning authenticated `/api/media/...` proxy URLs instead.
+- **BUG-07 (P1):** Updated `UploadsController.resolveOriginUrl` in `apps/api/src/uploads/uploads.controller.ts` to extract `new URL(configuredOrigin).origin` (with `.replace(/\/api\/auth$/, '')` fallback), preventing `/api/auth/api/media/...` URLs when `BETTER_AUTH_URL` contains `/api/auth`.
+- **BUG-08 (P1):** Expanded `MediaController.getDeliveryProof` in `apps/api/src/uploads/media.controller.ts` to allow the uploading driver, the owning customer (verified against `deliveryProofs` + `deliveryJobs`/`orders`/`orderBundles`), or active `orders:read` platform staff, while rejecting unrelated users with `403 ForbiddenException`.
+- **SEC-STRIPE (P1):** Updated `verifyProviderWebhookSignature` in `libs/payments/src/index.ts` to reject non-numeric (`!Number.isFinite(ts)`) and outside-300s (`Math.abs(now - ts) > 300`) Stripe `t=` timestamps.
+- **Verification:** `tests/api/rides-payment-intent-auth.spec.ts` (4/4), `tests/api/uploads-s3-privacy.spec.ts` (3/3), `tests/unit/payment-webhook-normalization.spec.ts` (6/6), `tests/api/security-medium-low.spec.ts` (6/6), `tests/api/uploads-delivery-proof.spec.ts` (7/7).
+
+### Lane 1B (`b517e49`) — `BUG-01`, `BUG-10`
+
+- **BUG-01 (P0):** Updated `LaundryService.createBooking` in `apps/api/src/laundry/laundry.service.ts` so `paymentMethod: 'online'` initializes `paymentStatus: 'pending'` (never `'captured'`) and `paymentMethod: 'wallet'` debits `WalletService.debitUser` inside the database transaction before marking `paymentStatus: 'captured'`. Added `POST /laundry/bookings/:bookingId/payment/initiate` (`LaundryController.initiateBookingPayment` -> `LaundryService.initiateBookingPayment`) and laundry webhook handling in `apps/api/src/orders/payments/payment-webhook.service.ts`.
+- **BUG-10 (P1):** Updated `LaundryService.completeDriverLeg` in `apps/api/src/laundry/laundry.service.ts` to record `partnerEarnings` idempotently by checking for existing `(partnerId, sourceType, sourceId)` entries inside the transaction and skipping duplicate inserts.
+- **Verification:** `tests/api/laundry-payment-and-earnings.spec.ts` (4/4).
+
+### Lane 1C (`b594914`) — `BUG-03`, `BUG-04`, `DB-IDX`
+
+- **BUG-03 (P0):** Synchronized `database/migrations/meta/_journal.json` across all migration files (`0000`–`0016`) and verified `pnpm drizzle-kit check` (exit `0`).
+- **BUG-04 (P1):** Updated `Dockerfile.api` to `COPY packages ./packages` alongside `apps/api`, `libs`, and `database`, and added `PUBLIC_API_URL` to `.env.example`.
+- **DB-IDX (P2):** Added `database/migrations/0016_platform_indexes.sql` and matching index definitions in `libs/database/src/schema/platform/index.ts` for `platform_banners`, `wallet_ledger`, `support_tickets`, and `support_messages`.
+- **Verification:** `tests/unit/migration-journal-sync.spec.ts` (1/1), `pnpm drizzle-kit check` (exit `0`), `pnpm build:api` (13/13, exit `0`). (`docker build -f Dockerfile.api .` deferred: `docker` CLI unavailable in local Windows host.)
+
+### Lane 1D (`c2d82e2`) — `BUG-05`
+
+- **BUG-05 (P1):** Implemented shared Razorpay/Stripe `PaymentGatewayModal` (`packages/ui/web/src/components/commerce/payment-gateway-modal.tsx`) and `PaymentGatewaySheet` (`packages/ui/mobile/src/components/commerce/payment-gateway-sheet.tsx`) and wired them into web and mobile checkout, rides, and laundry payment flows (`apps/web/customer`, `apps/mobile/customer`).
+- **Verification:** `pnpm lint` (28/28, exit `0`), `pnpm typecheck` (37/37, exit `0`).
+
+### Lane 2A (`b19ea4f`) — `BUG-09`, `BUG-12`, `DUP-01`, `REM-10`
+
+- **BUG-09 (P1):** Added OSM Nominatim geocoding and reverse geocoding support with rate limiting, timeouts, and bounded TTL caching in `apps/api/src/locations/locations.controller.ts`.
+- **BUG-12 (P1):** Added `refundGatewayPayment` (`refundStripePayment` / `refundRazorpayPayment`) in `libs/payments/src/index.ts` and `payoutMethod` (`'wallet' | 'original_source'`) support in `libs/validation/src/orders.ts` and `apps/api/src/orders/orders.service.ts`.
+- **DUP-01 (P2):** Deduplicated `apps/web/admin/src/app/(protected)/dashboard/page.tsx` by redirecting `/dashboard` to `/`.
+- **REM-10 (P2):** Replaced hardcoded support phone in `apps/web/customer/src/components/customer-shell.tsx` with dynamic `/support/config` fetch.
+- **Verification:** `pnpm lint` (28/28, exit `0`), `pnpm typecheck` (37/37, exit `0`), `pnpm build:api` (13/13, exit `0`), `pnpm exec vitest run` (40/40 files, 275/275 tests, exit `0`).
+
+### Wave 3 — QA & Verification Regression Suite
+
+- Added `tests/api/rides-payment-intent-auth.spec.ts` (4 tests), `tests/api/laundry-payment-and-earnings.spec.ts` (4 tests), `tests/api/uploads-s3-privacy.spec.ts` (3 tests), `tests/unit/migration-journal-sync.spec.ts` (1 test), and extended `tests/unit/payment-webhook-normalization.spec.ts` (+4 tests, 6 total).
+- Full Vitest suite: **40/40 files, 275/275 tests passed (exit `0`)**.
+- **Remaining Gate Findings:**
+  - `pnpm format:check` exited `1` on 7 Wave 1 files (`apps/api/src/laundry/laundry.service.ts`, `apps/api/src/orders/payments/payment-webhook.service.ts`, `apps/api/src/uploads/storage.service.ts`, `apps/api/src/uploads/uploads.controller.ts`, `apps/api/src/uploads/uploads.service.ts`, `database/migrations/meta/_journal.json`, `libs/database/src/schema/platform/index.ts`).
+  - `pnpm build:web` exited `1` on Windows (`web-admin`, `web-driver`, `web-merchant`: `os error 1314` Windows symlink privilege; `web-customer`: `TurbopackInternalError` during `<ServerNftJsonAsset as Asset>::content`).
+  - `docker build -f Dockerfile.api .` could not run locally because `docker` is not installed/available in `PATH` on this Windows host.

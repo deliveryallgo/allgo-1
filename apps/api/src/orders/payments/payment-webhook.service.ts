@@ -85,7 +85,9 @@ export class PaymentWebhookService {
     if (provider !== env.PAYMENT_PROVIDER) {
       throw new BadRequestException(`Unsupported payment provider: ${provider}`);
     }
-    const targetCount = [body.orderId, body.rideTripId, body.laundryBookingId].filter(Boolean).length;
+    const targetCount = [body.orderId, body.rideTripId, body.laundryBookingId].filter(
+      Boolean,
+    ).length;
     if (targetCount !== 1) {
       throw new BadRequestException(
         'Webhook must reference exactly one order, ride trip, or laundry booking',
@@ -294,10 +296,7 @@ export class PaymentWebhookService {
             .update(laundryBookings)
             .set({ paymentStatus: 'refunded', updatedAt: new Date() })
             .where(eq(laundryBookings.id, booking.id));
-        } else if (
-          booking.paymentStatus !== 'captured' &&
-          booking.paymentStatus !== 'refunded'
-        ) {
+        } else if (booking.paymentStatus !== 'captured' && booking.paymentStatus !== 'refunded') {
           await tx
             .update(laundryBookings)
             .set({ paymentStatus: body.status, updatedAt: new Date() })
