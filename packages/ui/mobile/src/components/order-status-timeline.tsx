@@ -2,9 +2,25 @@ import { Text, View } from 'react-native';
 import {
   getOrderStatusLabel,
   getOrderTimelineSteps,
+  resolveTimelineSteps,
   type OrderStatusTimelineProps,
+  type SharedTimelineStepDef,
 } from '@org/app-core';
 import { ORDER_STATUSES } from '@org/constants';
+
+export {
+  FOOD_TIMELINE_STEPS,
+  GROCERY_TIMELINE_STEPS,
+  LAUNDRY_TIMELINE_STEPS,
+  PARCEL_TIMELINE_STEPS,
+} from '@org/app-core';
+
+export interface ConfigurableOrderStatusTimelineProps extends OrderStatusTimelineProps {
+  /** Vertical-specific step definitions (e.g. GROCERY_TIMELINE_STEPS). Overrides the Food default. */
+  stepDefs?: readonly SharedTimelineStepDef[];
+  /** Current step key within stepDefs; defaults to the order status. */
+  currentKey?: string;
+}
 
 const TERMINAL_STATUSES = new Set<string>([
   ORDER_STATUSES.CANCELLED,
@@ -15,7 +31,12 @@ const TERMINAL_STATUSES = new Set<string>([
 /**
  * Vertical order status timeline with AllGo rounded-3xl card styling and terminal state banner.
  */
-export function OrderStatusTimeline({ status, steps }: OrderStatusTimelineProps) {
+export function OrderStatusTimeline({
+  status,
+  steps,
+  stepDefs,
+  currentKey,
+}: ConfigurableOrderStatusTimelineProps) {
   if (TERMINAL_STATUSES.has(status)) {
     const isWarning = status === ORDER_STATUSES.REFUNDED;
     return (
@@ -40,7 +61,16 @@ export function OrderStatusTimeline({ status, steps }: OrderStatusTimelineProps)
     );
   }
 
-  const resolvedSteps = steps ?? getOrderTimelineSteps(status);
+  const resolvedSteps = (
+    stepDefs
+      ? resolveTimelineSteps(stepDefs, currentKey ?? status)
+      : (steps ?? getOrderTimelineSteps(status)).map((s) => ({
+          key: s.status as string,
+          label: s.label,
+          completed: s.completed,
+          current: s.current,
+        }))
+  ) as Array<{ key: string; label: string; completed: boolean; current: boolean }>;
 
   return (
     <View className="gap-3 rounded-3xl border border-border bg-surface p-4 shadow-sm">
@@ -61,7 +91,7 @@ export function OrderStatusTimeline({ status, steps }: OrderStatusTimelineProps)
             : 'text-muted';
 
         return (
-          <View key={step.status} className="flex-row items-start gap-3">
+          <View key={step.key} className="flex-row items-start gap-3">
             <View className="items-center pt-0.5">
               <View className={`rounded-full ${dotClass}`} />
               {index < resolvedSteps.length - 1 ? (

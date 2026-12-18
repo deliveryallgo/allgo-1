@@ -1,6 +1,7 @@
 import { PressableFeedback } from 'heroui-native';
 import { useMemo, useState } from 'react';
 import { Image, Linking, Platform, Text, View } from 'react-native';
+import { sortStopsBySequence, type SharedStopPoint } from '@org/app-core';
 import type { GeoPoint } from '@org/types';
 
 export interface MapPreviewProps {
@@ -15,6 +16,31 @@ export interface MapPreviewProps {
   tileUrlTemplate?: string | null;
   tileAttribution?: string | null;
   onOpenExternalMaps?: (point: GeoPoint, label: string) => void;
+  /** Optional ordered stops for multi-stop rides, multi-drop parcels and smart bundles. */
+  stops?: SharedStopPoint[];
+}
+
+function StopsList({ stops }: { stops: SharedStopPoint[] }) {
+  const ordered = sortStopsBySequence(stops);
+  return (
+    <View className="gap-1.5 border-t border-border bg-surface px-3.5 py-2.5">
+      {ordered.map((stop, index) => (
+        <View key={stop.id} className="flex-row items-center gap-2.5">
+          <View
+            className={`h-5 w-5 items-center justify-center rounded-full ${
+              stop.kind === 'dropoff' ? 'bg-success' : 'bg-accent'
+            }`}
+          >
+            <Text className="text-[10px] font-bold text-accent-foreground">{index + 1}</Text>
+          </View>
+          <Text className="flex-1 text-xs font-medium text-foreground" numberOfLines={1}>
+            {stop.label}
+          </Text>
+          <Text className="text-[10px] text-muted uppercase">{stop.kind ?? 'stop'}</Text>
+        </View>
+      ))}
+    </View>
+  );
 }
 
 const TILE_SIZE = 256;
@@ -23,9 +49,7 @@ function resolveApprovedTileTemplate(explicitTemplate?: string | null): string |
   const provider = process.env['EXPO_PUBLIC_MAPS_PROVIDER'];
   const envTemplate = process.env['EXPO_PUBLIC_MAP_TILE_URL_TEMPLATE'];
   const candidate =
-    explicitTemplate?.trim() ||
-    (provider === 'approved_tiles' ? envTemplate?.trim() : '') ||
-    '';
+    explicitTemplate?.trim() || (provider === 'approved_tiles' ? envTemplate?.trim() : '') || '';
 
   if (!candidate) return null;
   const lower = candidate.toLowerCase();
@@ -46,8 +70,7 @@ function latLngToTileCoords(lat: number, lng: number, zoom: number) {
   const clampedLat = Math.max(-85.0511, Math.min(85.0511, lat));
   const latRad = (clampedLat * Math.PI) / 180;
   const xFloat = ((lng + 180) / 360) * n;
-  const yFloat =
-    ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+  const yFloat = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
   const tileX = Math.floor(xFloat);
   const tileY = Math.floor(yFloat);
   const offsetX = (xFloat - tileX) * TILE_SIZE;
@@ -95,6 +118,7 @@ export function MapPreview({
   tileUrlTemplate = null,
   tileAttribution = null,
   onOpenExternalMaps,
+  stops,
 }: MapPreviewProps) {
   const [zoom, setZoom] = useState(compact ? 14 : 15);
   const [tileFailed, setTileFailed] = useState(false);
@@ -128,7 +152,7 @@ export function MapPreview({
     const tiles: Array<{ key: string; url: string; row: number; col: number }> = [];
     for (let dy = -1; dy <= 1; dy += 1) {
       for (let dx = -1; dx <= 1; dx += 1) {
-        const tx = ((tileX + dx) % maxTile + maxTile) % maxTile;
+        const tx = (((tileX + dx) % maxTile) + maxTile) % maxTile;
         const ty = Math.max(0, Math.min(maxTile - 1, tileY + dy));
         tiles.push({
           key: `${zoom}-${tx}-${ty}`,
@@ -148,7 +172,7 @@ export function MapPreview({
     return (
       <View
         style={{ height: mapHeight }}
-        className="border-border items-center justify-center gap-1.5 rounded-3xl border bg-surface p-4"
+        className="items-center justify-center gap-1.5 rounded-3xl border border-border bg-surface p-4"
       >
         <View className="h-10 w-10 items-center justify-center rounded-full bg-default">
           <Text className="text-base font-bold text-muted">◎</Text>
@@ -176,7 +200,7 @@ export function MapPreview({
   };
 
   return (
-    <View className="border-border overflow-hidden rounded-3xl border bg-surface shadow-sm">
+    <View className="overflow-hidden rounded-3xl border border-border bg-surface shadow-sm">
       <View style={{ height: mapHeight }} className="relative w-full overflow-hidden bg-default/60">
         {showApprovedTiles && tileGrid ? (
           <>
@@ -205,9 +229,12 @@ export function MapPreview({
             </View>
 
             {/* Top-Left Status & Label Pill */}
-            <View className="absolute left-3 top-3 flex-row items-center gap-1.5 rounded-full bg-surface/95 px-3 py-1.5 shadow-sm">
+            <View className="absolute top-3 left-3 flex-row items-center gap-1.5 rounded-full bg-surface/95 px-3 py-1.5 shadow-sm">
               <View className="h-2 w-2 rounded-full bg-accent" />
-              <Text className="max-w-[190px] text-xs font-semibold text-foreground" numberOfLines={1}>
+              <Text
+                className="max-w-[190px] text-xs font-semibold text-foreground"
+                numberOfLines={1}
+              >
                 {label}
               </Text>
               {statusLabel ? (
@@ -216,7 +243,7 @@ export function MapPreview({
             </View>
 
             {/* Top-Right Zoom Controls */}
-            <View className="absolute right-3 top-3 gap-1">
+            <View className="absolute top-3 right-3 gap-1">
               <PressableFeedback
                 accessibilityLabel="Zoom in map"
                 onPress={() => setZoom((z) => Math.min(18, z + 1))}
@@ -255,7 +282,7 @@ export function MapPreview({
             {/* Bottom-Right Open Maps CTA */}
             <PressableFeedback
               onPress={handleOpenMaps}
-              className="absolute bottom-3 right-3 rounded-full bg-accent px-3.5 py-1.5 shadow-sm"
+              className="absolute right-3 bottom-3 rounded-full bg-accent px-3.5 py-1.5 shadow-sm"
             >
               <Text className="text-xs font-semibold text-accent-foreground">
                 {secondaryPoint ? 'Directions ↗' : 'Open in Maps ↗'}
@@ -289,7 +316,9 @@ export function MapPreview({
                 <View className="flex-row items-center gap-2.5">
                   <View className="h-2.5 w-2.5 rounded-full bg-accent" />
                   <View className="min-w-0 flex-1">
-                    <Text className="text-[10px] font-semibold text-muted uppercase">Pickup / Live</Text>
+                    <Text className="text-[10px] font-semibold text-muted uppercase">
+                      Pickup / Live
+                    </Text>
                     <Text className="text-xs font-bold text-foreground" numberOfLines={1}>
                       {label}
                     </Text>
@@ -323,9 +352,7 @@ export function MapPreview({
             {/* Bottom Action Row */}
             <View className="flex-row items-center justify-between gap-2">
               <Text className="flex-1 text-[11px] text-muted" numberOfLines={1}>
-                {secondaryPoint
-                  ? 'Route summary active'
-                  : 'GPS coordinates ready'}
+                {secondaryPoint ? 'Route summary active' : 'GPS coordinates ready'}
               </Text>
               <PressableFeedback
                 onPress={handleOpenMaps}
@@ -341,8 +368,10 @@ export function MapPreview({
         )}
       </View>
 
+      {stops?.length ? <StopsList stops={stops} /> : null}
+
       {/* Footer Metadata Bar */}
-      <View className="border-border flex-row items-center justify-between gap-2 border-t bg-surface px-3.5 py-2.5">
+      <View className="flex-row items-center justify-between gap-2 border-t border-border bg-surface px-3.5 py-2.5">
         <View className="min-w-0 flex-1">
           <Text className="text-[11px] font-medium text-muted" numberOfLines={1}>
             {secondaryPoint

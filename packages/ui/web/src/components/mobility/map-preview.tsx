@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { sortStopsBySequence, type SharedStopPoint } from '@org/app-core';
 import type { GeoPoint } from '@org/types';
 import { Button, Chip, Surface } from '@heroui/react';
 import { cn } from '../../utils';
@@ -15,6 +16,8 @@ export interface WebMapPreviewProps {
   heightClassName?: string;
   compact?: boolean;
   className?: string;
+  /** Optional ordered stops for multi-stop rides, multi-drop parcels and smart bundles. */
+  stops?: SharedStopPoint[];
 }
 
 function haversineKm(a: GeoPoint, b: GeoPoint): number {
@@ -42,6 +45,7 @@ export function MapPreview({
   heightClassName,
   compact = false,
   className,
+  stops,
 }: WebMapPreviewProps) {
   const [zoomDelta, setZoomDelta] = useState(0);
 
@@ -160,7 +164,9 @@ export function MapPreview({
       </div>
 
       {/* Live OpenStreetMap Embed */}
-      <div className={cn('relative w-full bg-default', heightClassName ?? (compact ? 'h-44' : 'h-64'))}>
+      <div
+        className={cn('relative w-full bg-default', heightClassName ?? (compact ? 'h-44' : 'h-64'))}
+      >
         <iframe
           title={label}
           src={embedUrl}
@@ -169,6 +175,30 @@ export function MapPreview({
           referrerPolicy="no-referrer-when-downgrade"
         />
       </div>
+
+      {stops?.length ? (
+        <ol
+          aria-label="Route stops"
+          className="space-y-1.5 border-t border-border bg-surface px-3.5 py-2.5"
+        >
+          {sortStopsBySequence(stops).map((stop, index) => (
+            <li key={stop.id} className="flex items-center gap-2.5 text-xs">
+              <span
+                className={cn(
+                  'flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white',
+                  stop.kind === 'dropoff' ? 'bg-success' : 'bg-accent',
+                )}
+              >
+                {index + 1}
+              </span>
+              <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                {stop.label}
+              </span>
+              <span className="text-[10px] text-muted uppercase">{stop.kind ?? 'stop'}</span>
+            </li>
+          ))}
+        </ol>
+      ) : null}
 
       {/* Footer Coordinates + Directions */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface px-3.5 py-2">

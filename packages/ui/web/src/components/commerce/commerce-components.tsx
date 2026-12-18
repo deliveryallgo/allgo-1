@@ -1,17 +1,23 @@
 'use client';
 
-import type {
-  AddressPickerProps,
-  CartDrawerProps,
-  CartLineItemProps,
-  CatalogItemCardProps,
-  OfferBadgeProps,
-  OrderCardProps,
-  OrderStatusTimelineProps,
-  PriceSummaryProps,
-  StoreCardProps,
+import {
+  calculateDiscountPercent,
+  getOrderStatusLabel,
+  getOrderTimelineSteps,
+  resolveTimelineSteps,
+  type AddressPickerProps,
+  type CartDrawerProps,
+  type CartLineItemProps,
+  type CatalogItemCardProps,
+  type OfferBadgeProps,
+  type OrderCardProps,
+  type OrderStatusTimelineProps,
+  type PriceSummaryProps,
+  type SharedFareRow,
+  type SharedLineItem,
+  type SharedTimelineStepDef,
+  type StoreCardProps,
 } from '@org/app-core';
-import { getOrderStatusLabel, getOrderTimelineSteps } from '@org/app-core';
 import { formatCurrency } from '@org/utils';
 import { Chip, Surface } from '@heroui/react';
 import { cn } from '../../utils';
@@ -66,10 +72,7 @@ export function StoreCard({ store, onSelect, onFollow, isFollowing = false }: St
         <div className="flex items-center gap-3">
           <span>{store.distanceKm.toFixed(1)} km away</span>
           <span>•</span>
-          <span>
-            {store.ratingAverage ? `${Number(store.ratingAverage).toFixed(1)} ★` : 'New'}
-          </span>
-
+          <span>{store.ratingAverage ? `${Number(store.ratingAverage).toFixed(1)} ★` : 'New'}</span>
         </div>
         <AppButton size="sm" variant="primary" onPress={() => onSelect(store.storeId)}>
           View Store
@@ -110,9 +113,7 @@ export function CatalogItemCard({
           {item.description ? (
             <p className="line-clamp-2 text-xs text-muted">{item.description}</p>
           ) : null}
-          <p className="text-sm font-semibold text-foreground">
-            {formatCurrency(item.basePrice)}
-          </p>
+          <p className="text-sm font-semibold text-foreground">{formatCurrency(item.basePrice)}</p>
         </div>
       </div>
 
@@ -192,12 +193,7 @@ export function CartLineItem({ item, onUpdateQuantity, onRemove }: CartLineItemP
             +
           </AppButton>
         </div>
-        <AppButton
-          size="sm"
-          variant="ghost"
-          aria-label={`Remove ${item.name}`}
-          onPress={onRemove}
-        >
+        <AppButton size="sm" variant="ghost" aria-label={`Remove ${item.name}`} onPress={onRemove}>
           Remove
         </AppButton>
       </div>
@@ -205,7 +201,12 @@ export function CartLineItem({ item, onUpdateQuantity, onRemove }: CartLineItemP
   );
 }
 
-export function PriceSummary({ summary, currency = 'INR' }: PriceSummaryProps) {
+export interface WebPriceSummaryProps extends PriceSummaryProps {
+  /** Generic itemized rows (tips, surge, packaging, handling, GST, discounts...). */
+  rows?: SharedFareRow[];
+}
+
+export function PriceSummary({ summary, currency = 'INR', rows }: WebPriceSummaryProps) {
   return (
     <div className="space-y-2 rounded-xl border border-border bg-surface p-4 text-sm">
       <div className="flex items-center justify-between text-muted">
@@ -226,11 +227,92 @@ export function PriceSummary({ summary, currency = 'INR' }: PriceSummaryProps) {
           <span>-{formatCurrency(summary.discountAmount, currency)}</span>
         </div>
       ) : null}
+      {rows?.map((row) => (
+        <div
+          key={row.key}
+          className={cn(
+            'flex items-center justify-between',
+            row.tone === 'discount' ? 'text-success' : 'text-muted',
+            row.tone === 'total' && 'font-semibold text-foreground',
+          )}
+        >
+          <span>
+            {row.label}
+            {row.hint ? <span className="ml-1 text-[11px] opacity-70">({row.hint})</span> : null}
+          </span>
+          <span>
+            {row.tone === 'discount' || row.amount < 0 ? '-' : ''}
+            {formatCurrency(Math.abs(row.amount), currency)}
+          </span>
+        </div>
+      ))}
       <div className="flex items-center justify-between border-t border-border pt-2 text-base font-semibold text-foreground">
         <span>Total</span>
         <span>{formatCurrency(summary.totalAmount, currency)}</span>
       </div>
     </div>
+  );
+}
+
+export interface WebOrderItemsListProps {
+  items: SharedLineItem[];
+  currency?: string;
+  actionLabel?: string;
+  onAction?: (itemId: string) => void;
+}
+
+/** Shared line-item list for Food, Grocery, Laundry and Parcel orders. */
+export function OrderItemsList({
+  items,
+  currency = 'INR',
+  actionLabel,
+  onAction,
+}: WebOrderItemsListProps) {
+  return (
+    <ul className="divide-y divide-border rounded-xl border border-border bg-surface px-4">
+      {items.map((item) => {
+        const percent = calculateDiscountPercent(item.unitPrice, item.mrp);
+        return (
+          <li key={item.id} className="flex items-start justify-between gap-3 py-3">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className="text-sm font-medium text-foreground">
+                {item.quantity}× {item.name}
+                {item.unitLabel ? (
+                  <span className="ml-1 text-xs text-muted">({item.unitLabel})</span>
+                ) : null}
+              </p>
+              {item.modifiersSummary ? (
+                <p className="text-xs text-muted">{item.modifiersSummary}</p>
+              ) : null}
+              {item.itemNote ? <p className="text-xs text-muted italic">{item.itemNote}</p> : null}
+              {item.statusBadge ? (
+                <Chip size="sm" color="accent" variant="soft">
+                  {item.statusBadge}
+                </Chip>
+              ) : null}
+            </div>
+            <div className="flex shrink-0 flex-col items-end gap-1">
+              <p className="text-sm font-semibold text-foreground">
+                {formatCurrency(item.lineTotal ?? item.unitPrice, currency)}
+              </p>
+              {percent > 0 ? (
+                <p className="text-xs">
+                  <span className="text-muted line-through">
+                    {formatCurrency(item.mrp ?? 0, currency)}
+                  </span>{' '}
+                  <span className="font-semibold text-success">{percent}% OFF</span>
+                </p>
+              ) : null}
+              {onAction && actionLabel ? (
+                <AppButton size="sm" variant="ghost" onPress={() => onAction(item.id)}>
+                  {actionLabel}
+                </AppButton>
+              ) : null}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -305,10 +387,7 @@ export function OrderCard({ order, onSelect, actionLabel, onAction }: OrderCardP
         : 'accent';
 
   return (
-    <Surface
-      variant="default"
-      className="flex flex-col gap-3 rounded-2xl border border-border p-4"
-    >
+    <Surface variant="default" className="flex flex-col gap-3 rounded-2xl border border-border p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -319,9 +398,7 @@ export function OrderCard({ order, onSelect, actionLabel, onAction }: OrderCardP
               {getOrderStatusLabel(order.status)}
             </Chip>
           </div>
-          <p className="text-xs text-muted">
-            {new Date(order.createdAt).toLocaleString()}
-          </p>
+          <p className="text-xs text-muted">{new Date(order.createdAt).toLocaleString()}</p>
         </div>
         <p className="text-sm font-semibold text-foreground">
           {formatCurrency(Number(order.totalAmount))}
@@ -344,13 +421,41 @@ export function OrderCard({ order, onSelect, actionLabel, onAction }: OrderCardP
   );
 }
 
-export function OrderStatusTimeline({ status, steps }: OrderStatusTimelineProps) {
-  const timelineSteps = steps ?? getOrderTimelineSteps(status);
+export {
+  FOOD_TIMELINE_STEPS,
+  GROCERY_TIMELINE_STEPS,
+  LAUNDRY_TIMELINE_STEPS,
+  PARCEL_TIMELINE_STEPS,
+} from '@org/app-core';
+
+export interface ConfigurableOrderStatusTimelineProps extends OrderStatusTimelineProps {
+  /** Vertical-specific step definitions (e.g. GROCERY_TIMELINE_STEPS). Overrides the Food default. */
+  stepDefs?: readonly SharedTimelineStepDef[];
+  /** Current step key within stepDefs; defaults to the order status. */
+  currentKey?: string;
+}
+
+export function OrderStatusTimeline({
+  status,
+  steps,
+  stepDefs,
+  currentKey,
+}: ConfigurableOrderStatusTimelineProps) {
+  const timelineSteps = (
+    stepDefs
+      ? resolveTimelineSteps(stepDefs, currentKey ?? status)
+      : (steps ?? getOrderTimelineSteps(status)).map((s) => ({
+          key: s.status as string,
+          label: s.label,
+          completed: s.completed,
+          current: s.current,
+        }))
+  ) as Array<{ key: string; label: string; completed: boolean; current: boolean }>;
 
   return (
     <div className="space-y-3" aria-label="Order status timeline">
       {timelineSteps.map((step, index) => (
-        <div key={step.status} className="flex items-start gap-3">
+        <div key={step.key} className="flex items-start gap-3">
           <div className="flex flex-col items-center">
             <span
               className={cn(
@@ -365,12 +470,7 @@ export function OrderStatusTimeline({ status, steps }: OrderStatusTimelineProps)
               {step.completed ? '✓' : index + 1}
             </span>
             {index < timelineSteps.length - 1 ? (
-              <span
-                className={cn(
-                  'mt-1 h-5 w-0.5',
-                  step.completed ? 'bg-success' : 'bg-border',
-                )}
-              />
+              <span className={cn('mt-1 h-5 w-0.5', step.completed ? 'bg-success' : 'bg-border')} />
             ) : null}
           </div>
           <div className="pt-0.5">
@@ -389,12 +489,7 @@ export function OrderStatusTimeline({ status, steps }: OrderStatusTimelineProps)
   );
 }
 
-export function AddressPicker({
-  addresses,
-  selectedId,
-  onSelect,
-  onAddNew,
-}: AddressPickerProps) {
+export function AddressPicker({ addresses, selectedId, onSelect, onAddNew }: AddressPickerProps) {
   if (addresses.length === 0) {
     return (
       <AppEmptyState

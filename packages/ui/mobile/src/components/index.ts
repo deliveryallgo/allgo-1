@@ -92,3 +92,6 @@ export * from './auth/auth-screen-layout';
 export * from './auth/auth-primary-button';
 export * from './auth/phone-login-screen';
 export * from './auth/phone-verification-screen';
+export * from './commerce/invoice-receipt-card';
+export * from './primitives/schedule-slot-picker';
+export * from './feedback/issue-claim-sheet';

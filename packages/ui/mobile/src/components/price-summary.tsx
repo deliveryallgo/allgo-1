@@ -1,12 +1,17 @@
 import { Text, View } from 'react-native';
-import type { PriceSummaryProps } from '@org/app-core';
+import type { PriceSummaryProps, SharedFareRow } from '@org/app-core';
 import { formatCurrency } from '@org/utils';
 
 /**
  * Itemized price breakdown for mobile carts and order summaries.
  * Styled in AllGo elevated rounded-3xl card layout with highlighted total row.
  */
-export function PriceSummary({ summary, lines, currency }: PriceSummaryProps) {
+export interface MobilePriceSummaryProps extends PriceSummaryProps {
+  /** Generic itemized rows (tips, surge, packaging, handling, GST, discounts...). */
+  rows?: SharedFareRow[];
+}
+
+export function PriceSummary({ summary, lines, currency, rows }: MobilePriceSummaryProps) {
   return (
     <View className="gap-2.5 rounded-3xl border border-border bg-surface p-4 shadow-sm">
       <Text className="text-xs font-bold tracking-wider text-muted uppercase">Bill Summary</Text>
@@ -53,6 +58,30 @@ export function PriceSummary({ summary, lines, currency }: PriceSummaryProps) {
           ) : null}
         </>
       )}
+      {rows?.map((row) => (
+        <View key={row.key} className="flex-row items-center justify-between gap-2">
+          <Text
+            className={`flex-1 text-sm ${
+              row.tone === 'discount'
+                ? 'text-success'
+                : row.tone === 'total'
+                  ? 'font-bold text-foreground'
+                  : 'text-muted'
+            }`}
+          >
+            {row.label}
+            {row.hint ? ` (${row.hint})` : ''}
+          </Text>
+          <Text
+            className={`text-sm font-medium ${
+              row.tone === 'discount' || row.amount < 0 ? 'text-success' : 'text-foreground'
+            }`}
+          >
+            {row.tone === 'discount' || row.amount < 0 ? '-' : ''}
+            {formatCurrency(Math.abs(row.amount), currency)}
+          </Text>
+        </View>
+      ))}
       <View className="my-1 h-px bg-border" />
       <View className="flex-row items-center justify-between">
         <Text className="text-base font-extrabold text-foreground">To Pay</Text>
