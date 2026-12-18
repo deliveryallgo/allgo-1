@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
@@ -9,7 +9,6 @@ import {
   BoxIcon,
   Building01Icon,
   CheckmarkCircle02Icon,
-  Clock01Icon,
   File01Icon,
   Home01Icon,
   Location01Icon,
@@ -19,18 +18,30 @@ import {
 import { Button, Card, Chip, Input, PressableFeedback } from 'heroui-native';
 import { useThemeColor } from 'heroui-native/hooks';
 import { PARCEL_SIZES, type ParcelSize } from '@org/constants';
-import type { MobileFileAsset } from '@org/app-core';
+import type {
+  MobileFileAsset,
+  SharedFareRow,
+  SharedScheduleSlot,
+  SharedStopPoint,
+} from '@org/app-core';
 import {
   AppEmptyState,
   BrandHeader,
   DriverInfoCard,
   FileUpload,
+  MapPreview,
   PaymentGatewaySheet,
+  PriceSummary,
+  QuantityStepper,
+  ScheduleSlotPicker,
   SegmentedControl,
+  SwitchRow,
   detectCurrentLocation,
   mobileAppName,
   useLivePolling,
   useToast,
+  type MobilePaymentCheckoutPayload,
+  type MobilePaymentGatewayProvider,
   type MobilePaymentGatewayStatus,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
@@ -39,8 +50,26 @@ import { searchCustomerAddresses, type CustomerGeocodedLocation } from '../../..
 interface ParcelEstimateResponse {
   distanceKm: number;
   estimatedMinutes: number;
+  baseDistanceFare: number;
+  weightSurcharge: number;
+  billableWeightKg: number;
+  helperFee: number;
+  insuranceFee: number;
+  extraStopsFee: number;
+  extraStopCount: number;
+  subtotal: number;
+  gstAmount: number;
+  fee: number;
+  totalAmount: number;
   estimatedFee: string;
   currency: string;
+  rows: SharedFareRow[];
+}
+
+interface ExtraDropoffStop {
+  id: string;
+  address: string;
+  coords: { lat: number; lng: number } | null;
 }
 
 interface SavedAddressSummary {
@@ -56,11 +85,14 @@ interface SavedAddressSummary {
 interface ParcelItem {
   id: string;
   status: string;
+  rtoStatus?: string | null;
   estimatedDistanceKm: number;
   payoutAmount: string;
+  feeAmount?: string | null;
   currency: string;
   pickupAddress: string;
   dropoffAddress: string;
+  publicTrackingToken?: string | null;
   createdAt: string;
   driver?: {
     name: string;
@@ -72,9 +104,15 @@ interface ParcelItem {
 interface ParcelPaymentSheetState {
   visible: boolean;
   parcelId: string | null;
+  provider?: MobilePaymentGatewayProvider | null;
   status: MobilePaymentGatewayStatus;
   message: string;
+  providerTransactionId?: string | null;
+  checkoutPayload?: MobilePaymentCheckoutPayload | null;
+  clientSecret?: string | null;
 }
+
+const MAX_EXTRA_STOPS = 4; // 1 primary dropoff + up to 4 extra = 5 max dropoff stops
 
 const SIZE_OPTIONS: Array<{
   key: ParcelSize;
@@ -113,13 +151,59 @@ const SIZE_OPTIONS: Array<{
   },
 ];
 
-const CONTENT_PRESETS = [
+const GOODS_CATEGORIES = [
   'Documents',
-  'Food Box',
+  'Food & Tiffin',
   'Groceries',
   'Electronics',
-  'Keys / Clothes',
+  'Apparel & Keys',
+  'Fragile / Glass',
+  'Home Shifting',
 ] as const;
+
+function buildUpcomingScheduleSlots(): SharedScheduleSlot[] {
+  const windows = [
+    { startHour: 9, endHour: 11, label: '9 AM – 11 AM' },
+    { startHour: 11, endHour: 13, label: '11 AM – 1 PM' },
+    { startHour: 14, endHour: 16, label: '2 PM – 4 PM' },
+    { startHour: 16, endHour: 18, label: '4 PM – 6 PM' },
+    { startHour: 18, endHour: 20, label: '6 PM – 8 PM' },
+  ];
+  const now = new Date();
+  const slots: SharedScheduleSlot[] = [];
+  for (let dayOffset = 0; dayOffset < 3; dayOffset += 1) {
+    const base = new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset);
+    for (const win of windows) {
+      const start = new Date(
+        base.getFullYear(),
+        base.getMonth(),
+        base.getDate(),
+        win.startHour,
+        0,
+        0,
+        0,
+      );
+      const end = new Date(
+        base.getFullYear(),
+        base.getMonth(),
+        base.getDate(),
+        win.endHour,
+        0,
+        0,
+        0,
+      );
+      const isAvailable = start.getTime() > now.getTime() + 30 * 60_000;
+      slots.push({
+        id: `${dayOffset}-${win.startHour}`,
+        label: win.label,
+        startsAt: start.toISOString(),
+        endsAt: end.toISOString(),
+        isAvailable,
+      });
+    }
+  }
+  return slots;
+}
 
 function getSavedPlaceIcon(label: string): IconSvgElement {
   const lower = label.trim().toLowerCase();
@@ -140,16 +224,39 @@ export default function CustomerParcelScreen() {
   const [dropoffAddress, setDropoffAddress] = useState('');
   const [pickupCoords, setPickupCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [dropoffCoords, setDropoffCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [extraStops, setExtraStops] = useState<ExtraDropoffStop[]>([]);
   const [pickupSuggestions, setPickupSuggestions] = useState<CustomerGeocodedLocation[]>([]);
   const [dropoffSuggestions, setDropoffSuggestions] = useState<CustomerGeocodedLocation[]>([]);
   const [savedAddresses, setSavedAddresses] = useState<SavedAddressSummary[]>([]);
+
   const [recipientName, setRecipientName] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
   const [packageDescription, setPackageDescription] = useState('');
   const [parcelImageUrl, setParcelImageUrl] = useState<string | undefined>(undefined);
   const [uploadingParcelImage, setUploadingParcelImage] = useState(false);
+
   const [packageSize, setPackageSize] = useState<ParcelSize>(PARCEL_SIZES.SMALL);
-  const [paymentMethod, setPaymentMethod] = useState<'online' | 'cod'>('online');
+  const [weightKgText, setWeightKgText] = useState('');
+  const [lengthCmText, setLengthCmText] = useState('');
+  const [widthCmText, setWidthCmText] = useState('');
+  const [heightCmText, setHeightCmText] = useState('');
+  const [goodsCategory, setGoodsCategory] = useState<string>('Documents');
+  const [isFragile, setIsFragile] = useState(false);
+  const [declaredValueText, setDeclaredValueText] = useState('');
+
+  const [helperCount, setHelperCount] = useState(0);
+  const [loadingFloor, setLoadingFloor] = useState(0);
+  const [unloadingFloor, setUnloadingFloor] = useState(0);
+  const [hasLift, setHasLift] = useState(true);
+
+  const [payerRole, setPayerRole] = useState<'sender' | 'receiver'>('sender');
+  const [paymentMethod, setPaymentMethod] = useState<'online' | 'wallet' | 'cod'>('online');
+  const [scheduleMode, setScheduleMode] = useState<'asap' | 'scheduled'>('asap');
+  const scheduleSlots = useMemo(() => buildUpcomingScheduleSlots(), []);
+  const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
+  const [selectedSlotStartsAt, setSelectedSlotStartsAt] = useState<string | null>(null);
+  const [restrictedItemsConfirmed, setRestrictedItemsConfirmed] = useState(false);
+
   const [estimate, setEstimate] = useState<ParcelEstimateResponse | null>(null);
   const [estimating, setEstimating] = useState(false);
   const [parcels, setParcels] = useState<ParcelItem[]>([]);
@@ -160,8 +267,12 @@ export default function CustomerParcelScreen() {
   const [paymentSheet, setPaymentSheet] = useState<ParcelPaymentSheetState>({
     visible: false,
     parcelId: null,
+    provider: null,
     status: 'pending',
     message: '',
+    providerTransactionId: null,
+    checkoutPayload: null,
+    clientSecret: null,
   });
   const parcelKeyRef = useRef(`parcel-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
@@ -186,7 +297,10 @@ export default function CustomerParcelScreen() {
   useLivePolling(
     loadParcels,
     15_000,
-    parcels.some((p) => p.status !== 'delivered' && p.status !== 'cancelled'),
+    parcels.some(
+      (p) =>
+        p.status !== 'delivered' && p.status !== 'cancelled' && p.rtoStatus !== 'rto_completed',
+    ),
   );
 
   useEffect(() => {
@@ -247,19 +361,69 @@ export default function CustomerParcelScreen() {
     setEstimate(null);
   };
 
-  const handleApplyContentPreset = (preset: string) => {
-    setPackageDescription((prev) => {
-      const parts = prev
-        .split(',')
-        .map((p) => p.trim())
-        .filter(Boolean);
-      const existsIdx = parts.findIndex((p) => p.toLowerCase() === preset.toLowerCase());
-      if (existsIdx >= 0) {
-        parts.splice(existsIdx, 1);
-        return parts.join(', ');
+  const handleAddExtraStop = () => {
+    if (extraStops.length >= MAX_EXTRA_STOPS) {
+      showToast({
+        title: 'Maximum stops reached',
+        description: 'Up to 5 total dropoff stops are supported per parcel.',
+        tone: 'warning',
+      });
+      return;
+    }
+    setExtraStops((prev) => [
+      ...prev,
+      { id: `stop-${Date.now()}-${prev.length}`, address: '', coords: null },
+    ]);
+    setEstimate(null);
+  };
+
+  const parseProInputs = () => {
+    const weightKg = Number.parseFloat(weightKgText);
+    const lengthCm = Number.parseInt(lengthCmText, 10);
+    const widthCm = Number.parseInt(widthCmText, 10);
+    const heightCm = Number.parseInt(heightCmText, 10);
+    const declaredValue = Number.parseFloat(declaredValueText);
+    return {
+      weightKg: Number.isFinite(weightKg) && weightKg > 0 ? weightKg : undefined,
+      lengthCm: Number.isFinite(lengthCm) && lengthCm > 0 ? lengthCm : undefined,
+      widthCm: Number.isFinite(widthCm) && widthCm > 0 ? widthCm : undefined,
+      heightCm: Number.isFinite(heightCm) && heightCm > 0 ? heightCm : undefined,
+      goodsCategory: goodsCategory || undefined,
+      isFragile,
+      declaredValue:
+        Number.isFinite(declaredValue) && declaredValue > 0 ? declaredValue : undefined,
+      helperCount,
+      loadingFloor,
+      unloadingFloor,
+      hasLift,
+      payerRole,
+      scheduledAt:
+        scheduleMode === 'scheduled' && selectedSlotStartsAt ? selectedSlotStartsAt : undefined,
+    };
+  };
+
+  const resolveAllStops = async (
+    resolvedDropoff: { lat: number; lng: number },
+    resolvedDropoffAddress: string,
+  ) => {
+    const stops: Array<{ address: string; latitude: number; longitude: number }> = [
+      {
+        address: resolvedDropoffAddress,
+        latitude: resolvedDropoff.lat,
+        longitude: resolvedDropoff.lng,
+      },
+    ];
+    for (const stop of extraStops) {
+      const addr = stop.address.trim();
+      if (!addr) continue;
+      // oxlint-disable-next-line eslint/no-await-in-loop
+      const pt = stop.coords ?? (await geocodePlace(addr));
+      if (!pt) {
+        throw new Error(`Could not locate stop address "${addr}"`);
       }
-      return [...parts, preset].join(', ');
-    });
+      stops.push({ address: addr, latitude: pt.lat, longitude: pt.lng });
+    }
+    return stops;
   };
 
   const handleEstimateParcel = useCallback(
@@ -288,6 +452,9 @@ export default function CustomerParcelScreen() {
           }
           return;
         }
+        setPickupCoords(resolvedPickup);
+        setDropoffCoords(resolvedDropoff);
+        const allDropoffs = await resolveAllStops(resolvedDropoff, dropoffAddress.trim());
         const est = await mobileCustomerApi.request<ParcelEstimateResponse>('/parcels/estimate', {
           method: 'POST',
           body: JSON.stringify({
@@ -296,6 +463,8 @@ export default function CustomerParcelScreen() {
             dropoffLatitude: resolvedDropoff.lat,
             dropoffLongitude: resolvedDropoff.lng,
             packageSize: sizeOverride ?? packageSize,
+            stops: allDropoffs,
+            ...parseProInputs(),
           }),
         });
         setEstimate(est);
@@ -311,7 +480,30 @@ export default function CustomerParcelScreen() {
         setEstimating(false);
       }
     },
-    [dropoffAddress, dropoffCoords, packageSize, pickupAddress, pickupCoords, showToast],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      dropoffAddress,
+      dropoffCoords,
+      extraStops,
+      goodsCategory,
+      hasLift,
+      heightCmText,
+      helperCount,
+      isFragile,
+      lengthCmText,
+      loadingFloor,
+      packageSize,
+      payerRole,
+      pickupAddress,
+      pickupCoords,
+      scheduleMode,
+      selectedSlotStartsAt,
+      showToast,
+      unloadingFloor,
+      weightKgText,
+      widthCmText,
+      declaredValueText,
+    ],
   );
 
   const handleSelectPackageSize = (nextSize: ParcelSize) => {
@@ -332,10 +524,18 @@ export default function CustomerParcelScreen() {
         name: asset.name,
         type: asset.type || 'image/jpeg',
       } as unknown as Blob);
-      const uploaded = await mobileCustomerApi.request<{ url: string }>('/uploads/parcel', {
-        method: 'POST',
-        body: formData,
-      });
+      let uploaded: { url: string };
+      try {
+        uploaded = await mobileCustomerApi.request<{ url: string }>('/uploads/parcel', {
+          method: 'POST',
+          body: formData,
+        });
+      } catch {
+        uploaded = await mobileCustomerApi.request<{ url: string }>('/uploads/avatar', {
+          method: 'POST',
+          body: formData,
+        });
+      }
       setParcelImageUrl(uploaded.url);
     } catch (err) {
       showToast({
@@ -383,6 +583,14 @@ export default function CustomerParcelScreen() {
       });
       return;
     }
+    if (!restrictedItemsConfirmed) {
+      showToast({
+        title: 'Confirmation required',
+        description: 'Confirm your parcel does not contain prohibited or hazardous items.',
+        tone: 'warning',
+      });
+      return;
+    }
     if (
       !pickupAddress.trim() ||
       !dropoffAddress.trim() ||
@@ -392,6 +600,14 @@ export default function CustomerParcelScreen() {
       showToast({
         title: 'Recipient details required',
         description: 'Enter pickup, dropoff, recipient name, and a valid phone number.',
+        tone: 'warning',
+      });
+      return;
+    }
+    if (scheduleMode === 'scheduled' && !selectedSlotStartsAt) {
+      showToast({
+        title: 'Schedule slot required',
+        description: 'Choose a pickup time slot or switch back to ASAP.',
         tone: 'warning',
       });
       return;
@@ -412,22 +628,16 @@ export default function CustomerParcelScreen() {
         return;
       }
 
-      const est = await mobileCustomerApi
-        .request<ParcelEstimateResponse>('/parcels/estimate', {
-          method: 'POST',
-          body: JSON.stringify({
-            pickupLatitude: resolvedPickup.lat,
-            pickupLongitude: resolvedPickup.lng,
-            dropoffLatitude: resolvedDropoff.lat,
-            dropoffLongitude: resolvedDropoff.lng,
-            packageSize,
-          }),
-        })
-        .catch(() => null);
-      if (est) setEstimate(est);
+      const allDropoffs = await resolveAllStops(resolvedDropoff, dropoffAddress.trim());
+      const proInputs = parseProInputs();
 
       const created = await mobileCustomerApi.request<{
         deliveryJob?: { id?: string; paymentStatus?: string };
+        provider?: MobilePaymentGatewayProvider | null;
+        providerTransactionId?: string | null;
+        paymentStatus?: string | null;
+        checkoutPayload?: MobilePaymentCheckoutPayload | null;
+        clientSecret?: string | null;
       }>('/parcels/request', {
         method: 'POST',
         body: JSON.stringify({
@@ -437,12 +647,16 @@ export default function CustomerParcelScreen() {
           pickupLongitude: resolvedPickup.lng,
           dropoffLatitude: resolvedDropoff.lat,
           dropoffLongitude: resolvedDropoff.lng,
+          stops: allDropoffs,
           recipientName: recipientName.trim(),
           recipientPhone: recipientPhone.trim(),
           packageSize,
           paymentMethod,
+          imageUrl: parcelImageUrl,
+          restrictedItemsConfirmed: true,
           packageDescription: packageDescription.trim() || undefined,
           idempotencyKey: parcelKeyRef.current,
+          ...proInputs,
         }),
       });
       parcelKeyRef.current = `parcel-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -454,16 +668,24 @@ export default function CustomerParcelScreen() {
       setRecipientName('');
       setRecipientPhone('');
       setPackageDescription('');
+      setExtraStops([]);
       const createdId = created?.deliveryJob?.id;
+      const resolvedPaymentStatus =
+        created?.paymentStatus ?? created?.deliveryJob?.paymentStatus ?? 'pending';
+
       if (paymentMethod === 'online' && createdId) {
-        const captured = created?.deliveryJob?.paymentStatus === 'captured';
+        const captured = resolvedPaymentStatus === 'captured';
         setPaymentSheet({
           visible: true,
           parcelId: createdId,
+          provider: created?.provider ?? 'razorpay',
           status: captured ? 'success' : 'pending',
           message: captured
             ? 'Payment confirmed! Your parcel pickup is being arranged.'
-            : 'Online payment is pending. Check status below once you have paid.',
+            : 'Complete online checkout below to confirm your parcel payment.',
+          providerTransactionId: created?.providerTransactionId ?? null,
+          checkoutPayload: created?.checkoutPayload ?? null,
+          clientSecret: created?.clientSecret ?? null,
         });
       }
       await loadParcels();
@@ -478,6 +700,43 @@ export default function CustomerParcelScreen() {
     }
   };
 
+  const mapStops = useMemo<SharedStopPoint[]>(() => {
+    const out: SharedStopPoint[] = [];
+    if (pickupCoords) {
+      out.push({
+        id: 'pickup',
+        label: pickupAddress.trim() || 'Pickup',
+        latitude: pickupCoords.lat,
+        longitude: pickupCoords.lng,
+        sequence: 1,
+        kind: 'pickup',
+      });
+    }
+    if (dropoffCoords) {
+      out.push({
+        id: 'dropoff-1',
+        label: dropoffAddress.trim() || 'Dropoff 1',
+        latitude: dropoffCoords.lat,
+        longitude: dropoffCoords.lng,
+        sequence: 2,
+        kind: extraStops.length > 0 ? 'stop' : 'dropoff',
+      });
+    }
+    extraStops.forEach((stop, idx) => {
+      if (stop.coords) {
+        out.push({
+          id: stop.id,
+          label: stop.address.trim() || `Stop ${idx + 2}`,
+          latitude: stop.coords.lat,
+          longitude: stop.coords.lng,
+          sequence: idx + 3,
+          kind: idx === extraStops.length - 1 ? 'dropoff' : 'stop',
+        });
+      }
+    });
+    return out;
+  }, [dropoffAddress, dropoffCoords, extraStops, pickupAddress, pickupCoords]);
+
   if (loading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
@@ -485,8 +744,6 @@ export default function CustomerParcelScreen() {
       </View>
     );
   }
-
-  const selectedSizeMeta = SIZE_OPTIONS.find((opt) => opt.key === packageSize) ?? SIZE_OPTIONS[1];
 
   return (
     <ScrollView
@@ -504,14 +761,16 @@ export default function CustomerParcelScreen() {
         />
       }
     >
-      <BrandHeader subtitle="EXPRESS PARCEL & COURIER" />
+      <BrandHeader subtitle="PORTER PRO • EXPRESS PARCEL & MOVERS" />
 
       <Card className="rounded-3xl border border-border bg-surface p-4 shadow-sm">
-        <View className="gap-3.5">
+        <View className="gap-4">
           <View className="flex-row items-center justify-between gap-2">
             <View className="flex-1">
               <Text className="text-base font-extrabold text-foreground">Send a Package</Text>
-              <Text className="text-xs text-muted">Door-to-door express pickup & drop</Text>
+              <Text className="text-xs text-muted">
+                Multi-stop drops, helpers, insurance & scheduled pickup
+              </Text>
             </View>
             <View className="flex-row items-center gap-1.5">
               <PressableFeedback
@@ -629,7 +888,7 @@ export default function CustomerParcelScreen() {
               <View className="h-3 w-3 rounded-sm border-2 border-danger bg-danger/30" />
               <View className="flex-1">
                 <Text className="mb-1 text-[10px] font-bold tracking-wider text-muted uppercase">
-                  Deliver To
+                  Deliver To (Stop 1)
                 </Text>
                 <Input
                   value={dropoffAddress}
@@ -638,7 +897,7 @@ export default function CustomerParcelScreen() {
                     setDropoffCoords(null);
                     setEstimate(null);
                   }}
-                  placeholder="Dropoff address"
+                  placeholder="Primary dropoff address"
                 />
               </View>
             </View>
@@ -695,7 +954,60 @@ export default function CustomerParcelScreen() {
                 </View>
               </ScrollView>
             ) : null}
+
+            {/* Multi-Stop Extra Dropoffs */}
+            {extraStops.map((stop, idx) => (
+              <View key={stop.id} className="gap-1.5 border-t border-border pt-2">
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-[10px] font-bold tracking-wider text-muted uppercase">
+                    Dropoff Stop {idx + 2}
+                  </Text>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onPress={() => {
+                      setExtraStops((prev) => prev.filter((item) => item.id !== stop.id));
+                      setEstimate(null);
+                    }}
+                  >
+                    <Button.Label>Remove</Button.Label>
+                  </Button>
+                </View>
+                <Input
+                  value={stop.address}
+                  onChangeText={(text) => {
+                    setExtraStops((prev) =>
+                      prev.map((item) =>
+                        item.id === stop.id ? { ...item, address: text, coords: null } : item,
+                      ),
+                    );
+                    setEstimate(null);
+                  }}
+                  placeholder={`Stop ${idx + 2} address`}
+                />
+              </View>
+            ))}
+
+            {extraStops.length < MAX_EXTRA_STOPS ? (
+              <Button size="sm" variant="secondary" onPress={handleAddExtraStop}>
+                <Button.Label>+ Add Dropoff Stop (up to 5)</Button.Label>
+              </Button>
+            ) : null}
           </View>
+
+          {pickupCoords ? (
+            <MapPreview
+              point={{ latitude: pickupCoords.lat, longitude: pickupCoords.lng }}
+              secondaryPoint={
+                dropoffCoords ? { latitude: dropoffCoords.lat, longitude: dropoffCoords.lng } : null
+              }
+              label={pickupAddress.trim() || 'Pickup'}
+              secondaryLabel={dropoffAddress.trim() || 'Dropoff'}
+              etaMinutes={estimate?.estimatedMinutes ?? null}
+              stops={mapStops.length > 0 ? mapStops : undefined}
+              compact
+            />
+          ) : null}
 
           {/* Recipient Details */}
           <View className="gap-2">
@@ -718,7 +1030,7 @@ export default function CustomerParcelScreen() {
           {/* Package Size & Weight Tier Cards */}
           <View className="gap-2">
             <Text className="text-xs font-bold tracking-wider text-muted uppercase">
-              Package Size & Weight
+              Package Size & Weight Tier
             </Text>
             <View className="gap-2">
               {[SIZE_OPTIONS.slice(0, 2), SIZE_OPTIONS.slice(2, 4)].map((row, rowIdx) => (
@@ -781,27 +1093,96 @@ export default function CustomerParcelScreen() {
             </View>
           </View>
 
-          {/* Package Contents Preset Chips + Description */}
+          {/* Weight, Dimensions & Insurance */}
+          <View className="gap-2.5 rounded-2xl border border-border bg-background p-3">
+            <Text className="text-xs font-bold tracking-wider text-muted uppercase">
+              Weight, Dimensions & Insurance
+            </Text>
+            <View className="flex-row gap-2">
+              <View className="flex-1">
+                <Input
+                  value={weightKgText}
+                  onChangeText={(v) => {
+                    setWeightKgText(v);
+                    setEstimate(null);
+                  }}
+                  keyboardType="decimal-pad"
+                  placeholder="Weight (kg)"
+                />
+              </View>
+              <View className="flex-1">
+                <Input
+                  value={declaredValueText}
+                  onChangeText={(v) => {
+                    setDeclaredValueText(v);
+                    setEstimate(null);
+                  }}
+                  keyboardType="decimal-pad"
+                  placeholder="Declared Value (₹)"
+                />
+              </View>
+            </View>
+            <View className="flex-row gap-2">
+              <View className="flex-1">
+                <Input
+                  value={lengthCmText}
+                  onChangeText={(v) => {
+                    setLengthCmText(v);
+                    setEstimate(null);
+                  }}
+                  keyboardType="number-pad"
+                  placeholder="L (cm)"
+                />
+              </View>
+              <View className="flex-1">
+                <Input
+                  value={widthCmText}
+                  onChangeText={(v) => {
+                    setWidthCmText(v);
+                    setEstimate(null);
+                  }}
+                  keyboardType="number-pad"
+                  placeholder="W (cm)"
+                />
+              </View>
+              <View className="flex-1">
+                <Input
+                  value={heightCmText}
+                  onChangeText={(v) => {
+                    setHeightCmText(v);
+                    setEstimate(null);
+                  }}
+                  keyboardType="number-pad"
+                  placeholder="H (cm)"
+                />
+              </View>
+            </View>
+            <SwitchRow
+              label="Fragile Handling"
+              description="Mark parcel for extra care during transit"
+              value={isFragile}
+              onValueChange={setIsFragile}
+            />
+          </View>
+
+          {/* Goods Category & Description */}
           <View className="gap-2">
             <Text className="text-xs font-bold tracking-wider text-muted uppercase">
-              What are you sending?
+              Goods Category
             </Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-1">
               <View className="flex-row gap-1.5 px-1">
-                {CONTENT_PRESETS.map((preset) => {
-                  const isActive = packageDescription
-                    .split(',')
-                    .map((part) => part.trim().toLowerCase())
-                    .includes(preset.toLowerCase());
+                {GOODS_CATEGORIES.map((category) => {
+                  const isActive = goodsCategory === category;
                   return (
                     <Chip
-                      key={preset}
+                      key={category}
                       size="sm"
                       variant={isActive ? 'primary' : 'secondary'}
                       color={isActive ? 'accent' : 'default'}
-                      onPress={() => handleApplyContentPreset(preset)}
+                      onPress={() => setGoodsCategory(category)}
                     >
-                      <Chip.Label>{preset}</Chip.Label>
+                      <Chip.Label>{category}</Chip.Label>
                     </Chip>
                   );
                 })}
@@ -814,6 +1195,93 @@ export default function CustomerParcelScreen() {
             />
           </View>
 
+          {/* Helpers & Floor Carry */}
+          <View className="gap-2.5 rounded-2xl border border-border bg-background p-3">
+            <Text className="text-xs font-bold tracking-wider text-muted uppercase">
+              Helpers & Floor Access
+            </Text>
+            <View className="flex-row items-center justify-between">
+              <View className="flex-1">
+                <Text className="text-sm font-medium text-foreground">Loading Helpers</Text>
+                <Text className="text-xs text-muted">₹150 per helper (0–4)</Text>
+              </View>
+              <QuantityStepper
+                value={helperCount}
+                min={0}
+                max={4}
+                onChange={(next) => {
+                  setHelperCount(next);
+                  setEstimate(null);
+                }}
+              />
+            </View>
+            <View className="flex-row items-center justify-between">
+              <View className="flex-1">
+                <Text className="text-sm font-medium text-foreground">Pickup Floor</Text>
+                <Text className="text-xs text-muted">0 = Ground floor</Text>
+              </View>
+              <QuantityStepper
+                value={loadingFloor}
+                min={0}
+                max={30}
+                onChange={(next) => {
+                  setLoadingFloor(next);
+                  setEstimate(null);
+                }}
+              />
+            </View>
+            <View className="flex-row items-center justify-between">
+              <View className="flex-1">
+                <Text className="text-sm font-medium text-foreground">Dropoff Floor</Text>
+                <Text className="text-xs text-muted">0 = Ground floor</Text>
+              </View>
+              <QuantityStepper
+                value={unloadingFloor}
+                min={0}
+                max={30}
+                onChange={(next) => {
+                  setUnloadingFloor(next);
+                  setEstimate(null);
+                }}
+              />
+            </View>
+            <SwitchRow
+              label="Elevator / Lift Available"
+              description="No extra floor carry charge when lift is available"
+              value={hasLift}
+              onValueChange={(val) => {
+                setHasLift(val);
+                setEstimate(null);
+              }}
+            />
+          </View>
+
+          {/* Schedule Pickup */}
+          <View className="gap-2">
+            <Text className="text-xs font-bold tracking-wider text-muted uppercase">
+              Pickup Timing
+            </Text>
+            <SegmentedControl
+              value={scheduleMode}
+              onChange={(v) => setScheduleMode(v as 'asap' | 'scheduled')}
+              options={[
+                { value: 'asap', label: 'Pickup ASAP' },
+                { value: 'scheduled', label: 'Schedule Slot' },
+              ]}
+            />
+            {scheduleMode === 'scheduled' ? (
+              <ScheduleSlotPicker
+                title="Select Pickup Window"
+                slots={scheduleSlots}
+                value={selectedSlotId}
+                onChange={(slotId, slot) => {
+                  setSelectedSlotId(slotId);
+                  setSelectedSlotStartsAt(slot.startsAt);
+                }}
+              />
+            ) : null}
+          </View>
+
           <FileUpload
             label="Parcel Photo *"
             accept="image/jpeg"
@@ -823,50 +1291,60 @@ export default function CustomerParcelScreen() {
             onUpload={(file) => handleUploadParcelImage(file as MobileFileAsset)}
           />
 
+          {/* Payer & Payment Method */}
+          <View className="gap-2">
+            <Text className="text-xs font-semibold text-muted">Who Pays?</Text>
+            <SegmentedControl
+              value={payerRole}
+              onChange={(v) => setPayerRole(v as 'sender' | 'receiver')}
+              options={[
+                { value: 'sender', label: 'Sender Pays' },
+                { value: 'receiver', label: 'Receiver Pays' },
+              ]}
+            />
+          </View>
+
           <View className="gap-1.5">
             <Text className="text-xs font-semibold text-muted">Payment Method</Text>
             <SegmentedControl
               value={paymentMethod}
-              onChange={(v) => setPaymentMethod(v as 'online' | 'cod')}
+              onChange={(v) => setPaymentMethod(v as 'online' | 'wallet' | 'cod')}
               options={[
                 { value: 'online', label: 'Online' },
+                { value: 'wallet', label: 'Wallet' },
                 { value: 'cod', label: 'Cash (COD)' },
               ]}
             />
           </View>
 
+          <View className="rounded-2xl border border-border bg-background px-3 py-1">
+            <SwitchRow
+              label="No Restricted / Hazardous Items *"
+              description="I confirm this parcel has no explosives, cash, weapons, or prohibited goods."
+              value={restrictedItemsConfirmed}
+              onValueChange={setRestrictedItemsConfirmed}
+            />
+          </View>
+
           {estimate ? (
-            <View className="gap-2.5 rounded-2xl border border-accent/25 bg-accent/5 p-3.5">
-              <View className="flex-row items-center justify-between gap-2">
-                <Text className="text-xs font-extrabold tracking-wider text-accent uppercase">
-                  Fare & ETA Breakdown
-                </Text>
-                <View className="flex-row items-center gap-1 rounded-full bg-surface px-2.5 py-1">
-                  <HugeiconsIcon icon={Clock01Icon} size={12} color={accent} />
-                  <Text className="text-[11px] font-bold text-foreground">
-                    ~{estimate.estimatedMinutes} mins • {estimate.distanceKm.toFixed(1)} km
-                  </Text>
-                </View>
-              </View>
-              <View className="gap-1">
-                <View className="flex-row items-center justify-between">
-                  <Text className="text-xs text-muted">Package Tier</Text>
-                  <Text className="text-xs font-semibold text-foreground">
-                    {selectedSizeMeta.label} ({selectedSizeMeta.weightLabel})
-                  </Text>
-                </View>
-                <View className="flex-row items-center justify-between">
-                  <Text className="text-xs text-muted">Payment</Text>
-                  <Text className="text-xs font-semibold text-foreground">
-                    {paymentMethod === 'online' ? 'Online' : 'Cash (COD)'}
-                  </Text>
-                </View>
-              </View>
-              <View className="flex-row items-center justify-between border-t border-border pt-2">
-                <Text className="text-sm font-bold text-foreground">Estimated Delivery Fee</Text>
-                <Text className="text-lg font-extrabold text-accent">₹{estimate.estimatedFee}</Text>
-              </View>
-            </View>
+            <PriceSummary
+              summary={{
+                subtotal: estimate.subtotal,
+                deliveryFee: estimate.baseDistanceFare,
+                taxAmount: estimate.gstAmount,
+                discountAmount: 0,
+                totalAmount: estimate.totalAmount,
+              }}
+              lines={[
+                {
+                  label: `Base & Distance (${estimate.distanceKm.toFixed(1)} km · ~${estimate.estimatedMinutes} min)`,
+                  amount: estimate.baseDistanceFare,
+                },
+                { label: 'GST (18%)', amount: estimate.gstAmount },
+              ]}
+              rows={estimate.rows.filter((r) => r.key !== 'base_distance' && r.key !== 'gst')}
+              currency={estimate.currency}
+            />
           ) : null}
 
           <View className="flex-row gap-2">
@@ -914,7 +1392,7 @@ export default function CustomerParcelScreen() {
                   </Text>
                   <View className="rounded-full bg-accent/15 px-2.5 py-0.5">
                     <Text className="text-[11px] font-semibold text-accent uppercase">
-                      {parcel.status.replace(/_/g, ' ')}
+                      {(parcel.rtoStatus || parcel.status).replace(/_/g, ' ')}
                     </Text>
                   </View>
                 </View>
@@ -991,9 +1469,12 @@ export default function CustomerParcelScreen() {
       <PaymentGatewaySheet
         visible={paymentSheet.visible}
         title="Parcel Payment"
-        provider={null}
+        provider={paymentSheet.provider}
         status={paymentSheet.status}
         message={paymentSheet.message}
+        providerTransactionId={paymentSheet.providerTransactionId}
+        checkoutPayload={paymentSheet.checkoutPayload}
+        clientSecret={paymentSheet.clientSecret}
         onOpenCheckout={async (url) => {
           await WebBrowser.openBrowserAsync(url);
         }}
