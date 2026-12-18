@@ -8,6 +8,8 @@ import {
   AppButton,
   AppErrorState,
   AppSpinner,
+  InvoiceReceiptCard,
+  IssueClaimSheet,
   MapPreview,
   OrderStatusTimeline,
   PriceSummary,
@@ -100,10 +102,6 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [invoiceData, setInvoiceData] = useState<OrderGstInvoice | null>(null);
   const [issueOpen, setIssueOpen] = useState(false);
-  const [issueType, setIssueType] =
-    useState<(typeof ISSUE_OPTIONS)[number]['value']>('missing_item');
-  const [issueDescription, setIssueDescription] = useState('');
-  const [affectedItemIds, setAffectedItemIds] = useState<string[]>([]);
 
   const loadOrder = useCallback(async () => {
     setError(null);
@@ -330,11 +328,19 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
                 <StarRatingForm
                   title="Rate Your Delivered Order"
                   placeholder="How was the quality and delivery?"
+                  tags={['Hot & fresh', 'Spill-free', 'Generous portion', 'Polite rider']}
+                  subRatings={[
+                    { key: 'food', label: 'Food Quality' },
+                    { key: 'packaging', label: 'Packaging' },
+                    { key: 'delivery', label: 'Delivery' },
+                  ]}
                   onCancel={() => setShowReview(false)}
-                  onSubmit={async (rating, comment) => {
+                  onSubmit={async (rating, comment, extras) => {
                     await customerApi.post(`/orders/${order.id}/review`, {
                       rating,
                       comment: comment || undefined,
+                      ...(extras?.tags?.length ? { tags: extras.tags } : {}),
+                      ...(extras?.subRatings ? { subRatings: extras.subRatings } : {}),
                     });
                     appToast.success('Review submitted', 'Thank you for your feedback.');
                     setShowReview(false);
@@ -396,9 +402,7 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
 
                   {order.cutleryRequested === false ||
                   order.recipientName ||
-                  (order.deliveryInstructions?.length ?? 0) > 0 ||
-                  Number(order.packagingFee ?? 0) > 0 ||
-                  Number(order.deliveryTip ?? 0) > 0 ? (
+                  (order.deliveryInstructions?.length ?? 0) > 0 ? (
                     <div className="space-y-1 rounded-xl border border-border bg-surface-secondary p-3 text-xs">
                       {order.cutleryRequested === false ? (
                         <p className="font-semibold text-success">No cutlery requested</p>
@@ -414,16 +418,6 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
                           Delivery: {order.deliveryInstructions.join(' · ')}
                         </p>
                       ) : null}
-                      {Number(order.packagingFee ?? 0) > 0 ? (
-                        <p className="text-muted">
-                          Restaurant Packaging: ₹{Number(order.packagingFee).toFixed(2)}
-                        </p>
-                      ) : null}
-                      {Number(order.deliveryTip ?? 0) > 0 ? (
-                        <p className="text-muted">
-                          Delivery Partner Tip: ₹{Number(order.deliveryTip).toFixed(2)}
-                        </p>
-                      ) : null}
                     </div>
                   ) : null}
 
@@ -435,6 +429,28 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
                       discountAmount: Number(order.discountAmount),
                       totalAmount: Number(order.totalAmount),
                     }}
+                    rows={[
+                      ...(Number(order.packagingFee ?? 0) > 0
+                        ? [
+                            {
+                              key: 'packaging',
+                              label: 'Restaurant Packaging',
+                              amount: Number(order.packagingFee),
+                              tone: 'fee' as const,
+                            },
+                          ]
+                        : []),
+                      ...(Number(order.deliveryTip ?? 0) > 0
+                        ? [
+                            {
+                              key: 'tip',
+                              label: 'Delivery Partner Tip',
+                              amount: Number(order.deliveryTip),
+                              tone: 'fee' as const,
+                            },
+                          ]
+                        : []),
+                    ]}
                     currency={order.currency}
                   />
                 </Card.Content>
@@ -475,49 +491,73 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
               className="w-full max-w-md space-y-3 rounded-2xl border border-border bg-surface p-5 shadow-xl"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-bold text-foreground">GST Tax Invoice</h3>
-                <Button size="sm" variant="ghost" onPress={() => setInvoiceOpen(false)}>
-                  ✕
-                </Button>
-              </div>
-              <div className="space-y-1 rounded-xl border border-border bg-surface-secondary p-3 text-xs">
-                <p className="font-semibold text-foreground">{invoiceData.invoiceNumber}</p>
-                <p className="text-muted">{invoiceData.store.name}</p>
-                {invoiceData.store.fssaiLicenseNumber ? (
-                  <p className="text-muted">
-                    FSSAI Lic. No. {invoiceData.store.fssaiLicenseNumber}
-                  </p>
-                ) : null}
-              </div>
-              <div className="space-y-1 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-muted">Subtotal</span>
-                  <span>₹{invoiceData.subtotal.toFixed(2)}</span>
-                </div>
-                {invoiceData.packagingFee > 0 ? (
-                  <div className="flex justify-between">
-                    <span className="text-muted">Packaging Fee</span>
-                    <span>₹{invoiceData.packagingFee.toFixed(2)}</span>
-                  </div>
-                ) : null}
-                <div className="flex justify-between">
-                  <span className="text-muted">
-                    CGST ({invoiceData.taxBreakdown.cgstRatePercent}%)
-                  </span>
-                  <span>₹{invoiceData.taxBreakdown.cgstAmount.toFixed(2)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted">
-                    SGST ({invoiceData.taxBreakdown.sgstRatePercent}%)
-                  </span>
-                  <span>₹{invoiceData.taxBreakdown.sgstAmount.toFixed(2)}</span>
-                </div>
-                <div className="flex justify-between border-t border-separator pt-2 text-sm font-bold">
-                  <span>Invoice Total</span>
-                  <span>₹{invoiceData.totalAmount.toFixed(2)}</span>
-                </div>
-              </div>
+              <InvoiceReceiptCard
+                data={{
+                  invoiceNumber: invoiceData.invoiceNumber,
+                  orderNumber: invoiceData.orderNumber,
+                  issuedAt: invoiceData.issuedAt,
+                  sellerName: invoiceData.store.name,
+                  fssaiLicenseNumber: invoiceData.store.fssaiLicenseNumber ?? undefined,
+                  rows: [
+                    {
+                      key: 'subtotal',
+                      label: 'Subtotal',
+                      amount: invoiceData.subtotal,
+                    },
+                    ...(invoiceData.packagingFee > 0
+                      ? [
+                          {
+                            key: 'packaging',
+                            label: 'Packaging Fee',
+                            amount: invoiceData.packagingFee,
+                            tone: 'fee' as const,
+                          },
+                        ]
+                      : []),
+                    {
+                      key: 'delivery',
+                      label: 'Delivery Fee',
+                      amount: invoiceData.deliveryFee,
+                      tone: 'fee',
+                    },
+                    ...(invoiceData.platformFee > 0
+                      ? [
+                          {
+                            key: 'platform',
+                            label: 'Platform Fee',
+                            amount: invoiceData.platformFee,
+                            tone: 'fee' as const,
+                          },
+                        ]
+                      : []),
+                    ...(invoiceData.deliveryTip > 0
+                      ? [
+                          {
+                            key: 'tip',
+                            label: 'Delivery Partner Tip',
+                            amount: invoiceData.deliveryTip,
+                            tone: 'fee' as const,
+                          },
+                        ]
+                      : []),
+                    {
+                      key: 'cgst',
+                      label: `CGST (${invoiceData.taxBreakdown.cgstRatePercent}%)`,
+                      amount: invoiceData.taxBreakdown.cgstAmount,
+                      tone: 'tax',
+                    },
+                    {
+                      key: 'sgst',
+                      label: `SGST (${invoiceData.taxBreakdown.sgstRatePercent}%)`,
+                      amount: invoiceData.taxBreakdown.sgstAmount,
+                      tone: 'tax',
+                    },
+                  ],
+                  totalAmount: invoiceData.totalAmount,
+                  currency: order?.currency ?? 'INR',
+                }}
+                onDownload={() => window.print()}
+              />
               <Button className="w-full" variant="primary" onPress={() => setInvoiceOpen(false)}>
                 Close
               </Button>
@@ -525,103 +565,47 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
           </div>
         ) : null}
 
-        {issueOpen && order ? (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-            role="dialog"
-            aria-modal="true"
-            onClick={() => setIssueOpen(false)}
-          >
-            <div
-              className="w-full max-w-md space-y-3 rounded-2xl border border-border bg-surface p-5 shadow-xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-bold text-foreground">Report Order Issue</h3>
-                <Button size="sm" variant="ghost" onPress={() => setIssueOpen(false)}>
-                  ✕
-                </Button>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {ISSUE_OPTIONS.map((opt) => (
-                  <Button
-                    key={opt.value}
-                    size="sm"
-                    variant={issueType === opt.value ? 'primary' : 'outline'}
-                    onPress={() => setIssueType(opt.value)}
-                  >
-                    {opt.label}
-                  </Button>
-                ))}
-              </div>
-              {(order.items ?? []).length > 0 ? (
-                <div className="space-y-1">
-                  <p className="text-xs font-medium text-muted">Affected items (optional)</p>
-                  {(order.items ?? []).map((item) => {
-                    const checked = affectedItemIds.includes(item.id);
-                    return (
-                      <label
-                        key={item.id}
-                        className="flex cursor-pointer items-center justify-between rounded-lg border border-border px-3 py-1.5 text-xs"
-                      >
-                        <span>
-                          {item.quantity}× {item.itemName}
-                        </span>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() =>
-                            setAffectedItemIds((prev) =>
-                              checked ? prev.filter((id) => id !== item.id) : [...prev, item.id],
-                            )
-                          }
-                        />
-                      </label>
-                    );
-                  })}
-                </div>
-              ) : null}
-              <textarea
-                rows={3}
-                value={issueDescription}
-                onChange={(e) => setIssueDescription(e.target.value)}
-                placeholder="Describe what happened (at least 5 characters)..."
-                className="w-full rounded-xl border border-border bg-background p-2.5 text-xs text-foreground"
-              />
-              <AppButton
-                className="w-full"
-                variant="primary"
-                isLoading={busyAction === 'issue'}
-                onPress={async () => {
-                  if (issueDescription.trim().length < 5) {
-                    appToast.warning('Description required', 'Enter at least 5 characters.');
-                    return;
-                  }
-                  setBusyAction('issue');
-                  try {
-                    await customerApi.post(`/orders/${order.id}/issues`, {
-                      issueType,
-                      ...(affectedItemIds.length > 0 ? { affectedItemIds } : {}),
-                      description: issueDescription.trim(),
-                    });
-                    appToast.success('Issue submitted', 'Support ticket created for this order.');
-                    setIssueOpen(false);
-                    setIssueDescription('');
-                    setAffectedItemIds([]);
-                  } catch (err) {
-                    appToast.danger(
-                      'Submit failed',
-                      err instanceof Error ? err.message : 'Unable to submit issue',
-                    );
-                  } finally {
-                    setBusyAction(null);
-                  }
-                }}
-              >
-                Submit Issue
-              </AppButton>
-            </div>
-          </div>
+        {order ? (
+          <IssueClaimSheet
+            open={issueOpen}
+            title="Report Order Issue"
+            reasons={ISSUE_OPTIONS.map((o) => o.label)}
+            items={(order.items ?? []).map((item) => ({
+              id: item.id,
+              name: item.itemName,
+              quantity: item.quantity,
+              unitPrice:
+                item.quantity > 0 ? Number(item.lineTotal) / item.quantity : Number(item.lineTotal),
+              lineTotal: Number(item.lineTotal),
+            }))}
+            isSubmitting={busyAction === 'issue'}
+            onClose={() => setIssueOpen(false)}
+            onSubmit={async ({ reasons, itemIds, note }) => {
+              if (note.length < 5) {
+                appToast.warning('Description required', 'Enter at least 5 characters.');
+                return;
+              }
+              const matched = ISSUE_OPTIONS.find((o) => o.label === reasons[0]);
+              const selectedIssueType = matched?.value ?? 'missing_item';
+              setBusyAction('issue');
+              try {
+                await customerApi.post(`/orders/${order.id}/issues`, {
+                  issueType: selectedIssueType,
+                  ...(itemIds.length > 0 ? { affectedItemIds: itemIds } : {}),
+                  description: note,
+                });
+                appToast.success('Issue submitted', 'Support ticket created for this order.');
+                setIssueOpen(false);
+              } catch (err) {
+                appToast.danger(
+                  'Submit failed',
+                  err instanceof Error ? err.message : 'Unable to submit issue',
+                );
+              } finally {
+                setBusyAction(null);
+              }
+            }}
+          />
         ) : null}
       </div>
     </CustomerShell>

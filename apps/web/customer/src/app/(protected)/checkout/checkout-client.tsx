@@ -659,27 +659,6 @@ export default function CheckoutClient() {
                     </p>
                   ) : null}
 
-                  {(quote?.packagingFee ?? 0) > 0 || (quote?.deliveryTip ?? 0) > 0 ? (
-                    <div className="space-y-1 rounded-xl border border-border bg-surface-secondary px-3 py-2 text-xs">
-                      {(quote?.packagingFee ?? 0) > 0 ? (
-                        <div className="flex justify-between">
-                          <span className="text-muted">Restaurant Packaging</span>
-                          <span className="font-medium tabular-nums">
-                            {formatCurrency(quote?.packagingFee ?? 0, quote?.currency ?? 'INR')}
-                          </span>
-                        </div>
-                      ) : null}
-                      {(quote?.deliveryTip ?? 0) > 0 ? (
-                        <div className="flex justify-between">
-                          <span className="text-muted">Delivery Partner Tip</span>
-                          <span className="font-medium tabular-nums">
-                            {formatCurrency(quote?.deliveryTip ?? 0, quote?.currency ?? 'INR')}
-                          </span>
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : null}
-
                   <PriceSummary
                     summary={
                       quote ?? {
@@ -690,6 +669,38 @@ export default function CheckoutClient() {
                         totalAmount: fallbackSubtotal,
                       }
                     }
+                    rows={[
+                      ...((quote?.packagingFee ?? 0) > 0
+                        ? [
+                            {
+                              key: 'packaging',
+                              label: 'Restaurant Packaging',
+                              amount: Number(quote?.packagingFee ?? 0),
+                              tone: 'fee' as const,
+                            },
+                          ]
+                        : []),
+                      ...((quote?.platformFee ?? 0) > 0
+                        ? [
+                            {
+                              key: 'platform',
+                              label: 'Platform Fee',
+                              amount: Number(quote?.platformFee ?? 0),
+                              tone: 'fee' as const,
+                            },
+                          ]
+                        : []),
+                      ...((quote?.deliveryTip ?? 0) > 0
+                        ? [
+                            {
+                              key: 'tip',
+                              label: 'Delivery Partner Tip',
+                              amount: Number(quote?.deliveryTip ?? 0),
+                              tone: 'fee' as const,
+                            },
+                          ]
+                        : []),
+                    ]}
                     currency={quote?.currency ?? 'INR'}
                   />
 
