@@ -107,12 +107,20 @@ export class UploadsController {
 
   private resolveOriginUrl(req: ExpressRequest): string | undefined {
     const configuredOrigin = (
-      process.env['PUBLIC_API_URL'] ??
-      process.env['API_URL'] ??
-      process.env['BETTER_AUTH_URL']
-    )?.replace(/\/$/, '');
+      process.env['PUBLIC_API_URL']?.trim() ||
+      process.env['API_URL']?.trim() ||
+      process.env['BETTER_AUTH_URL']?.trim()
+    )?.replace(/\/+$/, '');
     if (configuredOrigin) {
-      return configuredOrigin;
+      try {
+        const parsedOrigin = new URL(configuredOrigin).origin;
+        if (parsedOrigin && parsedOrigin !== 'null') {
+          return parsedOrigin;
+        }
+      } catch {
+        // Fall through to suffix strip when configured origin is not a full URL.
+      }
+      return configuredOrigin.replace(/\/api\/auth$/, '');
     }
     const host = req.get('host');
     return host ? `${req.protocol}://${host}` : undefined;

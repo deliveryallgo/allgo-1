@@ -97,6 +97,7 @@ export class UploadsService implements OnModuleDestroy {
     const uploaded = await this.uploadImageObject(identity, file, originUrl, {
       folder: 'delivery-proofs',
       mediaPrefix: '/api/media/delivery-proofs',
+      isPrivate: true,
     });
     return {
       ...uploaded,
@@ -112,6 +113,7 @@ export class UploadsService implements OnModuleDestroy {
     return this.uploadImageObject(identity, file, originUrl, {
       folder: 'partner-documents',
       mediaPrefix: '/api/media/partner-documents',
+      isPrivate: true,
     });
   }
 
@@ -133,6 +135,7 @@ export class UploadsService implements OnModuleDestroy {
     options: {
       folder: 'avatars' | 'delivery-proofs' | 'partner-documents' | 'catalog-images';
       mediaPrefix: string;
+      isPrivate?: boolean;
     },
   ) {
     if (identity.banned) {
@@ -163,6 +166,7 @@ export class UploadsService implements OnModuleDestroy {
       contentType: file.mimetype,
       viewPath: `${options.mediaPrefix}/${encodeURIComponent(identity.userId)}/${encodeURIComponent(filename)}`,
       originUrl,
+      isPrivate: options.isPrivate,
     });
   }
 

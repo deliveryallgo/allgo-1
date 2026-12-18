@@ -60,6 +60,7 @@ export class StorageService {
     contentType: string;
     viewPath: string;
     originUrl: string;
+    isPrivate?: boolean;
   }): Promise<{ key: string; url: string; provider: 's3' | 'local' }> {
     const env = getServerEnv();
 
@@ -74,9 +75,10 @@ export class StorageService {
         }),
       );
 
-      const url = env.S3_PUBLIC_URL
-        ? `${env.S3_PUBLIC_URL.replace(/\/$/, '')}/${params.key}`
-        : `${params.originUrl}${params.viewPath}`;
+      const url =
+        params.isPrivate !== true && env.S3_PUBLIC_URL
+          ? `${env.S3_PUBLIC_URL.replace(/\/$/, '')}/${params.key}`
+          : `${params.originUrl}${params.viewPath}`;
 
       this.logger.log(`Uploaded ${params.key} to S3 bucket ${env.STORAGE_BUCKET}`);
       return { key: params.key, url, provider: 's3' };

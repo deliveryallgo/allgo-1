@@ -83,7 +83,7 @@ describe('Security Medium/Low Fixes (M7, M8, L4, L5)', () => {
     expect(verifyProviderWebhookSignature('razorpay', payload, razorpaySig, secret)).toBe(true);
     expect(verifyProviderWebhookSignature('razorpay', payload, 'bad-sig', secret)).toBe(false);
 
-    const ts = '1700000000';
+    const ts = String(Math.floor(Date.now() / 1000));
     const stripeV1 = createHmac('sha256', secret).update(`${ts}.${payload}`).digest('hex');
     const stripeSig = `t=${ts},v1=${stripeV1}`;
     expect(verifyProviderWebhookSignature('stripe', payload, stripeSig, secret)).toBe(true);

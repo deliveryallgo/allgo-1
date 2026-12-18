@@ -167,6 +167,9 @@ export class RidesController {
   }
 
   @Post('trips/:tripId/payment/intent')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
   @ApiOperation({ summary: 'Create or retry online payment intent for completed ride' })
   async createOnlinePaymentIntent(
     @CurrentIdentity() identity: AuthenticatedIdentity,

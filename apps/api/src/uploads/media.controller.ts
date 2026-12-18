@@ -9,6 +9,17 @@ import {
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { AuthenticatedIdentity } from '@org/types';
+import {
+  and,
+  deliveryJobs,
+  deliveryProofs,
+  eq,
+  getDb,
+  like,
+  or,
+  orderBundles,
+  orders,
+} from '@org/database';
 import { hasPlatformPermission } from '@org/permissions';
 import type { PlatformRole } from '@org/constants';
 import type { Response as ExpressResponse } from 'express';
@@ -43,11 +54,64 @@ export class MediaController {
     if (!identity?.userId) {
       throw new ForbiddenException('Authentication required');
     }
-    const isAdmin = identity.role === 'admin';
+    if (identity.banned) {
+      throw new ForbiddenException('Account is suspended');
+    }
+
+    const blockedStatuses = new Set(['suspended', 'revoked', 'deleted', 'deactivated']);
     const isUploader = identity.userId === userId;
-    if (!isAdmin && !isUploader) {
+
+    const staffStatus = identity.platformStaff?.status;
+    const isActiveStaffWithPermission =
+      Boolean(identity.platformStaff) &&
+      staffStatus === 'active' &&
+      !blockedStatuses.has(staffStatus) &&
+      hasPlatformPermission(
+        (identity.platformStaff?.role ?? identity.role) as PlatformRole,
+        'orders:read',
+      );
+
+    let isCustomerOwner = false;
+    const customerId = identity.customerProfile?.id;
+    const isActiveCustomer =
+      Boolean(customerId) &&
+      (!identity.customerProfile?.status || !blockedStatuses.has(identity.customerProfile.status));
+
+    if (
+      !isUploader &&
+      !isActiveStaffWithPermission &&
+      customerId &&
+      isActiveCustomer &&
+      SAFE_USER_ID.test(userId) &&
+      SAFE_FILENAME.test(filename)
+    ) {
+      const proofSuffix = `/delivery-proofs/${userId}/${filename}`;
+      const db = getDb();
+      const matchingProofs = await db
+        .select({ photoUrl: deliveryProofs.photoUrl })
+        .from(deliveryProofs)
+        .innerJoin(deliveryJobs, eq(deliveryProofs.deliveryJobId, deliveryJobs.id))
+        .leftJoin(orders, eq(deliveryJobs.orderId, orders.id))
+        .leftJoin(orderBundles, eq(deliveryJobs.bundleId, orderBundles.id))
+        .where(
+          and(
+            or(
+              eq(deliveryJobs.customerId, customerId),
+              eq(orders.customerId, customerId),
+              eq(orderBundles.customerId, customerId),
+            ),
+            like(deliveryProofs.photoUrl, `%${proofSuffix}`),
+          ),
+        )
+        .limit(5);
+
+      isCustomerOwner = matchingProofs.some((row) => row.photoUrl?.endsWith(proofSuffix));
+    }
+
+    if (!isUploader && !isActiveStaffWithPermission && !isCustomerOwner) {
       throw new ForbiddenException('You do not have access to this delivery proof');
     }
+
     return this.serveMediaObject('delivery-proofs', userId, filename, res, 'private, max-age=3600');
   }
 

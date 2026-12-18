@@ -82,6 +82,10 @@ export function verifyProviderWebhookSignature(
     if (!timestamp || !v1) {
       return false;
     }
+    const ts = Number(timestamp);
+    if (!Number.isFinite(ts) || Math.abs(Math.floor(Date.now() / 1000) - ts) > 300) {
+      return false;
+    }
     const signedPayload = `${timestamp}.${payload}`;
     return verifyWebhookSignature(signedPayload, v1, secret);
   }
