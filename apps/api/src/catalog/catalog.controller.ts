@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import {
   addProductImageSchema,
+  bulkImportCatalogSchema,
   createCatalogCategorySchema,
   createCatalogItemSchema,
   createMenuSchema,
@@ -44,6 +45,30 @@ export class CatalogController {
     return this.service.listStoreItems(storeId);
   }
 
+  @Get('stores/:storeId/inventory')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async listStoreInventory(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('storeId', ParseUUIDPipe) storeId: string,
+  ) {
+    return this.service.listStoreInventory(identity, storeId);
+  }
+
+  @Post('stores/:storeId/bulk-import')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async bulkImportItems(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('storeId', ParseUUIDPipe) storeId: string,
+    @Body(new ZodValidationPipe(bulkImportCatalogSchema))
+    body: z.infer<typeof bulkImportCatalogSchema>,
+  ) {
+    return this.service.bulkImportItems(identity, storeId, body);
+  }
+
   @Get('stores/:storeId/customer-menu')
   async getCustomerMenu(@Param('storeId', ParseUUIDPipe) storeId: string) {
     return this.service.getCustomerMenu(storeId);
@@ -52,6 +77,17 @@ export class CatalogController {
   @Get('items/:itemId')
   async getItemById(@Param('itemId', ParseUUIDPipe) itemId: string) {
     return this.service.getItemById(itemId);
+  }
+
+  @Post('items/:itemId/notify-me')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async subscribeRestockAlert(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
+  ) {
+    return this.service.subscribeRestockAlert(identity, itemId);
   }
 
   @Post('items')

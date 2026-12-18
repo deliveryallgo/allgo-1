@@ -9,6 +9,7 @@ import {
   gte,
   getDb,
   inArray,
+  inAppNotifications,
   inventory,
   inventoryMovements,
   isNull,
@@ -24,6 +25,7 @@ import {
   productVariants,
   promotions,
   sql,
+  stockAlerts,
   stores,
 } from '@org/database';
 import { estimateTravelMinutes } from '@org/location';
@@ -32,6 +34,7 @@ import type { AuthenticatedIdentity, ComboItemEntry } from '@org/types';
 import { slugify, toMoneyString } from '@org/utils';
 import {
   addProductImageSchema,
+  bulkImportCatalogSchema,
   createCatalogCategorySchema,
   createCatalogItemSchema,
   createMenuSchema,
@@ -67,6 +70,23 @@ export function isWithinMenuWindow(
     return current >= start && current <= end;
   }
   return current >= start || current <= end;
+}
+
+export function calculateCatalogDiscountPercent(
+  basePrice: string | number,
+  mrp?: string | number | null,
+): number {
+  const price = typeof basePrice === 'number' ? basePrice : Number.parseFloat(String(basePrice));
+  const maxPrice =
+    mrp === null || mrp === undefined
+      ? Number.NaN
+      : typeof mrp === 'number'
+        ? mrp
+        : Number.parseFloat(String(mrp));
+  if (!Number.isFinite(price) || !Number.isFinite(maxPrice) || maxPrice <= 0 || maxPrice <= price) {
+    return 0;
+  }
+  return Math.round(((maxPrice - price) / maxPrice) * 100);
 }
 
 @Injectable()
@@ -109,7 +129,7 @@ export class CatalogService {
 
   async listStoreItems(storeId: string) {
     const db = getDb();
-    return db
+    const rows = await db
       .select({
         id: catalogItems.id,
         storeId: catalogItems.storeId,
@@ -119,6 +139,12 @@ export class CatalogService {
         itemType: catalogItems.itemType,
         basePrice: catalogItems.basePrice,
         compareAtPrice: catalogItems.compareAtPrice,
+        mrp: catalogItems.mrp,
+        brandName: catalogItems.brandName,
+        unitLabel: catalogItems.unitLabel,
+        shelfLifeDays: catalogItems.shelfLifeDays,
+        countryOfOrigin: catalogItems.countryOfOrigin,
+        sku: catalogItems.sku,
         currency: catalogItems.currency,
         isAvailable: catalogItems.isAvailable,
         isFeatured: catalogItems.isFeatured,
@@ -135,6 +161,15 @@ export class CatalogService {
           isNull(catalogItems.deletedAt),
         ),
       );
+
+    return rows.map((row) =>
+      Object.assign({}, row, {
+        discountPercent: calculateCatalogDiscountPercent(
+          row.basePrice,
+          row.mrp ?? row.compareAtPrice,
+        ),
+      }),
+    );
   }
 
   async getCustomerMenu(storeId: string) {
@@ -195,6 +230,12 @@ export class CatalogService {
           itemType: catalogItems.itemType,
           basePrice: catalogItems.basePrice,
           compareAtPrice: catalogItems.compareAtPrice,
+          mrp: catalogItems.mrp,
+          brandName: catalogItems.brandName,
+          unitLabel: catalogItems.unitLabel,
+          shelfLifeDays: catalogItems.shelfLifeDays,
+          countryOfOrigin: catalogItems.countryOfOrigin,
+          sku: catalogItems.sku,
           currency: catalogItems.currency,
           isAvailable: catalogItems.isAvailable,
           snoozedUntil: catalogItems.snoozedUntil,
@@ -367,13 +408,17 @@ export class CatalogService {
           .filter((variant) => variant.catalogItemId === item.id)
           .map((variant) => {
             const variantInventory = itemInventory.filter((row) => row.variantId === variant.id);
-            if (variantInventory.length === 0) return variant;
+            const variantDiscount = calculateCatalogDiscountPercent(variant.price, variant.mrp);
+            if (variantInventory.length === 0) {
+              return Object.assign({}, variant, { discountPercent: variantDiscount });
+            }
             const variantStock = variantInventory.reduce(
               (sum, row) =>
                 sum + Math.max(0, Number(row.quantityOnHand) - Number(row.reservedQuantity ?? 0)),
               0,
             );
             return Object.assign({}, variant, {
+              discountPercent: variantDiscount,
               isAvailable: variant.isAvailable && variantStock > 0,
             });
           });
@@ -388,6 +433,15 @@ export class CatalogService {
           item.snoozedUntil && new Date(item.snoozedUntil).getTime() > now.getTime(),
         );
         return Object.assign({}, item, {
+          mrp: item.mrp ?? null,
+          discountPercent: calculateCatalogDiscountPercent(
+            item.basePrice,
+            item.mrp ?? item.compareAtPrice,
+          ),
+          brandName: item.brandName ?? null,
+          unitLabel: item.unitLabel ?? null,
+          shelfLifeDays: item.shelfLifeDays ?? null,
+          countryOfOrigin: item.countryOfOrigin ?? null,
           snoozedUntil: item.snoozedUntil ?? null,
           isCombo: Boolean(item.isCombo),
           comboItems: Array.isArray(item.comboItems) ? item.comboItems : [],
@@ -429,6 +483,12 @@ export class CatalogService {
         itemType: catalogItems.itemType,
         basePrice: catalogItems.basePrice,
         compareAtPrice: catalogItems.compareAtPrice,
+        mrp: catalogItems.mrp,
+        brandName: catalogItems.brandName,
+        unitLabel: catalogItems.unitLabel,
+        shelfLifeDays: catalogItems.shelfLifeDays,
+        countryOfOrigin: catalogItems.countryOfOrigin,
+        sku: catalogItems.sku,
         currency: catalogItems.currency,
         isAvailable: catalogItems.isAvailable,
         isFeatured: catalogItems.isFeatured,
@@ -480,7 +540,10 @@ export class CatalogService {
       const variantInventory = inventoryRows.filter((inventoryRow) => {
         return inventoryRow.variantId === variant.id;
       });
-      if (variantInventory.length === 0) return variant;
+      const variantDiscount = calculateCatalogDiscountPercent(variant.price, variant.mrp);
+      if (variantInventory.length === 0) {
+        return Object.assign({}, variant, { discountPercent: variantDiscount });
+      }
       const variantStock = variantInventory.reduce(
         (sum, inventoryRow) =>
           sum +
@@ -491,6 +554,7 @@ export class CatalogService {
         0,
       );
       return Object.assign({}, variant, {
+        discountPercent: variantDiscount,
         isAvailable: variant.isAvailable && variantStock > 0,
       });
     });
@@ -498,6 +562,15 @@ export class CatalogService {
     return {
       ...row,
       compareAtPrice: row.compareAtPrice ?? null,
+      mrp: row.mrp ?? null,
+      discountPercent: calculateCatalogDiscountPercent(
+        row.basePrice,
+        row.mrp ?? row.compareAtPrice,
+      ),
+      brandName: row.brandName ?? null,
+      unitLabel: row.unitLabel ?? null,
+      shelfLifeDays: row.shelfLifeDays ?? null,
+      countryOfOrigin: row.countryOfOrigin ?? null,
       isCombo: Boolean(row.isCombo),
       comboItems: Array.isArray(row.comboItems) ? row.comboItems : [],
       stockAvailable,
@@ -563,6 +636,11 @@ export class CatalogService {
             body.compareAtPrice !== undefined && body.compareAtPrice !== null
               ? toMoneyString(body.compareAtPrice)
               : null,
+          mrp: body.mrp !== undefined && body.mrp !== null ? toMoneyString(body.mrp) : null,
+          brandName: body.brandName ?? null,
+          unitLabel: body.unitLabel ?? null,
+          shelfLifeDays: body.shelfLifeDays ?? null,
+          countryOfOrigin: body.countryOfOrigin ?? null,
           sku: body.sku ?? null,
           isAvailable: true,
           isCombo: Boolean(body.isCombo),
@@ -649,7 +727,310 @@ export class CatalogService {
         reason: body.reason,
       });
 
+      if (inv.quantityOnHand <= 0 && updated.quantityOnHand > 0) {
+        await this.triggerRestockAlertsInTx(tx, item.id, item.name, item.storeId);
+      }
+
       return updated;
+    });
+  }
+
+  private async triggerRestockAlertsInTx(
+    tx: Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0],
+    catalogItemId: string,
+    itemName: string,
+    _storeId: string,
+  ): Promise<number> {
+    const pendingAlerts = await tx
+      .select({ id: stockAlerts.id, userId: stockAlerts.userId })
+      .from(stockAlerts)
+      .where(and(eq(stockAlerts.catalogItemId, catalogItemId), isNull(stockAlerts.notifiedAt)));
+
+    if (pendingAlerts.length === 0) {
+      return 0;
+    }
+
+    const now = new Date();
+    await tx
+      .update(stockAlerts)
+      .set({ notifiedAt: now })
+      .where(
+        inArray(
+          stockAlerts.id,
+          pendingAlerts.map((alert) => alert.id),
+        ),
+      );
+
+    await tx.insert(inAppNotifications).values(
+      pendingAlerts.map((alert) => ({
+        userId: alert.userId,
+        appId: 'customer',
+        title: `${itemName} is back in stock`,
+        body: 'An item you asked to be notified about is available again.',
+        eventType: 'catalog.restock_alert',
+      })),
+    );
+
+    return pendingAlerts.length;
+  }
+
+  async subscribeRestockAlert(identity: AuthenticatedIdentity, itemId: string) {
+    const db = getDb();
+    const [item] = await db
+      .select({
+        id: catalogItems.id,
+        storeId: catalogItems.storeId,
+        name: catalogItems.name,
+      })
+      .from(catalogItems)
+      .where(and(eq(catalogItems.id, itemId), isNull(catalogItems.deletedAt)))
+      .limit(1);
+
+    if (!item) {
+      throw new NotFoundException('Catalog item not found');
+    }
+
+    const [alert] = await db
+      .insert(stockAlerts)
+      .values({
+        userId: identity.userId,
+        catalogItemId: item.id,
+        storeId: item.storeId,
+        notifiedAt: null,
+      })
+      .onConflictDoUpdate({
+        target: [stockAlerts.userId, stockAlerts.catalogItemId],
+        set: { notifiedAt: null },
+      })
+      .returning();
+
+    return { subscribed: true, alert };
+  }
+
+  async listStoreInventory(identity: AuthenticatedIdentity, storeId: string) {
+    const db = getDb();
+    const [store] = await db
+      .select()
+      .from(stores)
+      .where(and(eq(stores.id, storeId), isNull(stores.deletedAt)))
+      .limit(1);
+    if (!store) {
+      throw new NotFoundException('Store not found');
+    }
+
+    assertMerchantAccess(identity, store.merchantAccountId, 'inventory:manage', {
+      storeId: store.id,
+      brandId: store.brandId,
+    });
+
+    const rows = await db
+      .select({
+        id: catalogItems.id,
+        storeId: catalogItems.storeId,
+        name: catalogItems.name,
+        sku: catalogItems.sku,
+        itemType: catalogItems.itemType,
+        basePrice: catalogItems.basePrice,
+        compareAtPrice: catalogItems.compareAtPrice,
+        mrp: catalogItems.mrp,
+        brandName: catalogItems.brandName,
+        unitLabel: catalogItems.unitLabel,
+        shelfLifeDays: catalogItems.shelfLifeDays,
+        countryOfOrigin: catalogItems.countryOfOrigin,
+        isAvailable: catalogItems.isAvailable,
+        quantityOnHand: inventory.quantityOnHand,
+        reservedQuantity: inventory.reservedQuantity,
+      })
+      .from(catalogItems)
+      .leftJoin(
+        inventory,
+        and(eq(inventory.catalogItemId, catalogItems.id), isNull(inventory.variantId)),
+      )
+      .where(and(eq(catalogItems.storeId, storeId), isNull(catalogItems.deletedAt)))
+      .orderBy(asc(catalogItems.name));
+
+    return rows.map((row) =>
+      Object.assign({}, row, {
+        quantityOnHand: row.quantityOnHand ?? 0,
+        reservedQuantity: row.reservedQuantity ?? 0,
+        discountPercent: calculateCatalogDiscountPercent(
+          row.basePrice,
+          row.mrp ?? row.compareAtPrice,
+        ),
+      }),
+    );
+  }
+
+  async bulkImportItems(
+    identity: AuthenticatedIdentity,
+    storeId: string,
+    body: z.infer<typeof bulkImportCatalogSchema>,
+  ) {
+    const db = getDb();
+    const [store] = await db
+      .select()
+      .from(stores)
+      .where(and(eq(stores.id, storeId), isNull(stores.deletedAt)))
+      .limit(1);
+    if (!store) {
+      throw new NotFoundException('Store not found');
+    }
+
+    assertMerchantAccess(identity, store.merchantAccountId, 'catalog:manage', {
+      storeId: store.id,
+      brandId: store.brandId,
+    });
+
+    return db.transaction(async (tx) => {
+      const skus = Array.from(new Set(body.items.map((entry) => entry.sku.trim())));
+      const existingItems =
+        skus.length > 0
+          ? await tx
+              .select()
+              .from(catalogItems)
+              .where(
+                and(
+                  eq(catalogItems.storeId, storeId),
+                  inArray(catalogItems.sku, skus),
+                  isNull(catalogItems.deletedAt),
+                ),
+              )
+          : [];
+      const existingBySku = new Map(
+        existingItems.filter((row) => row.sku).map((row) => [row.sku!, row]),
+      );
+
+      let createdCount = 0;
+      let updatedCount = 0;
+      let restockAlertsTriggered = 0;
+
+      for (const entry of body.items) {
+        const sku = entry.sku.trim();
+        const existing = existingBySku.get(sku);
+
+        if (existing) {
+          // oxlint-disable-next-line eslint/no-await-in-loop
+          const [updatedItem] = await tx
+            .update(catalogItems)
+            .set({
+              ...(entry.name !== undefined ? { name: entry.name } : {}),
+              ...(entry.description !== undefined ? { description: entry.description } : {}),
+              basePrice: toMoneyString(entry.basePrice),
+              ...(entry.mrp !== undefined
+                ? { mrp: entry.mrp === null ? null : toMoneyString(entry.mrp) }
+                : {}),
+              ...(entry.unitLabel !== undefined ? { unitLabel: entry.unitLabel } : {}),
+              ...(entry.brandName !== undefined ? { brandName: entry.brandName } : {}),
+              ...(entry.shelfLifeDays !== undefined ? { shelfLifeDays: entry.shelfLifeDays } : {}),
+              ...(entry.countryOfOrigin !== undefined
+                ? { countryOfOrigin: entry.countryOfOrigin }
+                : {}),
+              ...(entry.isAvailable !== undefined ? { isAvailable: entry.isAvailable } : {}),
+            })
+            .where(eq(catalogItems.id, existing.id))
+            .returning();
+
+          if (entry.stockQuantity !== undefined) {
+            // oxlint-disable-next-line eslint/no-await-in-loop
+            const [inv] = await tx
+              .select()
+              .from(inventory)
+              .where(and(eq(inventory.catalogItemId, existing.id), isNull(inventory.variantId)))
+              .limit(1);
+
+            if (inv) {
+              const prevQty = inv.quantityOnHand;
+              const delta = entry.stockQuantity - prevQty;
+              // oxlint-disable-next-line eslint/no-await-in-loop
+              await tx
+                .update(inventory)
+                .set({ quantityOnHand: entry.stockQuantity })
+                .where(eq(inventory.id, inv.id));
+
+              if (delta !== 0) {
+                // oxlint-disable-next-line eslint/no-await-in-loop
+                await tx.insert(inventoryMovements).values({
+                  inventoryId: inv.id,
+                  delta,
+                  reason: delta > 0 ? 'restock' : 'adjustment',
+                });
+              }
+
+              if (prevQty <= 0 && entry.stockQuantity > 0) {
+                // oxlint-disable-next-line eslint/no-await-in-loop
+                restockAlertsTriggered += await this.triggerRestockAlertsInTx(
+                  tx,
+                  existing.id,
+                  updatedItem?.name ?? existing.name,
+                  store.id,
+                );
+              }
+            } else {
+              // oxlint-disable-next-line eslint/no-await-in-loop
+              await tx.insert(inventory).values({
+                storeId: store.id,
+                catalogItemId: existing.id,
+                quantityOnHand: entry.stockQuantity,
+                reservedQuantity: 0,
+              });
+            }
+          }
+
+          updatedCount += 1;
+        } else {
+          if (!entry.name?.trim()) {
+            throw new BadRequestException(`Name is required for new SKU: ${sku}`);
+          }
+          // oxlint-disable-next-line eslint/no-await-in-loop
+          const [createdItem] = await tx
+            .insert(catalogItems)
+            .values({
+              storeId: store.id,
+              name: entry.name.trim(),
+              slug: `${slugify(entry.name)}-${Date.now().toString(36)}-${createdCount}`,
+              description: entry.description ?? null,
+              itemType: entry.itemType ?? 'grocery',
+              basePrice: toMoneyString(entry.basePrice),
+              mrp: entry.mrp !== undefined && entry.mrp !== null ? toMoneyString(entry.mrp) : null,
+              brandName: entry.brandName ?? null,
+              unitLabel: entry.unitLabel ?? null,
+              shelfLifeDays: entry.shelfLifeDays ?? null,
+              countryOfOrigin: entry.countryOfOrigin ?? null,
+              sku,
+              isAvailable: entry.isAvailable ?? true,
+            })
+            .returning();
+
+          existingBySku.set(sku, createdItem);
+
+          // oxlint-disable-next-line eslint/no-await-in-loop
+          await tx.insert(inventory).values({
+            storeId: store.id,
+            catalogItemId: createdItem.id,
+            quantityOnHand: entry.stockQuantity ?? 0,
+            reservedQuantity: 0,
+          });
+
+          if (entry.imageUrl?.trim()) {
+            // oxlint-disable-next-line eslint/no-await-in-loop
+            await tx.insert(productImages).values({
+              catalogItemId: createdItem.id,
+              url: entry.imageUrl.trim(),
+              altText: createdItem.name,
+              sortOrder: 0,
+            });
+          }
+
+          createdCount += 1;
+        }
+      }
+
+      return {
+        createdCount,
+        updatedCount,
+        totalProcessed: body.items.length,
+        restockAlertsTriggered,
+      };
     });
   }
 
@@ -774,6 +1155,13 @@ export class CatalogService {
                 body.compareAtPrice === null ? null : toMoneyString(body.compareAtPrice),
             }
           : {}),
+        ...(body.mrp !== undefined
+          ? { mrp: body.mrp === null ? null : toMoneyString(body.mrp) }
+          : {}),
+        ...(body.brandName !== undefined ? { brandName: body.brandName } : {}),
+        ...(body.unitLabel !== undefined ? { unitLabel: body.unitLabel } : {}),
+        ...(body.shelfLifeDays !== undefined ? { shelfLifeDays: body.shelfLifeDays } : {}),
+        ...(body.countryOfOrigin !== undefined ? { countryOfOrigin: body.countryOfOrigin } : {}),
         ...(body.sku !== undefined ? { sku: body.sku } : {}),
         ...(body.isAvailable !== undefined ? { isAvailable: body.isAvailable } : {}),
         ...(body.isFeatured !== undefined ? { isFeatured: body.isFeatured } : {}),
@@ -850,6 +1238,8 @@ export class CatalogService {
           name: body.name,
           sku: body.sku ?? null,
           price: toMoneyString(body.price),
+          mrp: body.mrp !== undefined && body.mrp !== null ? toMoneyString(body.mrp) : null,
+          unitLabel: body.unitLabel ?? null,
           attributes: body.attributes,
           isAvailable: body.isAvailable,
         })

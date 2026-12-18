@@ -8,6 +8,7 @@ import {
   ShoppingBasket01Icon,
   Tag01Icon,
 } from '@hugeicons/core-free-icons';
+import { calculateDiscountPercent } from '@org/app-core';
 import type { ComboItemEntry } from '@org/types';
 import { Button, Input, PressableFeedback } from 'heroui-native';
 import { useThemeColor } from 'heroui-native/hooks';
@@ -27,6 +28,9 @@ interface ProductVariant {
   id: string;
   name: string;
   price: string;
+  mrp?: string | null;
+  unitLabel?: string | null;
+  discountPercent?: number;
   isAvailable: boolean;
   attributes?: Record<string, string>;
 }
@@ -39,6 +43,12 @@ interface ProductDetailResponse {
   itemType: string;
   basePrice: string;
   compareAtPrice?: string | null;
+  mrp?: string | null;
+  discountPercent?: number;
+  brandName?: string | null;
+  unitLabel?: string | null;
+  shelfLifeDays?: number | null;
+  countryOfOrigin?: string | null;
   currency?: string;
   isAvailable: boolean;
   isCombo?: boolean;
@@ -54,6 +64,7 @@ export default function ProductDetailsScreen() {
   const { showToast } = useToast();
   const [accent, success] = useThemeColor(['accent', 'success']);
   const {
+    identity,
     cartsByStore,
     activeCartStoreId,
     loadStoreCart,
@@ -66,6 +77,8 @@ export default function ProductDetailsScreen() {
   const [item, setItem] = useState<ProductDetailResponse | null>(null);
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
+  const [notifying, setNotifying] = useState(false);
+  const [alertSubscribed, setAlertSubscribed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -141,10 +154,15 @@ export default function ProductDetailsScreen() {
 
   const heroImage = item.images?.[0]?.url ?? item.imageUrl ?? null;
   const unitPricePaise = parseDecimalStringToPaise(activeVariant?.price ?? item.basePrice);
-  const compareAtPaise =
-    !activeVariant && item.compareAtPrice ? parseDecimalStringToPaise(item.compareAtPrice) : 0;
-  const showCompareAt = compareAtPaise > unitPricePaise;
-  const savingsPaise = showCompareAt ? compareAtPaise - unitPricePaise : 0;
+  const activeMrpRaw =
+    activeVariant?.mrp ?? item.mrp ?? (!activeVariant ? item.compareAtPrice : null);
+  const mrpPaise = activeMrpRaw ? parseDecimalStringToPaise(activeMrpRaw) : 0;
+  const showMrp = mrpPaise > unitPricePaise;
+  const savingsPaise = showMrp ? mrpPaise - unitPricePaise : 0;
+  const discountPercent = showMrp
+    ? calculateDiscountPercent(unitPricePaise, mrpPaise)
+    : (activeVariant?.discountPercent ?? item.discountPercent ?? 0);
+  const activeUnitLabel = activeVariant?.unitLabel ?? item.unitLabel ?? null;
   const isCombo = Boolean(item.isCombo) || comboItems.length > 0;
 
   const storeCart = cartsByStore[item.storeId];
@@ -179,6 +197,38 @@ export default function ProductDetailsScreen() {
       });
     }
   }
+
+  const handleNotifyMe = async () => {
+    if (!item || notifying) return;
+    if (!identity) {
+      showToast({
+        title: 'Sign in required',
+        description: 'Sign in to get notified when this item is back in stock.',
+        tone: 'info',
+      });
+      return;
+    }
+    setNotifying(true);
+    try {
+      await mobileCustomerApi.request(`/catalog/items/${item.id}/notify-me`, {
+        method: 'POST',
+      });
+      setAlertSubscribed(true);
+      showToast({
+        title: 'Restock alert enabled',
+        description: `We will notify you when ${item.name} is back in stock.`,
+        tone: 'success',
+      });
+    } catch (err) {
+      showToast({
+        title: 'Unable to subscribe',
+        description: err instanceof Error ? err.message : 'Please try again',
+        tone: 'danger',
+      });
+    } finally {
+      setNotifying(false);
+    }
+  };
 
   const handleAddPress = () => {
     if (!isOrderable) {
@@ -255,6 +305,11 @@ export default function ProductDetailsScreen() {
                     {item.itemType.replace('_', ' ')}
                   </Text>
                 </View>
+                {activeUnitLabel ? (
+                  <View className="rounded-full bg-accent/10 px-2.5 py-1">
+                    <Text className="text-[11px] font-bold text-accent">{activeUnitLabel}</Text>
+                  </View>
+                ) : null}
                 {isCombo ? (
                   <View className="flex-row items-center gap-1 rounded-full bg-success/15 px-2.5 py-1">
                     <HugeiconsIcon icon={Tag01Icon} size={12} color={success} />
@@ -262,6 +317,13 @@ export default function ProductDetailsScreen() {
                       {savingsPaise > 0
                         ? `Combo Pack • Save ${formatPaiseAsInr(savingsPaise)}`
                         : 'Combo Pack'}
+                    </Text>
+                  </View>
+                ) : discountPercent > 0 ? (
+                  <View className="flex-row items-center gap-1 rounded-full bg-success/15 px-2.5 py-1">
+                    <HugeiconsIcon icon={Tag01Icon} size={12} color={success} />
+                    <Text className="text-[11px] font-extrabold text-success">
+                      {discountPercent}% OFF · Save {formatPaiseAsInr(savingsPaise)}
                     </Text>
                   </View>
                 ) : savingsPaise > 0 ? (
@@ -292,7 +354,14 @@ export default function ProductDetailsScreen() {
               </View>
             </View>
 
-            <Text className="text-xl font-extrabold text-foreground">{item.name}</Text>
+            <View className="gap-0.5">
+              {item.brandName ? (
+                <Text className="text-xs font-bold tracking-wide text-accent uppercase">
+                  {item.brandName}
+                </Text>
+              ) : null}
+              <Text className="text-xl font-extrabold text-foreground">{item.name}</Text>
+            </View>
 
             {item.description ? (
               <Text className="text-sm leading-5 text-muted">{item.description}</Text>
@@ -303,17 +372,25 @@ export default function ProductDetailsScreen() {
                 <Text className="text-2xl font-extrabold text-accent">
                   {formatPaiseAsInr(unitPricePaise)}
                 </Text>
-                {showCompareAt ? (
+                {showMrp ? (
                   <Text className="text-sm font-medium text-muted line-through">
-                    {formatPaiseAsInr(compareAtPaise)}
+                    MRP {formatPaiseAsInr(mrpPaise)}
                   </Text>
                 ) : null}
               </View>
 
               {!isOrderable ? (
-                <View className="rounded-full border border-danger/20 bg-danger/10 px-4 py-2">
-                  <Text className="text-xs font-bold text-danger">Out of stock</Text>
-                </View>
+                <Button
+                  size="sm"
+                  variant={alertSubscribed ? 'secondary' : 'primary'}
+                  isDisabled={notifying || alertSubscribed}
+                  className="rounded-full px-4"
+                  onPress={() => void handleNotifyMe()}
+                >
+                  <Button.Label>
+                    {alertSubscribed ? 'Alert Set ✓' : notifying ? 'Saving...' : 'Notify Me'}
+                  </Button.Label>
+                </Button>
               ) : qty > 0 ? (
                 <View className="flex-row items-center gap-2 rounded-full border border-accent/25 bg-accent/10 p-1">
                   <PressableFeedback
@@ -358,6 +435,42 @@ export default function ProductDetailsScreen() {
             </View>
           </View>
         </View>
+
+        {item.brandName || activeUnitLabel || item.shelfLifeDays || item.countryOfOrigin ? (
+          <View className="gap-2.5 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+            <Text className="text-sm font-extrabold text-foreground">Product Information</Text>
+            <View className="gap-1.5">
+              {item.brandName ? (
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-xs text-muted">Brand</Text>
+                  <Text className="text-xs font-semibold text-foreground">{item.brandName}</Text>
+                </View>
+              ) : null}
+              {activeUnitLabel ? (
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-xs text-muted">Pack Size</Text>
+                  <Text className="text-xs font-semibold text-foreground">{activeUnitLabel}</Text>
+                </View>
+              ) : null}
+              {typeof item.shelfLifeDays === 'number' && item.shelfLifeDays > 0 ? (
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-xs text-muted">Shelf Life</Text>
+                  <Text className="text-xs font-semibold text-foreground">
+                    {item.shelfLifeDays} {item.shelfLifeDays === 1 ? 'day' : 'days'}
+                  </Text>
+                </View>
+              ) : null}
+              {item.countryOfOrigin ? (
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-xs text-muted">Country of Origin</Text>
+                  <Text className="text-xs font-semibold text-foreground">
+                    {item.countryOfOrigin}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
 
         {isCombo && comboItems.length > 0 ? (
           <View className="gap-3 rounded-3xl border border-border bg-surface p-4 shadow-sm">
@@ -477,10 +590,7 @@ export default function ProductDetailsScreen() {
               Delivery fees, taxes, and eligible coupon discounts are calculated on the server at
               Cart & Checkout.
             </Text>
-            <Button
-              className="mt-1 rounded-full"
-              onPress={() => router.push('/cart')}
-            >
+            <Button className="mt-1 rounded-full" onPress={() => router.push('/cart')}>
               <Button.Label>Go to Cart</Button.Label>
             </Button>
           </View>

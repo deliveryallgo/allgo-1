@@ -24,6 +24,11 @@ export const createCatalogItemSchema = z
     imageUrl: imageUrlSchema,
     basePrice: z.number().nonnegative(),
     compareAtPrice: z.number().nonnegative().nullable().optional(),
+    mrp: z.number().nonnegative().nullable().optional(),
+    brandName: z.string().trim().max(120).nullable().optional(),
+    unitLabel: z.string().trim().max(64).nullable().optional(),
+    shelfLifeDays: z.number().int().min(1).max(3650).nullable().optional(),
+    countryOfOrigin: z.string().trim().max(80).nullable().optional(),
     sku: z.string().trim().max(64).optional(),
     stockQuantity: z.number().int().min(0).default(100),
     preparationTimeMinutes: z.number().int().min(1).max(240).optional(),
@@ -59,6 +64,11 @@ export const updateCatalogItemSchema = z
     description: z.string().trim().max(1500).nullable().optional(),
     basePrice: z.number().nonnegative().optional(),
     compareAtPrice: z.number().nonnegative().nullable().optional(),
+    mrp: z.number().nonnegative().nullable().optional(),
+    brandName: z.string().trim().max(120).nullable().optional(),
+    unitLabel: z.string().trim().max(64).nullable().optional(),
+    shelfLifeDays: z.number().int().min(1).max(3650).nullable().optional(),
+    countryOfOrigin: z.string().trim().max(80).nullable().optional(),
     sku: z.string().trim().max(64).nullable().optional(),
     isAvailable: z.boolean().optional(),
     isFeatured: z.boolean().optional(),
@@ -79,9 +89,31 @@ export const createProductVariantSchema = z.object({
   name: z.string().trim().min(1).max(120),
   sku: z.string().trim().max(64).optional(),
   price: z.number().nonnegative(),
+  mrp: z.number().nonnegative().nullable().optional(),
+  unitLabel: z.string().trim().max(64).nullable().optional(),
   attributes: z.record(z.string(), z.string()).default({}),
   isAvailable: z.boolean().default(true),
   stockQuantity: z.number().int().min(0).optional(),
+});
+
+export const bulkImportCatalogItemSchema = z.object({
+  sku: z.string().trim().min(1).max(64),
+  name: z.string().trim().min(2).max(160).optional(),
+  description: z.string().trim().max(1500).nullable().optional(),
+  itemType: z.enum(['food', 'grocery', 'product', 'home_food']).optional(),
+  imageUrl: imageUrlSchema.optional(),
+  basePrice: z.number().nonnegative(),
+  mrp: z.number().nonnegative().nullable().optional(),
+  unitLabel: z.string().trim().max(64).nullable().optional(),
+  brandName: z.string().trim().max(120).nullable().optional(),
+  shelfLifeDays: z.number().int().min(1).max(3650).nullable().optional(),
+  countryOfOrigin: z.string().trim().max(80).nullable().optional(),
+  stockQuantity: z.number().int().min(0).optional(),
+  isAvailable: z.boolean().optional(),
+});
+
+export const bulkImportCatalogSchema = z.object({
+  items: z.array(bulkImportCatalogItemSchema).min(1).max(500),
 });
 
 export const addProductImageSchema = z.object({

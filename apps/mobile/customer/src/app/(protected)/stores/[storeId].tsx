@@ -22,6 +22,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import { Button, PressableFeedback } from 'heroui-native';
 import { useThemeColor } from 'heroui-native/hooks';
+import { calculateDiscountPercent, type SharedScheduleSlot } from '@org/app-core';
 import type { ComboItemEntry } from '@org/types';
 import {
   AppEmptyState,
@@ -29,6 +30,8 @@ import {
   CartFloatingBar,
   CatalogItemCard,
   CategoryChips,
+  OrderItemsList,
+  ScheduleSlotPicker,
   SearchBar,
   SkeletonCard,
   formatPaiseAsInr,
@@ -45,6 +48,9 @@ interface MenuVariant {
   id: string;
   name: string;
   price: string;
+  mrp?: string | null;
+  unitLabel?: string | null;
+  discountPercent?: number;
   isAvailable: boolean;
   attributes: Record<string, string>;
 }
@@ -81,6 +87,11 @@ interface MenuItem {
   itemType: string;
   basePrice: string;
   compareAtPrice: string | null;
+  mrp?: string | null;
+  discountPercent?: number;
+  brandName?: string | null;
+  shelfLifeDays?: number | null;
+  countryOfOrigin?: string | null;
   currency: string;
   isAvailable: boolean;
   isFeatured?: boolean;
@@ -101,6 +112,35 @@ interface MenuItem {
   ratingAverage?: number;
   ratingCount?: number;
   images: Array<{ id: string; url: string; altText?: string | null }>;
+}
+
+function buildUpcomingGrocerySlots(): SharedScheduleSlot[] {
+  const now = new Date();
+  const slots: SharedScheduleSlot[] = [];
+  const windows = [
+    { startHour: 8, endHour: 10, label: '8:00 AM - 10:00 AM' },
+    { startHour: 10, endHour: 12, label: '10:00 AM - 12:00 PM' },
+    { startHour: 14, endHour: 16, label: '2:00 PM - 4:00 PM' },
+    { startHour: 18, endHour: 20, label: '6:00 PM - 8:00 PM' },
+  ];
+  for (let dayOffset = 0; dayOffset < 2; dayOffset += 1) {
+    for (const win of windows) {
+      const start = new Date(now);
+      start.setDate(now.getDate() + dayOffset);
+      start.setHours(win.startHour, 0, 0, 0);
+      const end = new Date(start);
+      end.setHours(win.endHour, 0, 0, 0);
+      const isAvailable = end.getTime() > now.getTime() + 30 * 60 * 1000;
+      slots.push({
+        id: `slot-${dayOffset}-${win.startHour}`,
+        label: win.label,
+        startsAt: start.toISOString(),
+        endsAt: end.toISOString(),
+        isAvailable,
+      });
+    }
+  }
+  return slots;
 }
 
 function formatComboSummary(comboItems?: ComboItemEntry[]): string | undefined {
@@ -189,6 +229,15 @@ export default function StoreDetailScreen() {
   const [itemNotes, setItemNotes] = useState('');
   const [isFavoriteStore, setIsFavoriteStore] = useState(false);
   const [favoriteBusy, setFavoriteBusy] = useState(false);
+  const [notifiedItemIds, setNotifiedItemIds] = useState<Record<string, boolean>>({});
+  const [notifyingItemId, setNotifyingItemId] = useState<string | null>(null);
+  const [substitutionPreference, setSubstitutionPreference] = useState<
+    'call_me' | 'best_match' | 'refund_item'
+  >('call_me');
+  const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
+  const [selectedSlot, setSelectedSlot] = useState<SharedScheduleSlot | null>(null);
+  const [groceryReviewOpen, setGroceryReviewOpen] = useState(false);
+  const grocerySlots = useMemo(() => buildUpcomingGrocerySlots(), []);
 
   const scrollViewRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const contentWrapperYRef = useRef(0);
@@ -381,6 +430,38 @@ export default function StoreDetailScreen() {
       });
     } catch {
       // User cancelled share sheet
+    }
+  };
+
+  const handleNotifyMe = async (item: MenuItem) => {
+    if (notifyingItemId) return;
+    if (!identity?.customerProfile) {
+      showToast({
+        title: 'Sign in required',
+        description: 'Sign in to get notified when this item is back in stock.',
+        tone: 'info',
+      });
+      return;
+    }
+    setNotifyingItemId(item.id);
+    try {
+      await mobileCustomerApi.request(`/catalog/items/${item.id}/notify-me`, {
+        method: 'POST',
+      });
+      setNotifiedItemIds((prev) => ({ ...prev, [item.id]: true }));
+      showToast({
+        title: 'Restock alert saved',
+        description: `We will notify you when ${item.name} is back in stock.`,
+        tone: 'success',
+      });
+    } catch (err) {
+      showToast({
+        title: 'Unable to subscribe',
+        description: err instanceof Error ? err.message : 'Please try again',
+        tone: 'danger',
+      });
+    } finally {
+      setNotifyingItemId(null);
     }
   };
 
@@ -664,12 +745,21 @@ export default function StoreDetailScreen() {
     const displayPricePaise = parseDecimalStringToPaise(
       item.variants.length ? (item.variants[0]?.price ?? item.basePrice) : item.basePrice,
     );
-    const compareAtPaise = item.compareAtPrice
-      ? parseDecimalStringToPaise(item.compareAtPrice)
-      : undefined;
+    const mrpOrCompareRaw = item.variants.length
+      ? item.variants[0]?.mrp
+      : (item.mrp ?? item.compareAtPrice);
+    const compareAtPaise = mrpOrCompareRaw ? parseDecimalStringToPaise(mrpOrCompareRaw) : undefined;
+    const discountPercent = compareAtPaise
+      ? calculateDiscountPercent(displayPricePaise, compareAtPaise)
+      : (item.discountPercent ?? 0);
+    const badgeParts = [
+      item.brandName?.trim(),
+      discountPercent > 0 ? `${discountPercent}% OFF` : null,
+    ].filter((v): v is string => Boolean(v));
+    const alreadyNotified = Boolean(notifiedItemIds[item.id]);
 
     return (
-      <View key={item.id} className={isStoreOpen ? undefined : 'opacity-70'}>
+      <View key={item.id} className={`gap-2 ${isStoreOpen ? '' : 'opacity-70'}`}>
         <CatalogItemCard
           item={{
             id: item.id,
@@ -683,6 +773,7 @@ export default function StoreDetailScreen() {
           }}
           compareAtPrice={compareAtPaise ? paiseToRupees(compareAtPaise) : null}
           unitLabel={item.unitLabel ?? item.categoryName}
+          dietaryLabel={badgeParts.length > 0 ? badgeParts.join(' · ') : null}
           isVegetarian={item.isVegetarian}
           hasVariants={item.variants.length > 0}
           pricePrefix={item.variants.length > 0 ? 'From' : undefined}
@@ -723,6 +814,25 @@ export default function StoreDetailScreen() {
               : undefined
           }
         />
+        {!item.isAvailable ? (
+          <View className="flex-row items-center justify-end px-1">
+            <Button
+              size="sm"
+              variant={alreadyNotified ? 'secondary' : 'outline'}
+              isDisabled={alreadyNotified || notifyingItemId === item.id}
+              className="rounded-full"
+              onPress={() => void handleNotifyMe(item)}
+            >
+              <Button.Label>
+                {alreadyNotified
+                  ? 'Notify Me Enabled ✓'
+                  : notifyingItemId === item.id
+                    ? 'Saving...'
+                    : 'Notify Me When Back'}
+              </Button.Label>
+            </Button>
+          </View>
+        ) : null}
       </View>
     );
   };
@@ -1480,6 +1590,70 @@ export default function StoreDetailScreen() {
             </View>
           )}
 
+          {isGroceryMode ? (
+            <View className="gap-3">
+              <ScheduleSlotPicker
+                title="Preferred Grocery Delivery Slot"
+                slots={grocerySlots}
+                value={selectedSlotId}
+                onChange={(slotId, slot) => {
+                  setSelectedSlotId(slotId);
+                  setSelectedSlot(slot);
+                }}
+              />
+              <View className="gap-2 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+                <View className="flex-row items-center justify-between gap-2">
+                  <Text className="text-sm font-semibold text-foreground">
+                    If an item is unavailable
+                  </Text>
+                  {storeItems.length > 0 ? (
+                    <PressableFeedback
+                      onPress={() => setGroceryReviewOpen(true)}
+                      accessibilityRole="button"
+                    >
+                      <Text className="text-xs font-bold text-accent">
+                        Review Basket ({storeItems.length})
+                      </Text>
+                    </PressableFeedback>
+                  ) : null}
+                </View>
+                <View className="flex-row flex-wrap gap-2">
+                  {(
+                    [
+                      { key: 'call_me', label: 'Call me' },
+                      { key: 'best_match', label: 'Best match' },
+                      { key: 'refund_item', label: 'Refund item' },
+                    ] as const
+                  ).map((pref) => {
+                    const active = substitutionPreference === pref.key;
+                    return (
+                      <PressableFeedback
+                        key={pref.key}
+                        onPress={() => setSubstitutionPreference(pref.key)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        className={`rounded-full border px-3 py-1.5 ${
+                          active ? 'border-accent bg-accent/10' : 'border-border bg-background'
+                        }`}
+                      >
+                        <Text
+                          className={`text-xs font-semibold ${
+                            active ? 'text-accent' : 'text-foreground'
+                          }`}
+                        >
+                          {pref.label}
+                        </Text>
+                      </PressableFeedback>
+                    );
+                  })}
+                </View>
+                {selectedSlot ? (
+                  <Text className="text-xs text-muted">Selected slot: {selectedSlot.label}</Text>
+                ) : null}
+              </View>
+            </View>
+          ) : null}
+
           {data?.store.fssaiLicenseNumber ? (
             <View className="mt-2 rounded-2xl border border-border bg-surface px-4 py-3">
               <Text className="text-[11px] font-semibold text-muted">
@@ -1499,6 +1673,42 @@ export default function StoreDetailScreen() {
           />
         </View>
       ) : null}
+
+      <BottomSheet
+        visible={groceryReviewOpen}
+        title="Grocery Basket Preview"
+        onClose={() => setGroceryReviewOpen(false)}
+      >
+        <View className="gap-3 pb-6">
+          <OrderItemsList
+            items={storeItems.map((line) => {
+              const matchedItem = data?.items.find((i) => i.id === line.catalogItemId);
+              return {
+                id: line.lineItemId,
+                name: line.name,
+                quantity: line.quantity,
+                unitPrice: paiseToRupees(line.unitPricePaise),
+                lineTotal: paiseToRupees(line.unitPricePaise * line.quantity),
+                mrp: matchedItem?.mrp ?? matchedItem?.compareAtPrice ?? undefined,
+                unitLabel: matchedItem?.unitLabel ?? undefined,
+              };
+            })}
+          />
+          <Text className="text-xs text-muted">
+            Substitution preference: {substitutionPreference.replace('_', ' ')}
+            {selectedSlot ? ` · Slot: ${selectedSlot.label}` : ''}
+          </Text>
+          <Button
+            className="rounded-full"
+            onPress={() => {
+              setGroceryReviewOpen(false);
+              router.push('/cart');
+            }}
+          >
+            <Button.Label>Proceed to Cart</Button.Label>
+          </Button>
+        </View>
+      </BottomSheet>
 
       <BottomSheet
         visible={Boolean(selectedItem)}

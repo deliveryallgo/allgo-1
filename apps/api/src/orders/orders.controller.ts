@@ -46,6 +46,11 @@ const quoteOrderSchema = z.object({
   addressId: z.string().uuid(),
   offerCode: z.string().trim().max(64).optional(),
   deliveryTip: z.number().min(0).max(500).optional(),
+  handlingFee: z.number().min(0).max(500).optional(),
+  smallCartFee: z.number().min(0).max(500).optional(),
+  substitutionPreference: z.enum(['call_me', 'best_match', 'refund_item']).optional(),
+  deliverySlotStart: z.string().datetime().optional(),
+  deliverySlotEnd: z.string().datetime().optional(),
   items: z
     .array(
       z.object({
@@ -57,6 +62,32 @@ const quoteOrderSchema = z.object({
     .min(1)
     .optional(),
 });
+
+const groceryCreateOrderSchema = createOrderSchema.extend({
+  substitutionPreference: z.enum(['call_me', 'best_match', 'refund_item']).optional(),
+  deliverySlotStart: z.string().datetime().optional(),
+  deliverySlotEnd: z.string().datetime().optional(),
+  handlingFee: z.number().min(0).max(500).optional(),
+  smallCartFee: z.number().min(0).max(500).optional(),
+});
+
+const substituteOrderItemSchema = z
+  .object({
+    action: z.enum(['substitute', 'remove']).default('substitute'),
+    substituteCatalogItemId: z.string().uuid().optional(),
+    substituteVariantId: z.string().uuid().optional(),
+    substituteQuantity: z.number().int().min(1).max(50).optional(),
+    reason: z.string().trim().max(300).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.action === 'substitute' && !data.substituteCatalogItemId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['substituteCatalogItemId'],
+        message: 'substituteCatalogItemId is required when substituting an item',
+      });
+    }
+  });
 
 @ApiTags('Orders')
 @ApiBearerAuth()
@@ -78,8 +109,8 @@ export class OrdersController {
   @Post()
   async createOrder(
     @CurrentIdentity() identity: AuthenticatedIdentity,
-    @Body(new ZodValidationPipe(createOrderSchema))
-    body: z.infer<typeof createOrderSchema>,
+    @Body(new ZodValidationPipe(groceryCreateOrderSchema))
+    body: z.infer<typeof groceryCreateOrderSchema>,
   ) {
     return this.service.createOrder(identity, body);
   }
@@ -199,5 +230,16 @@ export class OrdersController {
     body: z.infer<typeof reportOrderIssueSchema>,
   ) {
     return this.service.reportOrderIssue(identity, orderId, body);
+  }
+
+  @Patch(':orderId/items/:orderItemId/substitute')
+  async substituteOrderItem(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Param('orderItemId', ParseUUIDPipe) orderItemId: string,
+    @Body(new ZodValidationPipe(substituteOrderItemSchema))
+    body: z.infer<typeof substituteOrderItemSchema>,
+  ) {
+    return this.service.substituteOrderItem(identity, orderId, orderItemId, body);
   }
 }

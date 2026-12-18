@@ -12,6 +12,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { user } from '../auth/auth-schema.js';
 import { stores } from '../merchants/index.js';
 
 export interface ComboItemEntry {
@@ -53,6 +54,11 @@ export const catalogItems = pgTable(
     itemType: text('item_type').notNull(), // food | grocery | product | home_food
     basePrice: decimal('base_price', { precision: 12, scale: 2 }).notNull(),
     compareAtPrice: decimal('compare_at_price', { precision: 12, scale: 2 }),
+    mrp: decimal('mrp', { precision: 12, scale: 2 }),
+    brandName: text('brand_name'),
+    unitLabel: text('unit_label'),
+    shelfLifeDays: integer('shelf_life_days'),
+    countryOfOrigin: text('country_of_origin'),
     currency: text('currency').notNull().default('INR'),
     sku: text('sku'),
     isAvailable: boolean('is_available').notNull().default(true),
@@ -85,6 +91,8 @@ export const productVariants = pgTable(
     name: text('name').notNull(),
     sku: text('sku'),
     price: decimal('price', { precision: 12, scale: 2 }).notNull(),
+    mrp: decimal('mrp', { precision: 12, scale: 2 }),
+    unitLabel: text('unit_label'),
     attributes: jsonb('attributes').$type<Record<string, string>>().notNull().default({}),
     isAvailable: boolean('is_available').notNull().default(true),
     createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -273,4 +281,27 @@ export const promotions = pgTable(
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => [index('promotions_store_idx').on(t.storeId)],
+);
+
+export const stockAlerts = pgTable(
+  'stock_alerts',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    catalogItemId: uuid('catalog_item_id')
+      .notNull()
+      .references(() => catalogItems.id, { onDelete: 'cascade' }),
+    storeId: uuid('store_id')
+      .notNull()
+      .references(() => stores.id, { onDelete: 'cascade' }),
+    notifiedAt: timestamp('notified_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('stock_alerts_user_item_uidx').on(t.userId, t.catalogItemId),
+    index('stock_alerts_item_notified_idx').on(t.catalogItemId, t.notifiedAt),
+    index('stock_alerts_store_idx').on(t.storeId),
+  ],
 );

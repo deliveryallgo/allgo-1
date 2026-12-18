@@ -368,15 +368,29 @@ function calculateSingleOrderPricing(
   distanceKm: number,
   discountAmount: number,
   config: { baseDeliveryFee: number; perKmFee: number; platformFee: number; taxRateBps: number },
-  extras?: { packagingFee?: number; deliveryTip?: number },
+  extras?: {
+    packagingFee?: number;
+    deliveryTip?: number;
+    handlingFee?: number;
+    smallCartFee?: number;
+  },
 ) {
   const deliveryFee = roundMoney(Math.max(config.baseDeliveryFee, distanceKm * config.perKmFee));
   const discountedSubtotal = roundMoney(Math.max(0, subtotal - discountAmount));
   const packagingFee = roundMoney(Math.max(0, extras?.packagingFee ?? 0));
   const deliveryTip = roundMoney(Math.max(0, extras?.deliveryTip ?? 0));
+  const handlingFee = roundMoney(Math.max(0, extras?.handlingFee ?? 0));
+  const smallCartFee = roundMoney(Math.max(0, extras?.smallCartFee ?? 0));
   const taxAmount = roundMoney((discountedSubtotal + packagingFee) * (config.taxRateBps / 10_000));
   const totalAmount = roundMoney(
-    discountedSubtotal + packagingFee + deliveryFee + config.platformFee + taxAmount + deliveryTip,
+    discountedSubtotal +
+      packagingFee +
+      deliveryFee +
+      config.platformFee +
+      handlingFee +
+      smallCartFee +
+      taxAmount +
+      deliveryTip,
   );
   return {
     subtotal,
@@ -384,6 +398,8 @@ function calculateSingleOrderPricing(
     platformFee: config.platformFee,
     packagingFee,
     deliveryTip,
+    handlingFee,
+    smallCartFee,
     discountAmount,
     discountedSubtotal,
     taxAmount,
@@ -462,6 +478,11 @@ const quoteOrderSchema = z.object({
   addressId: z.string().uuid(),
   offerCode: z.string().trim().max(64).optional(),
   deliveryTip: z.number().min(0).max(500).optional(),
+  handlingFee: z.number().min(0).max(500).optional(),
+  smallCartFee: z.number().min(0).max(500).optional(),
+  substitutionPreference: z.enum(['call_me', 'best_match', 'refund_item']).optional(),
+  deliverySlotStart: z.string().datetime().optional(),
+  deliverySlotEnd: z.string().datetime().optional(),
   items: z
     .array(
       z.object({
@@ -473,6 +494,43 @@ const quoteOrderSchema = z.object({
     .min(1)
     .optional(),
 });
+
+export interface GroceryOrderOptions {
+  substitutionPreference?: 'call_me' | 'best_match' | 'refund_item';
+  deliverySlotStart?: string;
+  deliverySlotEnd?: string;
+  handlingFee?: number;
+  smallCartFee?: number;
+}
+
+export interface SubstituteOrderItemInput {
+  action: 'substitute' | 'remove';
+  substituteCatalogItemId?: string;
+  substituteVariantId?: string;
+  substituteQuantity?: number;
+  reason?: string;
+}
+
+function parseDeliverySlotWindow(
+  startIso?: string,
+  endIso?: string,
+): {
+  deliverySlotStart: Date | null;
+  deliverySlotEnd: Date | null;
+} {
+  if (!startIso && !endIso) {
+    return { deliverySlotStart: null, deliverySlotEnd: null };
+  }
+  if (!startIso || !endIso) {
+    throw new BadRequestException('Both deliverySlotStart and deliverySlotEnd are required');
+  }
+  const start = new Date(startIso);
+  const end = new Date(endIso);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
+    throw new BadRequestException('Invalid delivery slot window');
+  }
+  return { deliverySlotStart: start, deliverySlotEnd: end };
+}
 
 @Injectable()
 export class OrdersService {
@@ -705,12 +763,20 @@ export class OrdersService {
     const pricingConfig = await this.getSingleOrderPricingConfig(db, 'default');
     const storePackagingFee = Number.parseFloat(store.packagingFee ?? '0') || 0;
     const requestedTip = body.deliveryTip ?? 0;
+    const requestedHandlingFee = body.handlingFee ?? 0;
+    const requestedSmallCartFee = body.smallCartFee ?? 0;
+    parseDeliverySlotWindow(body.deliverySlotStart, body.deliverySlotEnd);
     const pricing = calculateSingleOrderPricing(
       subtotal,
       distanceKm,
       discountAmount,
       pricingConfig,
-      { packagingFee: storePackagingFee, deliveryTip: requestedTip },
+      {
+        packagingFee: storePackagingFee,
+        deliveryTip: requestedTip,
+        handlingFee: requestedHandlingFee,
+        smallCartFee: requestedSmallCartFee,
+      },
     );
 
     return {
@@ -720,6 +786,8 @@ export class OrdersService {
       packagingFee: pricing.packagingFee,
       deliveryFee: pricing.deliveryFee,
       platformFee: pricing.platformFee,
+      handlingFee: pricing.handlingFee,
+      smallCartFee: pricing.smallCartFee,
       deliveryTip: pricing.deliveryTip,
       discountAmount: pricing.discountAmount,
       taxAmount: pricing.taxAmount,
@@ -731,6 +799,12 @@ export class OrdersService {
           : []),
         { label: 'Delivery fee', amount: pricing.deliveryFee },
         { label: 'Platform fee', amount: pricing.platformFee },
+        ...(pricing.handlingFee > 0
+          ? [{ label: 'Handling fee', amount: pricing.handlingFee }]
+          : []),
+        ...(pricing.smallCartFee > 0
+          ? [{ label: 'Small cart fee', amount: pricing.smallCartFee }]
+          : []),
         { label: 'Discount', amount: -pricing.discountAmount },
         { label: 'Taxes', amount: pricing.taxAmount },
         ...(pricing.deliveryTip > 0
@@ -981,7 +1055,7 @@ export class OrdersService {
   async createOrder(
     identity: AuthenticatedIdentity,
 
-    body: z.infer<typeof createOrderSchema>,
+    body: z.infer<typeof createOrderSchema> & GroceryOrderOptions,
   ) {
     if (!identity.customerProfile) {
       throw new BadRequestException('Complete customer onboarding first');
@@ -1111,17 +1185,27 @@ export class OrdersService {
     const pricingConfig = await this.getSingleOrderPricingConfig(db, body.orderType);
     const storePackagingFee = Number.parseFloat(store.packagingFee ?? '0') || 0;
     const requestedTip = body.deliveryTip ?? 0;
+    const requestedHandlingFee = body.handlingFee ?? 0;
+    const requestedSmallCartFee = body.smallCartFee ?? 0;
+    const { deliverySlotStart, deliverySlotEnd } = parseDeliverySlotWindow(
+      body.deliverySlotStart,
+      body.deliverySlotEnd,
+    );
     const {
       deliveryFee,
       platformFee,
       packagingFee,
       deliveryTip,
+      handlingFee,
+      smallCartFee,
       discountedSubtotal,
       taxAmount,
       totalAmount,
     } = calculateSingleOrderPricing(subtotal, distanceKm, discountAmount, pricingConfig, {
       packagingFee: storePackagingFee,
       deliveryTip: requestedTip,
+      handlingFee: requestedHandlingFee,
+      smallCartFee: requestedSmallCartFee,
     });
 
     if (
@@ -1139,6 +1223,8 @@ export class OrdersService {
           packagingFee,
           deliveryFee,
           platformFee,
+          handlingFee,
+          smallCartFee,
           deliveryTip,
           discountAmount,
           taxAmount,
@@ -1148,6 +1234,8 @@ export class OrdersService {
             ...(packagingFee > 0 ? [{ label: 'Restaurant packaging', amount: packagingFee }] : []),
             { label: 'Delivery fee', amount: deliveryFee },
             { label: 'Platform fee', amount: platformFee },
+            ...(handlingFee > 0 ? [{ label: 'Handling fee', amount: handlingFee }] : []),
+            ...(smallCartFee > 0 ? [{ label: 'Small cart fee', amount: smallCartFee }] : []),
             { label: 'Discount', amount: -discountAmount },
             { label: 'Taxes', amount: taxAmount },
             ...(deliveryTip > 0 ? [{ label: 'Delivery partner tip', amount: deliveryTip }] : []),
@@ -1215,7 +1303,12 @@ export class OrdersService {
             packagingFee: toMoneyString(packagingFee),
             deliveryFee: toMoneyString(deliveryFee),
             platformFee: toMoneyString(platformFee),
+            handlingFee: toMoneyString(handlingFee),
+            smallCartFee: toMoneyString(smallCartFee),
             deliveryTip: toMoneyString(deliveryTip),
+            substitutionPreference: body.substitutionPreference ?? 'call_me',
+            deliverySlotStart,
+            deliverySlotEnd,
             taxAmount: toMoneyString(taxAmount),
             discountAmount: toMoneyString(discountAmount),
             platformCommission: toMoneyString(commission.platformCommission),
@@ -4107,6 +4200,8 @@ export class OrdersService {
       packagingFee: Number.parseFloat(order.packagingFee ?? '0') || 0,
       deliveryFee: Number.parseFloat(order.deliveryFee) || 0,
       platformFee: Number.parseFloat(order.platformFee ?? '0') || 0,
+      handlingFee: Number.parseFloat(order.handlingFee ?? '0') || 0,
+      smallCartFee: Number.parseFloat(order.smallCartFee ?? '0') || 0,
       deliveryTip: Number.parseFloat(order.deliveryTip ?? '0') || 0,
       discountAmount: Number.parseFloat(order.discountAmount ?? '0') || 0,
       totalAmount: Number.parseFloat(order.totalAmount) || 0,
@@ -4178,6 +4273,374 @@ export class OrdersService {
         .returning();
 
       return { ticket, message };
+    });
+  }
+
+  async substituteOrderItem(
+    identity: AuthenticatedIdentity,
+    orderId: string,
+    orderItemId: string,
+    body: SubstituteOrderItemInput,
+  ) {
+    const db = getDb();
+    const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+    if (!order) {
+      throw new NotFoundException('Order not found');
+    }
+
+    const [store] = await db
+      .select({ id: stores.id, brandId: stores.brandId })
+      .from(stores)
+      .where(eq(stores.id, order.storeId))
+      .limit(1);
+
+    assertMerchantAccess(identity, order.merchantAccountId, 'orders:fulfill', {
+      storeId: order.storeId,
+      brandId: store?.brandId ?? null,
+    });
+
+    const NON_SUBSTITUTABLE_STATUSES = new Set<string>([
+      ORDER_STATUSES.PICKED_UP,
+      ORDER_STATUSES.IN_TRANSIT,
+      ORDER_STATUSES.DELIVERED,
+      ORDER_STATUSES.CANCELLED,
+      ORDER_STATUSES.FAILED_DELIVERY,
+      ORDER_STATUSES.REFUNDED,
+    ]);
+    if (NON_SUBSTITUTABLE_STATUSES.has(order.status)) {
+      throw new BadRequestException(
+        `Cannot substitute or remove items once order is in status "${order.status}"`,
+      );
+    }
+
+    if (body.action === 'substitute' && !body.substituteCatalogItemId) {
+      throw new BadRequestException(
+        'substituteCatalogItemId is required when substituting an item',
+      );
+    }
+
+    return db.transaction(async (tx) => {
+      await lockEntityInTx(tx, order.bundleId ?? order.id);
+
+      const [lockedOrder] = await tx.select().from(orders).where(eq(orders.id, order.id)).limit(1);
+      if (!lockedOrder) {
+        throw new NotFoundException('Order not found');
+      }
+
+      const [targetItem] = await tx
+        .select()
+        .from(orderItems)
+        .where(and(eq(orderItems.id, orderItemId), eq(orderItems.orderId, lockedOrder.id)))
+        .limit(1);
+      if (!targetItem) {
+        throw new NotFoundException('Order item not found');
+      }
+
+      const isPaid = lockedOrder.paymentStatus === 'captured';
+      const oldLineTotal = Number.parseFloat(targetItem.lineTotal);
+      let newLineTotal = 0;
+      let actionSummary = '';
+
+      if (targetItem.catalogItemId) {
+        const [origInv] = await tx
+          .select()
+          .from(inventory)
+          .where(
+            and(
+              eq(inventory.catalogItemId, targetItem.catalogItemId),
+              targetItem.variantId
+                ? eq(inventory.variantId, targetItem.variantId)
+                : isNull(inventory.variantId),
+            ),
+          )
+          .limit(1);
+        if (origInv) {
+          if (isPaid) {
+            await tx
+              .update(inventory)
+              .set({
+                quantityOnHand: sql`${inventory.quantityOnHand} + ${targetItem.quantity}`,
+              })
+              .where(eq(inventory.id, origInv.id));
+            await tx.insert(inventoryMovements).values({
+              inventoryId: origInv.id,
+              delta: targetItem.quantity,
+              reason: 'order_restocked',
+              referenceId: lockedOrder.id,
+            });
+          } else {
+            await tx
+              .update(inventory)
+              .set({
+                reservedQuantity: sql`GREATEST(0, ${inventory.reservedQuantity} - ${targetItem.quantity})`,
+              })
+              .where(eq(inventory.id, origInv.id));
+            await tx.insert(inventoryMovements).values({
+              inventoryId: origInv.id,
+              delta: targetItem.quantity,
+              reason: 'order_released',
+              referenceId: lockedOrder.id,
+            });
+          }
+        }
+      }
+
+      if (body.action === 'remove') {
+        await tx.delete(orderItems).where(eq(orderItems.id, targetItem.id));
+        actionSummary =
+          body.reason?.trim() ||
+          `Removed unavailable item ${targetItem.quantity}x ${targetItem.itemNameSnapshot}`;
+      } else {
+        const subId = body.substituteCatalogItemId!;
+        const [subItem] = await tx
+          .select()
+          .from(catalogItems)
+          .where(
+            and(
+              eq(catalogItems.id, subId),
+              eq(catalogItems.storeId, lockedOrder.storeId),
+              isNull(catalogItems.deletedAt),
+            ),
+          )
+          .limit(1);
+        if (!subItem) {
+          throw new NotFoundException('Substitute catalog item not found in this store');
+        }
+        if (!subItem.isAvailable) {
+          throw new BadRequestException(`Substitute item ${subItem.name} is unavailable`);
+        }
+
+        let subVariant: typeof productVariants.$inferSelect | null = null;
+        if (body.substituteVariantId) {
+          const [foundVariant] = await tx
+            .select()
+            .from(productVariants)
+            .where(
+              and(
+                eq(productVariants.id, body.substituteVariantId),
+                eq(productVariants.catalogItemId, subItem.id),
+              ),
+            )
+            .limit(1);
+          if (!foundVariant) {
+            throw new NotFoundException('Substitute variant not found');
+          }
+          if (!foundVariant.isAvailable) {
+            throw new BadRequestException(`Substitute variant ${foundVariant.name} is unavailable`);
+          }
+          subVariant = foundVariant;
+        }
+
+        const subQty = body.substituteQuantity ?? targetItem.quantity;
+        const subUnitPrice = Number.parseFloat(subVariant ? subVariant.price : subItem.basePrice);
+        newLineTotal = roundMoney(subUnitPrice * subQty);
+
+        const [subInv] = await tx
+          .select()
+          .from(inventory)
+          .where(
+            and(
+              eq(inventory.catalogItemId, subItem.id),
+              subVariant ? eq(inventory.variantId, subVariant.id) : isNull(inventory.variantId),
+            ),
+          )
+          .limit(1);
+        if (subInv) {
+          const avail = subInv.quantityOnHand - subInv.reservedQuantity;
+          if (avail < subQty) {
+            throw new BadRequestException(`Insufficient stock for substitute item ${subItem.name}`);
+          }
+          if (isPaid) {
+            await tx
+              .update(inventory)
+              .set({
+                quantityOnHand: sql`GREATEST(0, ${inventory.quantityOnHand} - ${subQty})`,
+              })
+              .where(eq(inventory.id, subInv.id));
+            await tx.insert(inventoryMovements).values({
+              inventoryId: subInv.id,
+              delta: -subQty,
+              reason: 'order_deducted',
+              referenceId: lockedOrder.id,
+            });
+          } else {
+            await tx
+              .update(inventory)
+              .set({
+                reservedQuantity: sql`${inventory.reservedQuantity} + ${subQty}`,
+              })
+              .where(eq(inventory.id, subInv.id));
+            await tx.insert(inventoryMovements).values({
+              inventoryId: subInv.id,
+              delta: -subQty,
+              reason: 'order_reserved',
+              referenceId: lockedOrder.id,
+            });
+          }
+        }
+
+        await tx
+          .update(orderItems)
+          .set({
+            catalogItemId: subItem.id,
+            variantId: subVariant?.id ?? null,
+            itemNameSnapshot: subItem.name,
+            variantNameSnapshot: subVariant?.name ?? null,
+            quantity: subQty,
+            unitPrice: toMoneyString(subUnitPrice),
+            lineTotal: toMoneyString(newLineTotal),
+            selectedModifiers: [],
+          })
+          .where(eq(orderItems.id, targetItem.id));
+
+        actionSummary =
+          body.reason?.trim() ||
+          `Substituted ${targetItem.itemNameSnapshot} with ${subQty}x ${subItem.name}`;
+      }
+
+      const oldSubtotal = Number.parseFloat(lockedOrder.subtotal);
+      const newSubtotal = roundMoney(Math.max(0, oldSubtotal - oldLineTotal + newLineTotal));
+      const oldDiscount = Number.parseFloat(lockedOrder.discountAmount ?? '0') || 0;
+      const newDiscount = roundMoney(Math.min(newSubtotal, oldDiscount));
+      const packagingFee = Number.parseFloat(lockedOrder.packagingFee ?? '0') || 0;
+      const deliveryFee = Number.parseFloat(lockedOrder.deliveryFee ?? '0') || 0;
+      const platformFee = Number.parseFloat(lockedOrder.platformFee ?? '0') || 0;
+      const handlingFee = Number.parseFloat(lockedOrder.handlingFee ?? '0') || 0;
+      const smallCartFee = Number.parseFloat(lockedOrder.smallCartFee ?? '0') || 0;
+      const deliveryTip = Number.parseFloat(lockedOrder.deliveryTip ?? '0') || 0;
+      const oldTaxableBase = Math.max(0, oldSubtotal - oldDiscount) + packagingFee;
+      const oldTax = Number.parseFloat(lockedOrder.taxAmount ?? '0') || 0;
+      const effectiveTaxRate = oldTaxableBase > 0 ? oldTax / oldTaxableBase : 0.05;
+      const newDiscountedSubtotal = roundMoney(Math.max(0, newSubtotal - newDiscount));
+      const newTaxAmount = roundMoney((newDiscountedSubtotal + packagingFee) * effectiveTaxRate);
+      const newTotalAmount = roundMoney(
+        newDiscountedSubtotal +
+          packagingFee +
+          deliveryFee +
+          platformFee +
+          handlingFee +
+          smallCartFee +
+          newTaxAmount +
+          deliveryTip,
+      );
+      const oldTotalAmount = Number.parseFloat(lockedOrder.totalAmount);
+
+      if (isPaid && newTotalAmount > oldTotalAmount) {
+        throw new BadRequestException(
+          'Substitute item total cannot exceed original item total on a paid order',
+        );
+      }
+
+      let refundedAmount = 0;
+      let createdRefund: typeof refunds.$inferSelect | null = null;
+      const refundDue = roundMoney(Math.max(0, oldTotalAmount - newTotalAmount));
+
+      if (isPaid && refundDue > 0) {
+        const resolved = await resolveOrderPaymentTarget(tx, lockedOrder);
+        const targetOrderIds = resolved.targetOrders.map((t) => t.id);
+        const existingRefunds = await tx
+          .select()
+          .from(refunds)
+          .where(inArray(refunds.orderId, targetOrderIds));
+        const originalTotal = Number.parseFloat(
+          resolved.bundle ? resolved.bundle.totalAmount : lockedOrder.totalAmount,
+        );
+        const alreadyRefunded = roundMoney(
+          existingRefunds
+            .filter(
+              (r) =>
+                r.status === 'processed' ||
+                r.status === 'pending' ||
+                r.status === 'wallet_credited',
+            )
+            .reduce((sum, r) => sum + Number.parseFloat(r.amount), 0),
+        );
+        const remaining = roundMoney(Math.max(0, originalTotal - alreadyRefunded));
+        refundedAmount = roundMoney(Math.min(refundDue, remaining));
+
+        if (refundedAmount > 0) {
+          const [refundRow] = await tx
+            .insert(refunds)
+            .values({
+              orderId: lockedOrder.id,
+              orderPaymentId: resolved.orderPayment?.id ?? null,
+              amount: toMoneyString(refundedAmount),
+              reason: actionSummary,
+              status: 'wallet_credited',
+              processedByUserId: identity.userId,
+            })
+            .returning();
+          createdRefund = refundRow;
+
+          const [customer] = await tx
+            .select({ userId: customerProfiles.userId })
+            .from(customerProfiles)
+            .where(eq(customerProfiles.id, lockedOrder.customerId))
+            .limit(1);
+          if (!customer) {
+            throw new NotFoundException('Customer account not found');
+          }
+
+          await this.walletService.creditUser(
+            {
+              userId: customer.userId,
+              amountPaise: Math.round(refundedAmount * 100),
+              type: 'credit_refund',
+              idempotencyKey: `sub-refund:${refundRow.id}`,
+              description: actionSummary,
+              referenceType: 'order',
+              referenceId: lockedOrder.id,
+            },
+            tx,
+          );
+        }
+      }
+
+      const [updatedOrder] = await tx
+        .update(orders)
+        .set({
+          subtotal: toMoneyString(newSubtotal),
+          discountAmount: toMoneyString(newDiscount),
+          taxAmount: toMoneyString(newTaxAmount),
+          totalAmount: toMoneyString(newTotalAmount),
+          ...(isPaid && newSubtotal === 0 ? { paymentStatus: 'wallet_credited' } : {}),
+        })
+        .where(eq(orders.id, lockedOrder.id))
+        .returning();
+
+      await tx.insert(orderStatusHistory).values({
+        orderId: lockedOrder.id,
+        fromStatus: lockedOrder.status,
+        toStatus: lockedOrder.status,
+        changedByUserId: identity.userId,
+        reason: actionSummary,
+      });
+
+      const [customer] = await tx
+        .select({ userId: customerProfiles.userId })
+        .from(customerProfiles)
+        .where(eq(customerProfiles.id, lockedOrder.customerId))
+        .limit(1);
+      if (customer) {
+        await tx.insert(inAppNotifications).values({
+          userId: customer.userId,
+          appId: 'customer',
+          title: `Order ${lockedOrder.orderNumber} updated`,
+          body:
+            refundedAmount > 0
+              ? `${actionSummary}. ₹${toMoneyString(refundedAmount)} credited to your wallet.`
+              : actionSummary,
+          eventType: 'order.item_substituted',
+        });
+      }
+
+      return {
+        order: updatedOrder,
+        action: body.action,
+        orderItemId,
+        refundedAmount,
+        refund: createdRefund,
+      };
     });
   }
 }
