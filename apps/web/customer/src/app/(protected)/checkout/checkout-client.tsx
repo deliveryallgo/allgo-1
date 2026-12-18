@@ -55,13 +55,23 @@ interface CustomerAddress {
 
 interface QuoteResponse {
   subtotal: number;
+  packagingFee?: number;
   deliveryFee: number;
   platformFee?: number;
+  deliveryTip?: number;
   discountAmount: number;
   taxAmount: number;
   totalAmount: number;
   currency?: string;
 }
+
+const WEB_TIP_PRESETS = [0, 20, 30, 50, 100] as const;
+const WEB_DELIVERY_PRESETS = [
+  'Leave at door',
+  "Don't ring bell",
+  'Call on arrival',
+  'Leave with guard',
+] as const;
 
 interface OrderPaymentModalState {
   open: boolean;
@@ -92,6 +102,12 @@ export default function CheckoutClient() {
   const [paymentMethod, setPaymentMethod] = useState<'online' | 'cod' | 'wallet'>('online');
   const [offerCode, setOfferCode] = useState('');
   const [notes, setNotes] = useState('');
+  const [deliveryTip, setDeliveryTip] = useState(0);
+  const [avoidCutlery, setAvoidCutlery] = useState(false);
+  const [selectedDeliveryPresets, setSelectedDeliveryPresets] = useState<string[]>([]);
+  const [orderForSomeoneElse, setOrderForSomeoneElse] = useState(false);
+  const [recipientName, setRecipientName] = useState('');
+  const [recipientPhone, setRecipientPhone] = useState('');
   const [quote, setQuote] = useState<QuoteResponse | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -155,6 +171,7 @@ export default function CheckoutClient() {
           storeId: single.storeId,
           addressId: selectedAddressId,
           ...(offerCode.trim() ? { offerCode: offerCode.trim() } : {}),
+          ...(deliveryTip > 0 ? { deliveryTip } : {}),
         });
         setQuote(q);
       }
@@ -162,7 +179,7 @@ export default function CheckoutClient() {
       setQuote(null);
       setQuoteError(err instanceof Error ? err.message : 'Unable to quote order');
     }
-  }, [carts, isBundle, offerCode, selectedAddressId]);
+  }, [carts, deliveryTip, isBundle, offerCode, selectedAddressId]);
 
   useEffect(() => {
     void refreshQuote();
@@ -285,6 +302,13 @@ export default function CheckoutClient() {
       appToast.warning('Delivery address required', 'Select or add a delivery address first.');
       return;
     }
+    if (orderForSomeoneElse && (!recipientName.trim() || recipientPhone.trim().length < 7)) {
+      appToast.warning(
+        'Recipient details required',
+        'Enter both recipient name and a valid 7+ digit phone number.',
+      );
+      return;
+    }
 
     setPlacing(true);
     try {
@@ -343,6 +367,17 @@ export default function CheckoutClient() {
           orderType,
           paymentMethod,
           notes: notes.trim() || undefined,
+          ...(deliveryTip > 0 ? { deliveryTip } : {}),
+          cutleryRequested: !avoidCutlery,
+          ...(selectedDeliveryPresets.length > 0
+            ? { deliveryInstructions: selectedDeliveryPresets }
+            : {}),
+          ...(orderForSomeoneElse && recipientName.trim()
+            ? { recipientName: recipientName.trim() }
+            : {}),
+          ...(orderForSomeoneElse && recipientPhone.trim()
+            ? { recipientPhone: recipientPhone.trim() }
+            : {}),
           ...(offerCode.trim() ? { offerCode: offerCode.trim() } : {}),
           idempotencyKey: idempotencyRef.current,
         },
@@ -516,6 +551,33 @@ export default function CheckoutClient() {
                     />
                   ) : null}
 
+                  <div className="space-y-2 rounded-xl border border-border bg-surface-secondary p-3">
+                    <p className="text-xs font-semibold text-foreground">
+                      Delivery Instruction Presets
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {WEB_DELIVERY_PRESETS.map((preset) => {
+                        const selected = selectedDeliveryPresets.includes(preset);
+                        return (
+                          <Button
+                            key={preset}
+                            size="sm"
+                            variant={selected ? 'primary' : 'outline'}
+                            onPress={() =>
+                              setSelectedDeliveryPresets((prev) =>
+                                prev.includes(preset)
+                                  ? prev.filter((item) => item !== preset)
+                                  : [...prev, preset],
+                              )
+                            }
+                          >
+                            {preset}
+                          </Button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   <AppInput
                     name="notes"
                     label="Delivery Instructions"
@@ -524,10 +586,98 @@ export default function CheckoutClient() {
                     onChange={setNotes}
                   />
 
+                  <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-surface-secondary px-3 py-2.5 text-xs">
+                    <span className="font-medium text-foreground">
+                      Don&apos;t send cutlery, tissues &amp; straws
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={avoidCutlery}
+                      onChange={(e) => setAvoidCutlery(e.target.checked)}
+                    />
+                  </label>
+
+                  {!isBundle ? (
+                    <div className="space-y-2 rounded-xl border border-border bg-surface-secondary p-3">
+                      <div>
+                        <p className="text-xs font-semibold text-foreground">
+                          Tip Your Delivery Partner
+                        </p>
+                        <p className="text-[11px] text-muted">
+                          100% of your tip goes directly to your delivery partner
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {WEB_TIP_PRESETS.map((amt) => (
+                          <Button
+                            key={amt}
+                            size="sm"
+                            variant={deliveryTip === amt ? 'primary' : 'outline'}
+                            onPress={() => setDeliveryTip(amt)}
+                          >
+                            {amt === 0 ? 'No Tip' : `₹${amt}`}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className="space-y-2 rounded-xl border border-border bg-surface-secondary p-3">
+                    <label className="flex cursor-pointer items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-foreground">
+                        Ordering for someone else?
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={orderForSomeoneElse}
+                        onChange={(e) => setOrderForSomeoneElse(e.target.checked)}
+                      />
+                    </label>
+                    {orderForSomeoneElse ? (
+                      <div className="grid gap-2 pt-1 sm:grid-cols-2">
+                        <AppInput
+                          name="recipientName"
+                          label="Receiver Name"
+                          placeholder="Full name"
+                          value={recipientName}
+                          onChange={setRecipientName}
+                        />
+                        <AppInput
+                          name="recipientPhone"
+                          label="Receiver Phone"
+                          placeholder="+919876543210"
+                          value={recipientPhone}
+                          onChange={setRecipientPhone}
+                        />
+                      </div>
+                    ) : null}
+                  </div>
+
                   {quoteError ? (
                     <p className="rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">
                       {quoteError}
                     </p>
+                  ) : null}
+
+                  {(quote?.packagingFee ?? 0) > 0 || (quote?.deliveryTip ?? 0) > 0 ? (
+                    <div className="space-y-1 rounded-xl border border-border bg-surface-secondary px-3 py-2 text-xs">
+                      {(quote?.packagingFee ?? 0) > 0 ? (
+                        <div className="flex justify-between">
+                          <span className="text-muted">Restaurant Packaging</span>
+                          <span className="font-medium tabular-nums">
+                            {formatCurrency(quote?.packagingFee ?? 0, quote?.currency ?? 'INR')}
+                          </span>
+                        </div>
+                      ) : null}
+                      {(quote?.deliveryTip ?? 0) > 0 ? (
+                        <div className="flex justify-between">
+                          <span className="text-muted">Delivery Partner Tip</span>
+                          <span className="font-medium tabular-nums">
+                            {formatCurrency(quote?.deliveryTip ?? 0, quote?.currency ?? 'INR')}
+                          </span>
+                        </div>
+                      ) : null}
+                    </div>
                   ) : null}
 
                   <PriceSummary

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { ApiClientError } from '@org/api-client';
-import { Button, Card, Form, Link } from '@heroui/react';
+import { Button, Card, Chip, Form, Link } from '@heroui/react';
 import {
   AppButton,
   AppInput,
@@ -45,7 +45,21 @@ interface NearbyStore {
   distanceKm: number;
   isServiceable: boolean;
   isOpen: boolean;
+  cuisines?: string[];
+  costForTwo?: number | null;
+  isPureVeg?: boolean;
+  ratingAverage?: number | null;
 }
+
+const FOOD_CUISINES = [
+  'Biryani',
+  'South Indian',
+  'North Indian',
+  'Chinese',
+  'Pizza',
+  'Burgers',
+  'Desserts',
+] as const;
 
 interface CatalogItemRow {
   id: string;
@@ -172,6 +186,10 @@ export default function CustomerPage({ initialTab }: { initialTab?: string }) {
   const [lat, setLat] = useState<number | null>(null);
   const [lon, setLon] = useState<number | null>(null);
   const [businessFilter, setBusinessFilter] = useState('');
+  const [selectedCuisine, setSelectedCuisine] = useState('');
+  const [pureVegOnly, setPureVegOnly] = useState(false);
+  const [under300Only, setUnder300Only] = useState(false);
+  const [sortBy, setSortBy] = useState('relevance');
   const [nearbyStores, setNearbyStores] = useState<NearbyStore[]>([]);
   const [selectedStore, setSelectedStore] = useState<NearbyStore | null>(null);
   const [storeItems, setStoreItems] = useState<CatalogItemRow[]>([]);
@@ -274,6 +292,18 @@ export default function CustomerPage({ initialTab }: { initialTab?: string }) {
       if (businessFilter) {
         params.set('businessType', businessFilter);
       }
+      if (selectedCuisine) {
+        params.set('cuisine', selectedCuisine);
+      }
+      if (pureVegOnly) {
+        params.set('pureVegOnly', 'true');
+      }
+      if (under300Only) {
+        params.set('maxCostForTwo', '300');
+      }
+      if (sortBy && sortBy !== 'relevance') {
+        params.set('sortBy', sortBy);
+      }
       const result = await customerApi.get<{ items: NearbyStore[] }>(
         `/discovery/nearby?${params.toString()}`,
       );
@@ -285,7 +315,7 @@ export default function CustomerPage({ initialTab }: { initialTab?: string }) {
         nearby: err instanceof Error ? err.message : 'Failed to load nearby stores',
       }));
     }
-  }, [lat, lon, businessFilter]);
+  }, [lat, lon, businessFilter, selectedCuisine, pureVegOnly, under300Only, sortBy]);
 
   useEffect(() => {
     if (typeof navigator !== 'undefined' && navigator.geolocation) {
@@ -666,39 +696,87 @@ export default function CustomerPage({ initialTab }: { initialTab?: string }) {
               }
             }}
           />
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-surface p-4">
-            <div className="flex flex-wrap gap-2">
-              {[
-                { value: '', label: 'All Nearby' },
-                { value: 'restaurant', label: 'Restaurants' },
-                { value: 'home_kitchen', label: 'Home Chefs' },
-                { value: 'independent_store', label: 'Grocery & Stores' },
-                { value: 'brand', label: 'Brands' },
-              ].map((tab) => (
+          <div className="space-y-3 rounded-2xl border border-border bg-surface p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { value: '', label: 'All Nearby' },
+                  { value: 'restaurant', label: 'Restaurants' },
+                  { value: 'home_kitchen', label: 'Home Chefs' },
+                  { value: 'independent_store', label: 'Grocery & Stores' },
+                  { value: 'brand', label: 'Brands' },
+                ].map((tab) => (
+                  <Button
+                    key={tab.label}
+                    size="sm"
+                    variant={businessFilter === tab.value ? 'primary' : 'outline'}
+                    onPress={() => setBusinessFilter(tab.value)}
+                  >
+                    {tab.label}
+                  </Button>
+                ))}
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                onPress={() => {
+                  if (typeof navigator !== 'undefined' && navigator.geolocation) {
+                    navigator.geolocation.getCurrentPosition((pos) => {
+                      setLat(pos.coords.latitude);
+                      setLon(pos.coords.longitude);
+                    });
+                  }
+                }}
+              >
+                Use Current Location
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 border-t border-separator pt-3">
+              <Button
+                size="sm"
+                variant={selectedCuisine === '' ? 'primary' : 'outline'}
+                onPress={() => setSelectedCuisine('')}
+              >
+                All Cuisines
+              </Button>
+              {FOOD_CUISINES.map((cuisine) => (
                 <Button
-                  key={tab.label}
+                  key={cuisine}
                   size="sm"
-                  variant={businessFilter === tab.value ? 'primary' : 'outline'}
-                  onPress={() => setBusinessFilter(tab.value)}
+                  variant={selectedCuisine === cuisine ? 'primary' : 'outline'}
+                  onPress={() => setSelectedCuisine((prev) => (prev === cuisine ? '' : cuisine))}
                 >
-                  {tab.label}
+                  {cuisine}
                 </Button>
               ))}
+              <Button
+                size="sm"
+                variant={pureVegOnly ? 'primary' : 'outline'}
+                onPress={() => setPureVegOnly((prev) => !prev)}
+              >
+                Pure Veg
+              </Button>
+              <Button
+                size="sm"
+                variant={under300Only ? 'primary' : 'outline'}
+                onPress={() => setUnder300Only((prev) => !prev)}
+              >
+                Under ₹300
+              </Button>
+              <select
+                aria-label="Sort nearby stores"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="ml-auto rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground"
+              >
+                <option value="relevance">Sort: Relevance</option>
+                <option value="delivery_time">Delivery Time</option>
+                <option value="rating">Rating: High to Low</option>
+                <option value="cost_low_to_high">Cost: Low to High</option>
+                <option value="cost_high_to_low">Cost: High to Low</option>
+              </select>
             </div>
-            <Button
-              size="sm"
-              variant="secondary"
-              onPress={() => {
-                if (typeof navigator !== 'undefined' && navigator.geolocation) {
-                  navigator.geolocation.getCurrentPosition((pos) => {
-                    setLat(pos.coords.latitude);
-                    setLon(pos.coords.longitude);
-                  });
-                }
-              }}
-            >
-              Use Current Location
-            </Button>
           </div>
 
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -721,7 +799,20 @@ export default function CustomerPage({ initialTab }: { initialTab?: string }) {
                     </div>
                     <p className="mt-1 text-xs text-muted">
                       {store.businessType} · {store.publicArea}
+                      {store.costForTwo ? ` · ₹${store.costForTwo} for two` : ''}
                     </p>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {store.isPureVeg ? (
+                        <Chip size="sm" color="success" variant="soft">
+                          Pure Veg
+                        </Chip>
+                      ) : null}
+                      {store.cuisines?.slice(0, 3).map((c) => (
+                        <Chip key={c} size="sm" variant="soft" color="default">
+                          {c}
+                        </Chip>
+                      ))}
+                    </div>
                   </div>
                   <div className="mt-4 flex flex-wrap gap-2">
                     <Button

@@ -34,6 +34,20 @@ interface StoreRow {
   verificationStatus: string;
   isDiscoverable: boolean;
   isOpen: boolean;
+  busyDelayMinutes?: number | null;
+}
+
+interface StoreOrderItemRow {
+  id: string;
+  itemName?: string;
+  itemNameSnapshot?: string;
+  quantity: number;
+  lineTotal: string;
+  selectedModifiers?: Array<{
+    groupName?: string;
+    optionName: string;
+    priceDelta?: number;
+  }> | null;
 }
 
 interface StoreOrderRow {
@@ -43,7 +57,11 @@ interface StoreOrderRow {
   status: string;
   totalAmount: string;
   currency: string;
-  items?: Array<{ id: string; itemName: string; quantity: number; lineTotal: string }>;
+  createdAt?: string;
+  estimatedPrepMinutes?: number | null;
+  cutleryRequested?: boolean;
+  notes?: string | null;
+  items?: StoreOrderItemRow[];
 }
 
 interface CatalogItemRow {
@@ -54,6 +72,7 @@ interface CatalogItemRow {
   currency: string;
   isAvailable: boolean;
   quantityOnHand: number | null;
+  snoozedUntil?: string | null;
 }
 
 const NAV_ITEMS = [
@@ -100,6 +119,8 @@ export default function MerchantStudioPage() {
   const [itemName, setItemName] = useState('');
   const [itemPrice, setItemPrice] = useState('');
   const [itemType, setItemType] = useState('food');
+  const [prepMinutesByOrder, setPrepMinutesByOrder] = useState<Record<string, number>>({});
+  const [kotOrder, setKotOrder] = useState<StoreOrderRow | null>(null);
 
   const activeMembership = identity?.merchantMemberships[0] ?? null;
 
@@ -236,15 +257,60 @@ export default function MerchantStudioPage() {
     }
   }
 
-  async function handleOrderTransition(orderId: string, status: string) {
+  async function handleOrderTransition(orderId: string, status: string, includePrep = false) {
     try {
-      await merchantApi.patch(`/orders/${orderId}/status`, { status });
+      const selectedPrep = prepMinutesByOrder[orderId] ?? 20;
+      await merchantApi.patch(`/orders/${orderId}/status`, {
+        status,
+        ...(includePrep ? { estimatedPrepMinutes: selectedPrep } : {}),
+      });
       setStatusMessage(`Order updated to ${status.replace(/_/g, ' ')}`);
       await loadStoreData(selectedStoreId);
     } catch (err) {
       appToast.danger(
         'Order update failed',
         err instanceof Error ? err.message : 'Unable to transition order',
+      );
+    }
+  }
+
+  async function handleBusyDelay(storeId: string, busyDelayMinutes: number) {
+    try {
+      await merchantApi.patch(`/merchants/stores/${storeId}/status`, { busyDelayMinutes });
+      setStatusMessage(
+        busyDelayMinutes > 0
+          ? `Kitchen busy mode active (+${busyDelayMinutes} min delay).`
+          : 'Kitchen busy delay cleared.',
+      );
+      await loadData();
+    } catch (err) {
+      appToast.danger(
+        'Busy mode update failed',
+        err instanceof Error ? err.message : 'Unable to update kitchen delay',
+      );
+    }
+  }
+
+  async function handleItemSnooze(
+    itemId: string,
+    duration: '2h' | 'today' | 'permanent' | 'resume',
+  ) {
+    try {
+      await merchantApi.patch(`/catalog/items/${itemId}/snooze`, { duration });
+      const label =
+        duration === '2h'
+          ? 'Item snoozed for 2 hours.'
+          : duration === 'today'
+            ? 'Item snoozed until tomorrow.'
+            : duration === 'permanent'
+              ? 'Item marked unavailable.'
+              : 'Item resumed and marked available.';
+      setStatusMessage(label);
+      await loadStoreData(selectedStoreId);
+    } catch (err) {
+      appToast.danger(
+        'Snooze update failed',
+        err instanceof Error ? err.message : 'Unable to update item availability',
       );
     }
   }
@@ -453,15 +519,32 @@ export default function MerchantStudioPage() {
             <h2 className="text-lg font-semibold text-foreground">Your Stores & Branches</h2>
             <div className="mt-4 divide-y divide-separator">
               {stores.map((s) => (
-                <div key={s.id} className="flex items-center justify-between py-3">
+                <div key={s.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                   <div>
                     <p className="text-sm font-medium text-foreground">{s.name}</p>
                     <p className="text-xs text-muted">
                       Verification: {s.verificationStatus} · Discoverable:{' '}
                       {s.isDiscoverable ? 'Yes' : 'Pending Admin Approval'}
+                      {(s.busyDelayMinutes ?? 0) > 0 ? ` · Busy +${s.busyDelayMinutes}m` : ''}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1 rounded-full border border-border px-2 py-1">
+                      <span className="text-xs text-muted">Kitchen:</span>
+                      {[0, 15, 30, 45].map((mins) => {
+                        const isActive = (s.busyDelayMinutes ?? 0) === mins;
+                        return (
+                          <Button
+                            key={mins}
+                            size="sm"
+                            variant={isActive ? 'primary' : 'outline'}
+                            onPress={() => handleBusyDelay(s.id, mins)}
+                          >
+                            {mins === 0 ? 'Normal' : `+${mins}m`}
+                          </Button>
+                        );
+                      })}
+                    </div>
                     <Button
                       size="sm"
                       variant={s.isOpen ? 'danger-soft' : 'secondary'}
@@ -562,27 +645,44 @@ export default function MerchantStudioPage() {
                       <p className="text-xs text-muted">
                         Stock: {item.quantityOnHand ?? 0} ·{' '}
                         {item.isAvailable ? 'Available' : 'Unavailable'}
+                        {item.snoozedUntil && new Date(item.snoozedUntil).getTime() > Date.now()
+                          ? ` · Snoozed until ${new Date(item.snoozedUntil).toLocaleTimeString()}`
+                          : ''}
                       </p>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onPress={() => handleItemSnooze(item.id, '2h')}
+                      >
+                        Snooze 2h
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onPress={() => handleItemSnooze(item.id, 'today')}
+                      >
+                        Until Tomorrow
+                      </Button>
                       <Button
                         size="sm"
                         variant="secondary"
-                        onPress={async () => {
-                          try {
-                            await merchantApi.patch(`/catalog/items/${item.id}`, {
-                              isAvailable: !item.isAvailable,
-                            });
-                            await loadStoreData(selectedStoreId);
-                          } catch (err) {
-                            appToast.danger(
-                              'Update failed',
-                              err instanceof Error ? err.message : 'Error',
-                            );
-                          }
-                        }}
+                        onPress={() =>
+                          handleItemSnooze(
+                            item.id,
+                            item.isAvailable &&
+                              (!item.snoozedUntil ||
+                                new Date(item.snoozedUntil).getTime() <= Date.now())
+                              ? 'permanent'
+                              : 'resume',
+                          )
+                        }
                       >
-                        {item.isAvailable ? 'Mark Unavailable' : 'Mark Available'}
+                        {item.isAvailable &&
+                        (!item.snoozedUntil || new Date(item.snoozedUntil).getTime() <= Date.now())
+                          ? 'Mark Unavailable'
+                          : 'Resume Item'}
                       </Button>
                       <Button
                         size="sm"
@@ -627,14 +727,44 @@ export default function MerchantStudioPage() {
                     <p className="text-sm font-medium text-foreground">
                       {ord.orderNumber} · {formatCurrency(ord.totalAmount, ord.currency)}
                     </p>
-                    <p className="text-xs text-muted">Status: {ord.status}</p>
+                    <p className="text-xs text-muted">
+                      Status: {ord.status}
+                      {ord.estimatedPrepMinutes ? ` · Prep: ${ord.estimatedPrepMinutes}m` : ''}
+                      {ord.cutleryRequested === false ? ' · NO CUTLERY' : ''}
+                    </p>
+                    {ord.notes ? <p className="text-xs text-warning">Note: {ord.notes}</p> : null}
                   </div>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button size="sm" variant="outline" onPress={() => setKotOrder(ord)}>
+                      View KOT
+                    </Button>
+                    {ord.status === 'confirmed' || ord.status === 'merchant_accepted' ? (
+                      <label className="flex items-center gap-1 text-xs text-muted">
+                        <span>Prep:</span>
+                        <select
+                          aria-label={`Prep time for ${ord.orderNumber}`}
+                          value={prepMinutesByOrder[ord.id] ?? ord.estimatedPrepMinutes ?? 20}
+                          onChange={(e) =>
+                            setPrepMinutesByOrder((prev) => ({
+                              ...prev,
+                              [ord.id]: Number(e.target.value),
+                            }))
+                          }
+                          className="rounded-lg border border-border bg-background px-2 py-1 text-xs text-foreground"
+                        >
+                          {[15, 20, 25, 40, 60].map((mins) => (
+                            <option key={mins} value={mins}>
+                              {mins} min
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : null}
                     {ord.status === 'confirmed' ? (
                       <Button
                         size="sm"
                         variant="primary"
-                        onPress={() => handleOrderTransition(ord.id, 'merchant_accepted')}
+                        onPress={() => handleOrderTransition(ord.id, 'merchant_accepted', true)}
                       >
                         Accept
                       </Button>
@@ -643,7 +773,7 @@ export default function MerchantStudioPage() {
                       <Button
                         size="sm"
                         variant="secondary"
-                        onPress={() => handleOrderTransition(ord.id, 'preparing')}
+                        onPress={() => handleOrderTransition(ord.id, 'preparing', true)}
                       >
                         Start Preparing
                       </Button>
@@ -726,6 +856,77 @@ export default function MerchantStudioPage() {
           }}
         />
       ) : null}
+      {kotOrder ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`KOT ${kotOrder.orderNumber}`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <div className="w-full max-w-md space-y-4 rounded-2xl border border-border bg-surface p-6 shadow-surface">
+            <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
+              <div>
+                <h3 className="text-base font-bold text-foreground">
+                  KOT · #{kotOrder.orderNumber}
+                </h3>
+                <p className="text-xs text-muted">
+                  {kotOrder.createdAt
+                    ? `Placed: ${new Date(kotOrder.createdAt).toLocaleTimeString()} · `
+                    : ''}
+                  Est. Prep:{' '}
+                  {kotOrder.estimatedPrepMinutes ?? prepMinutesByOrder[kotOrder.id] ?? 20} min
+                </p>
+              </div>
+              {kotOrder.cutleryRequested === false ? (
+                <span className="rounded-full bg-success/15 px-2.5 py-1 text-xs font-bold text-success">
+                  NO CUTLERY
+                </span>
+              ) : null}
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-muted uppercase">Kitchen Items</p>
+              {(kotOrder.items ?? []).length === 0 ? (
+                <p className="text-xs text-muted">No item details included.</p>
+              ) : (
+                (kotOrder.items ?? []).map((item) => {
+                  const title = item.itemNameSnapshot ?? item.itemName ?? 'Item';
+                  const mods = Array.isArray(item.selectedModifiers) ? item.selectedModifiers : [];
+                  return (
+                    <div key={item.id} className="border-b border-border/60 pb-2 last:border-b-0">
+                      <p className="text-sm font-semibold text-foreground">
+                        {item.quantity} × {title}
+                      </p>
+                      {mods.length > 0 ? (
+                        <p className="text-xs text-muted">
+                          + {mods.map((m) => m.optionName).join(', ')}
+                        </p>
+                      ) : null}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {kotOrder.notes ? (
+              <div className="rounded-xl border border-warning/30 bg-warning/10 p-3">
+                <p className="text-xs font-bold text-warning">Cooking / Special Notes</p>
+                <p className="text-xs text-foreground">{kotOrder.notes}</p>
+              </div>
+            ) : null}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button size="sm" variant="outline" onPress={() => window.print()}>
+                Print KOT
+              </Button>
+              <Button size="sm" variant="primary" onPress={() => setKotOrder(null)}>
+                Close
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       <footer className="mt-8 border-t border-border pt-4 text-center text-xs text-muted">
         AllGo Merchant Support:{' '}
         <a href="tel:+916383364683" className="font-medium text-foreground underline">

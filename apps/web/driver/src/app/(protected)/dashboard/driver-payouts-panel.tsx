@@ -20,22 +20,35 @@ interface RatingsSummary {
   totalRatings?: number;
 }
 
+interface CodLedgerSummary {
+  floatingCashAmount: number;
+  floatingCashLimit: number;
+  limitExceeded: boolean;
+  deliveredCodOrdersCount: number;
+  currency: string;
+}
+
 export function DriverPayoutsPanel() {
   const [payouts, setPayouts] = useState<PayoutRow[]>([]);
   const [ratings, setRatings] = useState<RatingsSummary | null>(null);
+  const [codLedger, setCodLedger] = useState<CodLedgerSummary | null>(null);
   const [amount, setAmount] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const load = useCallback(async () => {
-    const [payoutRes, ratingRes] = await Promise.allSettled([
+    const [payoutRes, ratingRes, codRes] = await Promise.allSettled([
       driverApi.get<PayoutRow[]>('/partners/payouts'),
       driverApi.get<RatingsSummary>('/partners/ratings'),
+      driverApi.get<CodLedgerSummary>('/partners/me/cod-ledger'),
     ]);
     if (payoutRes.status === 'fulfilled' && Array.isArray(payoutRes.value)) {
       setPayouts(payoutRes.value);
     }
     if (ratingRes.status === 'fulfilled') {
       setRatings(ratingRes.value);
+    }
+    if (codRes.status === 'fulfilled' && codRes.value) {
+      setCodLedger(codRes.value);
     }
   }, []);
 
@@ -54,10 +67,16 @@ export function DriverPayoutsPanel() {
     try {
       await driverApi.post('/partners/payouts/request', { amount: parsed });
       setAmount('');
-      appToast.success('Payout requested', 'Your payout request has been submitted for settlement.');
+      appToast.success(
+        'Payout requested',
+        'Your payout request has been submitted for settlement.',
+      );
       await load();
     } catch (err) {
-      appToast.danger('Request failed', err instanceof Error ? err.message : 'Unable to request payout');
+      appToast.danger(
+        'Request failed',
+        err instanceof Error ? err.message : 'Unable to request payout',
+      );
     } finally {
       setSubmitting(false);
     }
@@ -65,6 +84,30 @@ export function DriverPayoutsPanel() {
 
   return (
     <div className="space-y-4">
+      {codLedger ? (
+        <div
+          className={`rounded-2xl border p-4 shadow-surface ${
+            codLedger.limitExceeded ? 'border-danger/40 bg-danger/10' : 'border-border bg-surface'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm font-semibold text-foreground">COD Cash-in-Hand</p>
+            {codLedger.limitExceeded ? (
+              <Chip size="sm" color="danger" variant="soft">
+                Limit Reached
+              </Chip>
+            ) : null}
+          </div>
+          <p className="mt-1 text-lg font-bold text-foreground tabular-nums">
+            {formatCurrency(codLedger.floatingCashAmount, codLedger.currency || 'INR')} /{' '}
+            {formatCurrency(codLedger.floatingCashLimit, codLedger.currency || 'INR')}
+          </p>
+          <p className="text-xs text-muted">
+            {codLedger.deliveredCodOrdersCount} delivered COD order(s) recorded
+          </p>
+        </div>
+      ) : null}
+
       {ratings && (ratings.totalRatings ?? 0) > 0 ? (
         <div className="flex items-center justify-between rounded-2xl border border-border bg-surface p-4 shadow-surface">
           <div>
@@ -94,7 +137,12 @@ export function DriverPayoutsPanel() {
                 onChange={setAmount}
               />
             </div>
-            <AppButton type="submit" variant="primary" isLoading={submitting} loadingText="Submitting...">
+            <AppButton
+              type="submit"
+              variant="primary"
+              isLoading={submitting}
+              loadingText="Submitting..."
+            >
               Request Payout
             </AppButton>
           </Form>
@@ -111,9 +159,7 @@ export function DriverPayoutsPanel() {
                   <p className="text-sm font-medium text-foreground">
                     {formatCurrency(Number(p.amount), p.currency || 'INR')}
                   </p>
-                  <p className="text-xs text-muted">
-                    #{p.id.slice(0, 8)}
-                  </p>
+                  <p className="text-xs text-muted">#{p.id.slice(0, 8)}</p>
                 </div>
                 <Chip size="sm" variant="soft" color={p.status === 'paid' ? 'success' : 'accent'}>
                   {p.status.toUpperCase()}

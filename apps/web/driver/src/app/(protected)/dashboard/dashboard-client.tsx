@@ -42,6 +42,14 @@ interface DeliveryJobRow {
   dropoffLongitude?: number | string | null;
   pickupAddress?: string | null;
   dropoffAddress?: string | null;
+  orderNumber?: string | null;
+  paymentMethod?: string | null;
+  codCollectAmount?: number | null;
+  deliveryTip?: string | number | null;
+  cutleryRequested?: boolean;
+  deliveryInstructions?: string[];
+  recipientName?: string | null;
+  recipientPhone?: string | null;
 }
 
 interface RideRequestRow {
@@ -474,12 +482,54 @@ export default function MobilityPartnerPage() {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <p className="text-sm font-medium text-foreground">
-                            Delivery #{job.id.slice(0, 8)} ·{' '}
-                            {job.status.replace(/_/g, ' ').toUpperCase()}
+                            {job.orderNumber
+                              ? `Order #${job.orderNumber}`
+                              : `Delivery #${job.id.slice(0, 8)}`}{' '}
+                            · {job.status.replace(/_/g, ' ').toUpperCase()}
                           </p>
                           <p className="text-xs text-muted">
                             Payout: {formatCurrency(job.payoutAmount, job.currency)}
                           </p>
+                          {(job.codCollectAmount ?? 0) > 0 ||
+                          Number(job.deliveryTip ?? 0) > 0 ||
+                          job.cutleryRequested === false ||
+                          (job.deliveryInstructions?.length ?? 0) > 0 ||
+                          job.recipientName ? (
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                              {(job.codCollectAmount ?? 0) > 0 ? (
+                                <span className="rounded-full bg-warning/15 px-2.5 py-0.5 text-xs font-semibold text-warning">
+                                  Collect{' '}
+                                  {formatCurrency(Number(job.codCollectAmount), job.currency)} Cash
+                                  (COD)
+                                </span>
+                              ) : null}
+                              {Number(job.deliveryTip ?? 0) > 0 ? (
+                                <span className="rounded-full bg-success/15 px-2.5 py-0.5 text-xs font-semibold text-success">
+                                  Includes {formatCurrency(Number(job.deliveryTip), job.currency)}{' '}
+                                  Tip
+                                </span>
+                              ) : null}
+                              {job.cutleryRequested === false ? (
+                                <span className="rounded-full border border-border px-2 py-0.5 text-xs text-foreground">
+                                  Eco: No cutlery
+                                </span>
+                              ) : null}
+                              {(job.deliveryInstructions ?? []).map((pref) => (
+                                <span
+                                  key={pref}
+                                  className="rounded-full border border-border px-2 py-0.5 text-xs text-foreground"
+                                >
+                                  {pref}
+                                </span>
+                              ))}
+                              {job.recipientName ? (
+                                <span className="text-xs text-muted">
+                                  Recipient: {job.recipientName}
+                                  {job.recipientPhone ? ` (${job.recipientPhone})` : ''}
+                                </span>
+                              ) : null}
+                            </div>
+                          ) : null}
                         </div>
                         <div className="flex flex-wrap gap-2">
                           {job.status === 'accepted' ? (
