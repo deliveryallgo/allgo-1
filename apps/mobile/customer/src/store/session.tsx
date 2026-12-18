@@ -66,6 +66,7 @@ interface SessionContextValue {
     storeName?: string;
     catalogItemId: string;
     variantId?: string | null;
+    selectedModifierOptionIds?: string[];
     name: string;
     itemType?: CartOrderType;
     delta?: number;
@@ -182,9 +183,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       return result;
     } catch (error) {
-      setBootError(
-        error instanceof Error ? error.message : 'Your session could not be checked.',
-      );
+      setBootError(error instanceof Error ? error.message : 'Your session could not be checked.');
       return { target: 'retry', identity: null, crashRecoveryRoute: null };
     } finally {
       setIsLoading(false);

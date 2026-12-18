@@ -35,6 +35,8 @@ import {
   isNull,
   lte,
   mobilityPartnerProfiles,
+  modifierGroups,
+  modifierOptions,
   ne,
   offerRedemptions,
   offers,
@@ -54,6 +56,7 @@ import {
   storeLocations,
   stores,
   user,
+  type SelectedModifierSnapshot,
 } from '@org/database';
 import {
   assertOrderTransition,
@@ -194,6 +197,7 @@ export function buildValidatedOrderLineItems(
     variantCatalogItemId: string | null;
     variantPrice: string | null;
     variantIsAvailable: boolean | null;
+    selectedModifiers?: SelectedModifierSnapshot[] | null;
   }>,
 ) {
   let subtotal = 0;
@@ -212,9 +216,15 @@ export function buildValidatedOrderLineItems(
         throw new BadRequestException(`Selected variant for ${ci.itemName} is unavailable`);
       }
     }
-    const unitPrice = Number.parseFloat(
+    const baseOrVariantPrice = Number.parseFloat(
       ci.variantId && ci.variantPrice ? ci.variantPrice : ci.basePrice,
     );
+    const modifiersList = Array.isArray(ci.selectedModifiers) ? ci.selectedModifiers : [];
+    const modifiersDelta = modifiersList.reduce(
+      (sum, entry) => sum + (Number.parseFloat(entry.priceDelta || '0') || 0),
+      0,
+    );
+    const unitPrice = roundMoney(baseOrVariantPrice + modifiersDelta);
     const lineTotal = roundMoney(unitPrice * ci.quantity);
     subtotal = roundMoney(subtotal + lineTotal);
     return {
@@ -227,6 +237,7 @@ export function buildValidatedOrderLineItems(
       basePrice: ci.basePrice,
       unitPrice,
       lineTotal,
+      selectedModifiers: modifiersList,
     };
   });
   return { lineItems, subtotal };
@@ -507,6 +518,7 @@ export class OrdersService {
           variantId: cartItems.variantId,
           quantity: cartItems.quantity,
           unitPrice: cartItems.unitPrice,
+          selectedModifiers: cartItems.selectedModifiers,
           notes: cartItems.notes,
           itemName: catalogItems.name,
           itemType: catalogItems.itemType,
@@ -610,6 +622,7 @@ export class OrdersService {
         variantCatalogItemId: productVariants.catalogItemId,
         variantPrice: productVariants.price,
         variantIsAvailable: productVariants.isAvailable,
+        selectedModifiers: cartItems.selectedModifiers,
       })
       .from(cartItems)
       .innerJoin(catalogItems, eq(cartItems.catalogItemId, catalogItems.id))
@@ -731,6 +744,7 @@ export class OrdersService {
         variantId: cartItems.variantId,
         quantity: cartItems.quantity,
         unitPrice: cartItems.unitPrice,
+        selectedModifiers: cartItems.selectedModifiers,
         notes: cartItems.notes,
         itemName: catalogItems.name,
         itemType: catalogItems.itemType,
@@ -788,6 +802,71 @@ export class OrdersService {
       resolvedUnitPrice = variant.price;
     }
 
+    let selectedModifiers: SelectedModifierSnapshot[] = [];
+    const requestedModifierOptionIds = Array.from(new Set(body.selectedModifierOptionIds ?? []));
+    if (requestedModifierOptionIds.length > 0) {
+      const itemGroups = await db
+        .select()
+        .from(modifierGroups)
+        .where(and(eq(modifierGroups.catalogItemId, item.id), eq(modifierGroups.isActive, true)));
+      if (itemGroups.length === 0) {
+        throw new BadRequestException('Selected modifiers are not configured for this item');
+      }
+      const groupIds = itemGroups.map((g) => g.id);
+      const groupOptions = await db
+        .select()
+        .from(modifierOptions)
+        .where(
+          and(inArray(modifierOptions.groupId, groupIds), eq(modifierOptions.isAvailable, true)),
+        );
+
+      const optionById = new Map(groupOptions.map((o) => [o.id, o]));
+      const countsByGroupId = new Map<string, number>();
+
+      for (const optionId of requestedModifierOptionIds) {
+        const option = optionById.get(optionId);
+        if (!option) {
+          throw new BadRequestException('One or more selected add-on options are unavailable');
+        }
+        const group = itemGroups.find((g) => g.id === option.groupId);
+        if (!group) {
+          throw new BadRequestException('Selected add-on does not belong to this item');
+        }
+        countsByGroupId.set(group.id, (countsByGroupId.get(group.id) ?? 0) + 1);
+        selectedModifiers.push({
+          groupId: group.id,
+          groupName: group.name,
+          optionId: option.id,
+          optionName: option.name,
+          priceDelta: option.priceDelta,
+        });
+      }
+
+      for (const group of itemGroups) {
+        const count = countsByGroupId.get(group.id) ?? 0;
+        const effectiveMin = group.isRequired ? Math.max(1, group.minSelect) : group.minSelect;
+        if (count < effectiveMin) {
+          throw new BadRequestException(
+            `Please select at least ${effectiveMin} option(s) for ${group.name}`,
+          );
+        }
+        if (count > group.maxSelect) {
+          throw new BadRequestException(
+            `Select at most ${group.maxSelect} option(s) for ${group.name}`,
+          );
+        }
+      }
+
+      const deltaTotal = selectedModifiers.reduce(
+        (sum, mod) => sum + (Number.parseFloat(mod.priceDelta || '0') || 0),
+        0,
+      );
+      resolvedUnitPrice = toMoneyString(Number.parseFloat(resolvedUnitPrice) + deltaTotal);
+      selectedModifiers = selectedModifiers.toSorted((a, b) =>
+        a.optionId.localeCompare(b.optionId),
+      );
+    }
+
     return db.transaction(async (tx) => {
       let [cart] = await tx
         .select()
@@ -825,13 +904,25 @@ export class OrdersService {
       const variantFilter = body.variantId
         ? eq(cartItems.variantId, body.variantId)
         : isNull(cartItems.variantId);
-      const [existingLine] = await tx
+      const candidateLines = await tx
         .select()
         .from(cartItems)
         .where(
           and(eq(cartItems.cartId, cart.id), eq(cartItems.catalogItemId, item.id), variantFilter),
         )
-        .limit(1);
+        .limit(50);
+      const requestedSignature = selectedModifiers.map((m) => m.optionId).join(',');
+      const existingLine = Array.isArray(candidateLines)
+        ? candidateLines.find((line) => {
+            const lineSig = Array.isArray(line.selectedModifiers)
+              ? line.selectedModifiers
+                  .map((m) => m.optionId)
+                  .toSorted()
+                  .join(',')
+              : '';
+            return lineSig === requestedSignature;
+          })
+        : undefined;
 
       const [added] = existingLine
         ? await tx
@@ -839,6 +930,7 @@ export class OrdersService {
             .set({
               quantity: body.quantity,
               unitPrice: resolvedUnitPrice,
+              selectedModifiers,
               notes: body.notes ?? existingLine.notes,
               version: sql`${cartItems.version} + 1`,
             })
@@ -852,6 +944,7 @@ export class OrdersService {
               variantId: body.variantId ?? null,
               quantity: body.quantity,
               unitPrice: resolvedUnitPrice,
+              selectedModifiers,
               notes: body.notes ?? null,
             })
             .returning();
@@ -937,6 +1030,7 @@ export class OrdersService {
         variantCatalogItemId: productVariants.catalogItemId,
         variantPrice: productVariants.price,
         variantIsAvailable: productVariants.isAvailable,
+        selectedModifiers: cartItems.selectedModifiers,
       })
       .from(cartItems)
       .innerJoin(catalogItems, eq(cartItems.catalogItemId, catalogItems.id))
@@ -1099,6 +1193,7 @@ export class OrdersService {
             quantity: li.quantity,
             unitPrice: toMoneyString(li.unitPrice),
             lineTotal: toMoneyString(li.lineTotal),
+            selectedModifiers: li.selectedModifiers,
           })),
         );
 
@@ -1417,6 +1512,7 @@ export class OrdersService {
             variantCatalogItemId: productVariants.catalogItemId,
             variantPrice: productVariants.price,
             variantIsAvailable: productVariants.isAvailable,
+            selectedModifiers: cartItems.selectedModifiers,
           })
           .from(cartItems)
           .innerJoin(catalogItems, eq(cartItems.catalogItemId, catalogItems.id))

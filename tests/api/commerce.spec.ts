@@ -5258,6 +5258,9 @@ describe('CatalogController.getCustomerMenu and getItemById', () => {
               }),
             };
           }
+          if (table === database.modifierGroups) {
+            return { where: () => ({ orderBy: async () => [] }) };
+          }
           return { where: async () => [] };
         },
       }),
@@ -5274,6 +5277,10 @@ describe('CatalogController.getCustomerMenu and getItemById', () => {
         businessType: 'restaurant',
         ratingAverage: 4.5,
         ratingCount: 20,
+        cuisines: [],
+        costForTwo: null,
+        isPureVeg: false,
+        fssaiLicenseNumber: null,
         estimatedDeliveryMinutes: 25,
       });
       expect(menu.categories).toHaveLength(1);
@@ -5433,6 +5440,9 @@ describe('CatalogController.getCustomerMenu and getItemById', () => {
           }
           if (table === database.menuItems) {
             return { innerJoin: () => ({ where: () => ({ orderBy: async () => [] }) }) };
+          }
+          if (table === database.modifierGroups) {
+            return { where: () => ({ orderBy: async () => [] }) };
           }
           return { where: async () => [] };
         },

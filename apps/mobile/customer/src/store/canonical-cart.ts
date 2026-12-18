@@ -2,10 +2,19 @@ import { parseDecimalStringToPaise } from '@org/app-core';
 
 export type CartOrderType = 'food' | 'grocery' | 'product' | 'home_food';
 
+export interface CanonicalCartModifier {
+  groupId: string;
+  groupName: string;
+  optionId: string;
+  optionName: string;
+  priceDelta: string;
+}
+
 export interface CanonicalCartLineItem {
   lineItemId: string;
   catalogItemId: string;
   variantId: string | null;
+  selectedModifiers?: CanonicalCartModifier[];
   storeId: string;
   name: string;
   unitPricePaise: number;
@@ -39,6 +48,7 @@ interface ServerCartMineItem {
   id: string;
   catalogItemId: string;
   variantId?: string | null;
+  selectedModifiers?: CanonicalCartModifier[];
   quantity: number;
   unitPrice: string;
   notes?: string | null;
@@ -64,6 +74,7 @@ interface ServerCartMutationResponse {
     id: string;
     catalogItemId: string;
     variantId?: string | null;
+    selectedModifiers?: CanonicalCartModifier[];
     quantity: number;
     unitPrice: string;
     notes?: string | null;
@@ -109,6 +120,7 @@ function mapServerItem(storeId: string, item: ServerCartMineItem): CanonicalCart
     lineItemId: item.id,
     catalogItemId: item.catalogItemId,
     variantId: item.variantId ?? null,
+    selectedModifiers: Array.isArray(item.selectedModifiers) ? item.selectedModifiers : [],
     storeId,
     name: item.itemName,
     unitPricePaise: parseDecimalStringToPaise(item.unitPrice),
@@ -118,12 +130,29 @@ function mapServerItem(storeId: string, item: ServerCartMineItem): CanonicalCart
   };
 }
 
+function sortUniqueOptionIds(ids: readonly string[]): string[] {
+  const unique: string[] = [];
+  for (const id of ids) {
+    if (unique.includes(id)) continue;
+    let insertAt = unique.length;
+    while (insertAt > 0 && (unique[insertAt - 1] ?? '') > id) {
+      insertAt -= 1;
+    }
+    unique.splice(insertAt, 0, id);
+  }
+  return unique;
+}
+
 export function buildMutationQueueKey(
   storeId: string,
   catalogItemId: string,
   variantId?: string | null,
+  selectedModifierOptionIds?: string[],
 ): string {
-  return `${storeId}:${catalogItemId}:${variantId ?? 'base'}`;
+  const modSig = selectedModifierOptionIds?.length
+    ? sortUniqueOptionIds(selectedModifierOptionIds).join(',')
+    : 'none';
+  return `${storeId}:${catalogItemId}:${variantId ?? 'base'}:${modSig}`;
 }
 
 export function createInitialCanonicalCartState(): CanonicalCartState {
@@ -343,20 +372,37 @@ export function createCanonicalCartController(
     storeName?: string;
     catalogItemId: string;
     variantId?: string | null;
+    selectedModifierOptionIds?: string[];
     name: string;
     itemType?: CartOrderType;
     delta?: number;
     notes?: string;
   }): Promise<CanonicalCartLineItem> {
-    const mutatingKey = buildMutationQueueKey(input.storeId, input.catalogItemId, input.variantId);
+    const requestedModIds = input.selectedModifierOptionIds?.length
+      ? sortUniqueOptionIds(input.selectedModifierOptionIds)
+      : [];
+    const requestedModSig = requestedModIds.join(',');
+    const mutatingKey = buildMutationQueueKey(
+      input.storeId,
+      input.catalogItemId,
+      input.variantId,
+      requestedModIds,
+    );
     return enqueue(input.storeId, mutatingKey, async () => {
       const delta = Math.max(1, input.delta ?? 1);
       const currentStore = getState().cartsByStore[input.storeId];
-      const existing = currentStore?.items.find(
-        (i) =>
-          i.catalogItemId === input.catalogItemId &&
-          (i.variantId ?? null) === (input.variantId ?? null),
-      );
+      const existing = currentStore?.items.find((i) => {
+        if (
+          i.catalogItemId !== input.catalogItemId ||
+          (i.variantId ?? null) !== (input.variantId ?? null)
+        ) {
+          return false;
+        }
+        const lineSig = Array.isArray(i.selectedModifiers)
+          ? sortUniqueOptionIds(i.selectedModifiers.map((m) => m.optionId)).join(',')
+          : '';
+        return lineSig === requestedModSig;
+      });
       const targetQuantity = Math.min(50, (existing?.quantity ?? 0) + delta);
 
       try {
@@ -366,6 +412,7 @@ export function createCanonicalCartController(
             storeId: input.storeId,
             catalogItemId: input.catalogItemId,
             ...(input.variantId ? { variantId: input.variantId } : {}),
+            ...(requestedModIds.length > 0 ? { selectedModifierOptionIds: requestedModIds } : {}),
             quantity: targetQuantity,
             ...(input.notes ? { notes: input.notes } : {}),
           }),
@@ -375,6 +422,9 @@ export function createCanonicalCartController(
           lineItemId: res.item.id,
           catalogItemId: res.item.catalogItemId,
           variantId: res.item.variantId ?? input.variantId ?? null,
+          selectedModifiers: Array.isArray(res.item.selectedModifiers)
+            ? res.item.selectedModifiers
+            : (existing?.selectedModifiers ?? []),
           storeId: input.storeId,
           name: existing?.name || input.name,
           unitPricePaise: parseDecimalStringToPaise(res.item.unitPrice),

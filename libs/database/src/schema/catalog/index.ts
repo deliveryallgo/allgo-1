@@ -151,10 +151,49 @@ export const menus = pgTable(
       .references(() => stores.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     description: text('description'),
+    availableFrom: text('available_from'),
+    availableTo: text('available_to'),
     isActive: boolean('is_active').notNull().default(true),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => [index('menus_store_idx').on(t.storeId)],
+);
+
+export const modifierGroups = pgTable(
+  'modifier_groups',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    catalogItemId: uuid('catalog_item_id')
+      .notNull()
+      .references(() => catalogItems.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    selectionType: text('selection_type').notNull().default('single'), // single | multiple
+    isRequired: boolean('is_required').notNull().default(false),
+    minSelect: integer('min_select').notNull().default(0),
+    maxSelect: integer('max_select').notNull().default(1),
+    sortOrder: integer('sort_order').notNull().default(0),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [index('modifier_groups_item_idx').on(t.catalogItemId)],
+);
+
+export const modifierOptions = pgTable(
+  'modifier_options',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    groupId: uuid('group_id')
+      .notNull()
+      .references(() => modifierGroups.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    priceDelta: decimal('price_delta', { precision: 12, scale: 2 }).notNull().default('0.00'),
+    isVegetarian: boolean('is_vegetarian').notNull().default(true),
+    isAvailable: boolean('is_available').notNull().default(true),
+    isDefault: boolean('is_default').notNull().default(false),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [index('modifier_options_group_idx').on(t.groupId)],
 );
 
 export const menuItems = pgTable(

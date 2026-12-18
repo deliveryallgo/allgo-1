@@ -44,6 +44,9 @@ interface LiveDriverTelemetry {
 interface OrderDetail extends OrderSummary {
   deliveryJobId?: string | null;
   deliveryStatus?: string | null;
+  deliveryLatitude?: number | null;
+  deliveryLongitude?: number | null;
+  notes?: string | null;
   rideHandoffEligible?: boolean;
   rideHandoffExpiresAt?: string | null;
   driver?: LiveDriverTelemetry | null;
@@ -56,6 +59,104 @@ interface OrderDetail extends OrderSummary {
     quantity: number;
     unitPrice: number | string;
   }>;
+}
+
+function toRadians(deg: number): number {
+  return (deg * Math.PI) / 180;
+}
+
+function estimateDriverEtaMinutes(
+  driverLat?: number | null,
+  driverLon?: number | null,
+  dropLat?: number | null,
+  dropLon?: number | null,
+): number | null {
+  if (
+    typeof driverLat !== 'number' ||
+    typeof driverLon !== 'number' ||
+    typeof dropLat !== 'number' ||
+    typeof dropLon !== 'number' ||
+    !Number.isFinite(driverLat) ||
+    !Number.isFinite(driverLon) ||
+    !Number.isFinite(dropLat) ||
+    !Number.isFinite(dropLon)
+  ) {
+    return null;
+  }
+  const earthKm = 6371;
+  const dLat = toRadians(dropLat - driverLat);
+  const dLon = toRadians(dropLon - driverLon);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRadians(driverLat)) * Math.cos(toRadians(dropLat)) * Math.sin(dLon / 2) ** 2;
+  const distanceKm = earthKm * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+  return Math.max(2, Math.round((distanceKm / 22) * 60));
+}
+
+function resolveOrderStageSummary(
+  status: string,
+  deliveryStatus: string | null | undefined,
+  etaMinutes: number | null,
+): { title: string; subtitle: string } {
+  if (deliveryStatus === 'arrived_at_customer') {
+    return {
+      title: 'Partner arrived at your location',
+      subtitle: 'Meet your delivery partner and share your 6-digit handover OTP.',
+    };
+  }
+  switch (status) {
+    case 'confirmed':
+      return {
+        title: 'Order confirmed',
+        subtitle: 'Waiting for the restaurant to accept your order.',
+      };
+    case 'merchant_accepted':
+      return {
+        title: 'Restaurant accepted',
+        subtitle: 'Your order is queued in the kitchen.',
+      };
+    case 'preparing':
+      return {
+        title: 'Preparing your food',
+        subtitle: 'The kitchen is freshly preparing your order.',
+      };
+    case 'ready_for_pickup':
+      return {
+        title: 'Ready for pickup',
+        subtitle: 'Packed and waiting for delivery partner pickup.',
+      };
+    case 'partner_assigned':
+      return {
+        title: 'Delivery partner assigned',
+        subtitle: 'Your partner is heading to the restaurant to pick up your order.',
+      };
+    case 'picked_up':
+    case 'in_transit':
+      return {
+        title: etaMinutes ? `Out for delivery · ~${etaMinutes} min away` : 'Out for delivery',
+        subtitle: 'Your delivery partner is on the way to your address.',
+      };
+    case 'delivered':
+      return {
+        title: 'Delivered',
+        subtitle: 'Order delivered. Enjoy your meal!',
+      };
+    case 'cancelled':
+      return {
+        title: 'Order cancelled',
+        subtitle: 'This order has been cancelled.',
+      };
+    case 'refunded':
+      return {
+        title: 'Refund processed',
+        subtitle: 'Refund has been completed for this order.',
+      };
+    default:
+      return {
+        title: 'Order placed',
+        subtitle: 'Tracking updates will appear here automatically.',
+      };
+  }
 }
 
 const CANCELLABLE_STATUSES = new Set([
@@ -155,6 +256,23 @@ export default function OrderDetailScreen() {
   const vehicleLabel = [order.driver?.vehicleType, order.driver?.vehicleNumber]
     .filter(Boolean)
     .join(' • ');
+  const liveEtaMinutes =
+    order.status === 'picked_up' ||
+    order.status === 'in_transit' ||
+    order.deliveryStatus === 'picked_up'
+      ? estimateDriverEtaMinutes(
+          order.driver?.latitude,
+          order.driver?.longitude,
+          order.deliveryLatitude,
+          order.deliveryLongitude,
+        )
+      : null;
+  const stageSummary = resolveOrderStageSummary(order.status, order.deliveryStatus, liveEtaMinutes);
+  const showHandoverOtpReminder =
+    order.status === 'picked_up' ||
+    order.status === 'in_transit' ||
+    order.deliveryStatus === 'picked_up' ||
+    order.deliveryStatus === 'arrived_at_customer';
 
   return (
     <ScrollView
@@ -173,6 +291,21 @@ export default function OrderDetailScreen() {
     >
       <Text className="text-xl font-extrabold text-foreground">Order Tracking</Text>
       <BrandHeader subtitle="LIVE ORDER TRACKING" />
+
+      <View className="gap-1 rounded-2xl border border-accent/25 bg-accent/10 p-3.5">
+        <Text className="text-sm font-extrabold text-accent">{stageSummary.title}</Text>
+        <Text className="text-xs leading-4 text-foreground">{stageSummary.subtitle}</Text>
+      </View>
+
+      {showHandoverOtpReminder ? (
+        <View className="gap-1 rounded-2xl border border-warning/30 bg-warning/10 p-3.5">
+          <Text className="text-xs font-bold text-warning">Handover Verification</Text>
+          <Text className="text-xs leading-4 text-foreground">
+            Keep your 6-digit delivery OTP (sent via SMS) ready to share with your delivery partner
+            at handover.
+          </Text>
+        </View>
+      ) : null}
 
       {handoff?.eligible && handoff.expiresAt && order.deliveryJobId ? (
         <RideHandoffBanner
@@ -221,10 +354,18 @@ export default function OrderDetailScreen() {
           />
           {order.driver.phone ? (
             <View className="flex-row gap-2">
-              <Button className="flex-1" variant="secondary" onPress={() => void Linking.openURL(`tel:${order.driver?.phone}`)}>
+              <Button
+                className="flex-1"
+                variant="secondary"
+                onPress={() => void Linking.openURL(`tel:${order.driver?.phone}`)}
+              >
                 <Button.Label>Call rider</Button.Label>
               </Button>
-              <Button className="flex-1" variant="secondary" onPress={() => void Linking.openURL(`sms:${order.driver?.phone}`)}>
+              <Button
+                className="flex-1"
+                variant="secondary"
+                onPress={() => void Linking.openURL(`sms:${order.driver?.phone}`)}
+              >
                 <Button.Label>Message rider</Button.Label>
               </Button>
             </View>
@@ -234,27 +375,38 @@ export default function OrderDetailScreen() {
           order.driver.longitude !== null &&
           order.driver.longitude !== undefined ? (
             <MapPreview
-                point={{ latitude: order.driver.latitude, longitude: order.driver.longitude }}
-                secondaryPoint={
-                  (order as { deliveryLatitude?: number; deliveryLongitude?: number }).deliveryLatitude !== null &&
-                  (order as { deliveryLatitude?: number; deliveryLongitude?: number }).deliveryLatitude !== undefined &&
-                  (order as { deliveryLatitude?: number; deliveryLongitude?: number }).deliveryLongitude !== null &&
-                  (order as { deliveryLatitude?: number; deliveryLongitude?: number }).deliveryLongitude !== undefined
-                    ? {
-                        latitude: (order as { deliveryLatitude?: number }).deliveryLatitude!,
-                        longitude: (order as { deliveryLongitude?: number }).deliveryLongitude!,
-                      }
-                    : undefined
-                }
-                label={order.driver.name}
-                secondaryLabel="Delivery location"
-                statusLabel={order.deliveryStatus ?? order.status}
+              point={{ latitude: order.driver.latitude, longitude: order.driver.longitude }}
+              secondaryPoint={
+                (order as { deliveryLatitude?: number; deliveryLongitude?: number })
+                  .deliveryLatitude !== null &&
+                (order as { deliveryLatitude?: number; deliveryLongitude?: number })
+                  .deliveryLatitude !== undefined &&
+                (order as { deliveryLatitude?: number; deliveryLongitude?: number })
+                  .deliveryLongitude !== null &&
+                (order as { deliveryLatitude?: number; deliveryLongitude?: number })
+                  .deliveryLongitude !== undefined
+                  ? {
+                      latitude: (order as { deliveryLatitude?: number }).deliveryLatitude!,
+                      longitude: (order as { deliveryLongitude?: number }).deliveryLongitude!,
+                    }
+                  : undefined
+              }
+              label={order.driver.name}
+              secondaryLabel="Delivery location"
+              statusLabel={order.deliveryStatus ?? order.status}
             />
           ) : null}
         </View>
       ) : null}
 
       <OrderStatusTimeline status={order.status} />
+
+      {order.notes?.trim() ? (
+        <View className="gap-1 rounded-2xl border border-border bg-surface p-3.5">
+          <Text className="text-xs font-bold text-foreground">Order Notes &amp; Instructions</Text>
+          <Text className="text-xs leading-4 text-muted">{order.notes.trim()}</Text>
+        </View>
+      ) : null}
 
       {loadError ? (
         <View className="gap-2 rounded-2xl border border-danger/30 bg-surface p-4">
@@ -310,17 +462,11 @@ export default function OrderDetailScreen() {
           </Button>
         ) : null}
 
-        <Button
-          variant="secondary"
-          onPress={() => setReceiptSheetOpen(true)}
-        >
+        <Button variant="secondary" onPress={() => setReceiptSheetOpen(true)}>
           <Button.Label>View Order Receipt</Button.Label>
         </Button>
 
-        <Button
-          variant="outline"
-          onPress={() => router.push(`/support?orderId=${order.id}`)}
-        >
+        <Button variant="outline" onPress={() => router.push(`/support?orderId=${order.id}`)}>
           <Button.Label>Report an Order Problem</Button.Label>
         </Button>
 
@@ -455,8 +601,7 @@ export default function OrderDetailScreen() {
                   } catch (err) {
                     showToast({
                       title: 'Cancel failed',
-                      description:
-                        err instanceof Error ? err.message : 'Unable to cancel order',
+                      description: err instanceof Error ? err.message : 'Unable to cancel order',
                       tone: 'danger',
                     });
                   } finally {
@@ -498,7 +643,9 @@ export default function OrderDetailScreen() {
 
           {order.items && order.items.length > 0 ? (
             <View className="gap-2 rounded-2xl border border-border bg-surface p-3.5">
-              <Text className="text-xs font-bold text-foreground uppercase">Itemized Breakdown</Text>
+              <Text className="text-xs font-bold text-foreground uppercase">
+                Itemized Breakdown
+              </Text>
               {order.items.map((item) => {
                 const unitPrice = Number.parseFloat(String(item.unitPrice)) || 0;
                 const lineTotal = unitPrice * (Number(item.quantity) || 1);

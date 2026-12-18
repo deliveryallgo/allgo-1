@@ -26,6 +26,10 @@ export interface NearbyStoreResult {
   ratingCount: number;
   estimatedDeliveryMinutes?: number;
   activeOfferTitle?: string | null;
+  cuisines?: string[];
+  costForTwo?: number | null;
+  isPureVeg?: boolean;
+  fssaiLicenseNumber?: string | null;
 }
 
 export interface SubscriptionPlanSummary {

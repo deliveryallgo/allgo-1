@@ -58,13 +58,29 @@ interface Coordinates {
   longitude: number;
 }
 
-type QuickFilter = 'all' | 'offers' | 'open' | 'top_rated';
-type SortOption = 'distance' | 'rating';
+type QuickFilter =
+  'all' | 'fast_delivery' | 'pure_veg' | 'under_300' | 'offers' | 'open' | 'top_rated';
+type SortOption = 'distance' | 'delivery_time' | 'rating';
 
 const PAGE_SIZE = 20;
 
+const CUISINE_CHIPS = [
+  'All',
+  'Biryani',
+  'South Indian',
+  'North Indian',
+  'Chinese',
+  'Pizza',
+  'Burgers',
+  'Desserts',
+  'Healthy',
+] as const;
+
 const QUICK_FILTERS: Array<{ id: QuickFilter; label: string }> = [
   { id: 'all', label: 'All' },
+  { id: 'fast_delivery', label: 'Fast (<30m)' },
+  { id: 'pure_veg', label: 'Pure Veg' },
+  { id: 'under_300', label: 'Under ₹300' },
   { id: 'offers', label: 'Offers' },
   { id: 'open', label: 'Open Now' },
   { id: 'top_rated', label: 'Rated 4.0+' },
@@ -72,6 +88,7 @@ const QUICK_FILTERS: Array<{ id: QuickFilter; label: string }> = [
 
 const SORT_OPTIONS: Array<{ value: SortOption; label: string }> = [
   { value: 'distance', label: 'Distance' },
+  { value: 'delivery_time', label: 'Delivery Time' },
   { value: 'rating', label: 'Rating' },
 ];
 
@@ -103,7 +120,9 @@ export default function StoreListingScreen() {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
+  const [selectedCuisine, setSelectedCuisine] = useState<string>('All');
   const [sortBy, setSortBy] = useState<SortOption>('distance');
+  const [vegOnlyDishes, setVegOnlyDishes] = useState(false);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [locationSheetOpen, setLocationSheetOpen] = useState(false);
@@ -166,8 +185,18 @@ export default function StoreListingScreen() {
           longitude: String(coords.longitude),
           page: String(nextPage),
           limit: String(PAGE_SIZE),
+          sortBy,
           ...(serviceType ? { serviceType } : {}),
           ...(debouncedSearch ? { search: debouncedSearch } : {}),
+          ...(serviceType === 'food' && selectedCuisine !== 'All'
+            ? { cuisine: selectedCuisine }
+            : {}),
+          ...(quickFilter === 'pure_veg' ? { pureVegOnly: 'true' } : {}),
+          ...(quickFilter === 'fast_delivery' ? { maxDeliveryMinutes: '30' } : {}),
+          ...(quickFilter === 'under_300' ? { maxCostForTwo: '300' } : {}),
+          ...(quickFilter === 'offers' ? { offersOnly: 'true' } : {}),
+          ...(quickFilter === 'open' ? { openNow: 'true' } : {}),
+          ...(quickFilter === 'top_rated' ? { minRating: '4' } : {}),
         });
         const shouldFetchDishes = serviceType === 'food' && !append;
         const dishQuery = new URLSearchParams({
@@ -205,7 +234,15 @@ export default function StoreListingScreen() {
         setLoadingMore(false);
       }
     },
-    [coords, debouncedSearch, resolveCoordinates, serviceType],
+    [
+      coords,
+      debouncedSearch,
+      quickFilter,
+      resolveCoordinates,
+      selectedCuisine,
+      serviceType,
+      sortBy,
+    ],
   );
 
   useEffect(() => {
@@ -244,16 +281,33 @@ export default function StoreListingScreen() {
 
   const filteredStores = useMemo(() => {
     const base =
-      quickFilter === 'offers'
-        ? stores.filter((s) => Boolean(s.activeOfferTitle?.trim()))
-        : quickFilter === 'open'
-          ? stores.filter((s) => s.isOpen)
-          : quickFilter === 'top_rated'
-            ? stores.filter((s) => s.ratingCount > 0 && s.ratingAverage >= 4)
-            : stores;
+      quickFilter === 'fast_delivery'
+        ? stores.filter(
+            (s) =>
+              typeof s.estimatedDeliveryMinutes === 'number' && s.estimatedDeliveryMinutes <= 30,
+          )
+        : quickFilter === 'pure_veg'
+          ? stores.filter((s) => Boolean(s.isPureVeg))
+          : quickFilter === 'under_300'
+            ? stores.filter((s) => typeof s.costForTwo === 'number' && s.costForTwo <= 300)
+            : quickFilter === 'offers'
+              ? stores.filter((s) => Boolean(s.activeOfferTitle?.trim()))
+              : quickFilter === 'open'
+                ? stores.filter((s) => s.isOpen)
+                : quickFilter === 'top_rated'
+                  ? stores.filter((s) => s.ratingCount > 0 && s.ratingAverage >= 4)
+                  : stores;
 
     // oxlint-disable-next-line unicorn/no-array-sort
     return base.slice().sort((a, b) => {
+      if (sortBy === 'delivery_time') {
+        const aEta = a.estimatedDeliveryMinutes ?? Number.MAX_SAFE_INTEGER;
+        const bEta = b.estimatedDeliveryMinutes ?? Number.MAX_SAFE_INTEGER;
+        if (aEta !== bEta) {
+          return aEta - bEta;
+        }
+        return a.distanceKm - b.distanceKm;
+      }
       if (sortBy === 'rating') {
         if (b.ratingAverage !== a.ratingAverage) return b.ratingAverage - a.ratingAverage;
         if (b.ratingCount !== a.ratingCount) return b.ratingCount - a.ratingCount;
@@ -261,6 +315,11 @@ export default function StoreListingScreen() {
       return a.distanceKm - b.distanceKm;
     });
   }, [quickFilter, sortBy, stores]);
+
+  const visiblePopularDishes = useMemo(
+    () => (vegOnlyDishes ? popularDishes.filter((dish) => dish.isVegetarian) : popularDishes),
+    [popularDishes, vegOnlyDishes],
+  );
 
   const categoryHeading =
     serviceType === 'food'
@@ -597,6 +656,37 @@ export default function StoreListingScreen() {
 
         {!unsupportedActiveService ? (
           <View className="gap-2.5">
+            {serviceType === 'food' ? (
+              <View className="gap-1.5">
+                <Text className="text-xs font-bold text-muted">What&apos;s on your mind?</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  <View className="flex-row gap-2">
+                    {CUISINE_CHIPS.map((cuisine) => {
+                      const active = selectedCuisine === cuisine;
+                      return (
+                        <PressableFeedback
+                          key={cuisine}
+                          onPress={() => setSelectedCuisine(cuisine)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: active }}
+                          className={`rounded-full border px-3.5 py-1.5 ${
+                            active ? 'border-accent bg-accent' : 'border-border bg-surface'
+                          }`}
+                        >
+                          <Text
+                            className={`text-xs font-semibold ${
+                              active ? 'text-white' : 'text-foreground'
+                            }`}
+                          >
+                            {cuisine}
+                          </Text>
+                        </PressableFeedback>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
+              </View>
+            ) : null}
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               <View className="flex-row gap-2">
                 {QUICK_FILTERS.map((chip) => {
@@ -625,7 +715,7 @@ export default function StoreListingScreen() {
             </ScrollView>
             <View className="flex-row items-center justify-between gap-3">
               <Text className="text-xs font-semibold text-muted">Sort by</Text>
-              <View className="w-48">
+              <View className="w-64">
                 <SegmentedControl options={SORT_OPTIONS} value={sortBy} onChange={setSortBy} />
               </View>
             </View>
@@ -639,11 +729,30 @@ export default function StoreListingScreen() {
         serviceType === 'food' &&
         popularDishes.length > 0 ? (
           <View className="gap-2.5">
-            <View className="flex-row items-center justify-between">
-              <View>
+            <View className="flex-row items-center justify-between gap-2">
+              <View className="flex-1">
                 <Text className="text-base font-extrabold text-foreground">Popular Dishes</Text>
                 <Text className="text-xs text-muted">Order top-rated dishes directly</Text>
               </View>
+              <PressableFeedback
+                onPress={() => setVegOnlyDishes((prev) => !prev)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: vegOnlyDishes }}
+                className={`flex-row items-center gap-1.5 rounded-full border px-3 py-1.5 ${
+                  vegOnlyDishes ? 'border-success bg-success/10' : 'border-border bg-surface'
+                }`}
+              >
+                <View className="h-3 w-3 items-center justify-center rounded border border-success">
+                  <View className="h-1.5 w-1.5 rounded-full bg-success" />
+                </View>
+                <Text
+                  className={`text-[11px] font-semibold ${
+                    vegOnlyDishes ? 'text-success' : 'text-foreground'
+                  }`}
+                >
+                  Pure Veg
+                </Text>
+              </PressableFeedback>
               <Button
                 variant="ghost"
                 size="sm"
@@ -659,11 +768,21 @@ export default function StoreListingScreen() {
                 <Button.Label className="text-xs font-semibold text-accent">See all →</Button.Label>
               </Button>
             </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-1">
-              <View className="flex-row gap-3 px-1">
-                {popularDishes.map((dish) => renderHorizontalDishCard(dish, { showStore: true }))}
+            {visiblePopularDishes.length === 0 ? (
+              <View className="rounded-2xl border border-border bg-surface p-4">
+                <Text className="text-xs text-muted">
+                  No vegetarian dishes matched in this batch. Toggle Pure Veg off to see all dishes.
+                </Text>
               </View>
-            </ScrollView>
+            ) : (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-1">
+                <View className="flex-row gap-3 px-1">
+                  {visiblePopularDishes.map((dish) =>
+                    renderHorizontalDishCard(dish, { showStore: true }),
+                  )}
+                </View>
+              </ScrollView>
+            )}
           </View>
         ) : null}
 

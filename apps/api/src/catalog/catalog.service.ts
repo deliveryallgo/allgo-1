@@ -16,6 +16,8 @@ import {
   menuItems,
   menus,
   merchantAccounts,
+  modifierGroups,
+  modifierOptions,
   offers,
   or,
   productImages,
@@ -33,6 +35,7 @@ import {
   createCatalogCategorySchema,
   createCatalogItemSchema,
   createMenuSchema,
+  createModifierGroupSchema,
   createOfferSchema,
   createProductVariantSchema,
   createPromotionSchema,
@@ -40,6 +43,31 @@ import {
 } from '@org/validation';
 import { z } from 'zod';
 import type { UpdateInventoryPayload } from './catalog.controller';
+
+function parseMinutesOfDay(hhmm: string): number | null {
+  const match = /^(\d{2}):(\d{2})$/.exec(hhmm.trim());
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return h * 60 + m;
+}
+
+export function isWithinMenuWindow(
+  availableFrom?: string | null,
+  availableTo?: string | null,
+  now: Date = new Date(),
+): boolean {
+  if (!availableFrom || !availableTo) return true;
+  const start = parseMinutesOfDay(availableFrom);
+  const end = parseMinutesOfDay(availableTo);
+  if (start === null || end === null) return true;
+  const current = now.getHours() * 60 + now.getMinutes();
+  if (start <= end) {
+    return current >= start && current <= end;
+  }
+  return current >= start || current <= end;
+}
 
 @Injectable()
 export class CatalogService {
@@ -121,6 +149,10 @@ export class CatalogService {
         ratingAverage: stores.ratingAverage,
         ratingCount: stores.ratingCount,
         preparationTimeMinutes: stores.preparationTimeMinutes,
+        cuisines: stores.cuisines,
+        costForTwo: stores.costForTwo,
+        isPureVeg: stores.isPureVeg,
+        fssaiLicenseNumber: stores.fssaiLicenseNumber,
       })
       .from(stores)
       .innerJoin(merchantAccounts, eq(stores.merchantAccountId, merchantAccounts.id))
@@ -138,6 +170,10 @@ export class CatalogService {
       businessType: store.businessType ?? null,
       ratingAverage: store.ratingAverage ?? null,
       ratingCount: store.ratingCount ?? null,
+      cuisines: Array.isArray(store.cuisines) ? store.cuisines : [],
+      costForTwo: store.costForTwo ?? null,
+      isPureVeg: Boolean(store.isPureVeg),
+      fssaiLicenseNumber: store.fssaiLicenseNumber ?? null,
       estimatedDeliveryMinutes:
         typeof store.preparationTimeMinutes === 'number'
           ? store.preparationTimeMinutes + estimateTravelMinutes(2)
@@ -197,58 +233,123 @@ export class CatalogService {
     }
 
     const itemIds = items.map((item) => item.id);
-    const [variants, images, menuRows, inventoryRows, foodDetailsRows] = await Promise.all([
-      db
-        .select()
-        .from(productVariants)
-        .where(
-          and(
-            inArray(productVariants.catalogItemId, itemIds),
-            eq(productVariants.isAvailable, true),
+    const [variants, images, menuRows, inventoryRows, foodDetailsRows, modifierGroupRows] =
+      await Promise.all([
+        db
+          .select()
+          .from(productVariants)
+          .where(
+            and(
+              inArray(productVariants.catalogItemId, itemIds),
+              eq(productVariants.isAvailable, true),
+            ),
           ),
-        ),
-      db
-        .select()
-        .from(productImages)
-        .where(inArray(productImages.catalogItemId, itemIds))
-        .orderBy(asc(productImages.sortOrder)),
-      db
-        .select({
-          catalogItemId: menuItems.catalogItemId,
-          sectionName: menuItems.sectionName,
-          sortOrder: menuItems.sortOrder,
-        })
-        .from(menuItems)
-        .innerJoin(menus, eq(menuItems.menuId, menus.id))
-        .where(and(eq(menus.storeId, storeId), eq(menus.isActive, true)))
-        .orderBy(asc(menuItems.sortOrder)),
-      db
-        .select({
-          catalogItemId: inventory.catalogItemId,
-          variantId: inventory.variantId,
-          quantityOnHand: inventory.quantityOnHand,
-          reservedQuantity: inventory.reservedQuantity,
-        })
-        .from(inventory)
-        .where(inArray(inventory.catalogItemId, itemIds)),
-      db
-        .select({
-          catalogItemId: foodItemDetails.catalogItemId,
-          isVegetarian: foodItemDetails.isVegetarian,
-        })
-        .from(foodItemDetails)
-        .where(inArray(foodItemDetails.catalogItemId, itemIds)),
-    ]);
+        db
+          .select()
+          .from(productImages)
+          .where(inArray(productImages.catalogItemId, itemIds))
+          .orderBy(asc(productImages.sortOrder)),
+        db
+          .select({
+            catalogItemId: menuItems.catalogItemId,
+            sectionName: menuItems.sectionName,
+            sortOrder: menuItems.sortOrder,
+            availableFrom: menus.availableFrom,
+            availableTo: menus.availableTo,
+          })
+          .from(menuItems)
+          .innerJoin(menus, eq(menuItems.menuId, menus.id))
+          .where(and(eq(menus.storeId, storeId), eq(menus.isActive, true)))
+          .orderBy(asc(menuItems.sortOrder)),
+        db
+          .select({
+            catalogItemId: inventory.catalogItemId,
+            variantId: inventory.variantId,
+            quantityOnHand: inventory.quantityOnHand,
+            reservedQuantity: inventory.reservedQuantity,
+          })
+          .from(inventory)
+          .where(inArray(inventory.catalogItemId, itemIds)),
+        db
+          .select({
+            catalogItemId: foodItemDetails.catalogItemId,
+            isVegetarian: foodItemDetails.isVegetarian,
+            isVegan: foodItemDetails.isVegan,
+            spiceLevel: foodItemDetails.spiceLevel,
+            calories: foodItemDetails.calories,
+            preparationTimeMinutes: foodItemDetails.preparationTimeMinutes,
+            allergens: foodItemDetails.allergens,
+            ingredients: foodItemDetails.ingredients,
+          })
+          .from(foodItemDetails)
+          .where(inArray(foodItemDetails.catalogItemId, itemIds)),
+        db
+          .select()
+          .from(modifierGroups)
+          .where(
+            and(inArray(modifierGroups.catalogItemId, itemIds), eq(modifierGroups.isActive, true)),
+          )
+          .orderBy(asc(modifierGroups.sortOrder)),
+      ]);
+
+    const groupIds = modifierGroupRows.map((group) => group.id);
+    const modifierOptionRows =
+      groupIds.length > 0
+        ? await db
+            .select()
+            .from(modifierOptions)
+            .where(
+              and(
+                inArray(modifierOptions.groupId, groupIds),
+                eq(modifierOptions.isAvailable, true),
+              ),
+            )
+            .orderBy(asc(modifierOptions.sortOrder))
+        : [];
+
+    const optionsByGroupId = new Map<string, typeof modifierOptionRows>();
+    for (const option of modifierOptionRows) {
+      const list = optionsByGroupId.get(option.groupId);
+      if (list) {
+        list.push(option);
+      } else {
+        optionsByGroupId.set(option.groupId, [option]);
+      }
+    }
+
+    const modifierGroupsByItemId = new Map<
+      string,
+      Array<(typeof modifierGroupRows)[number] & { options: typeof modifierOptionRows }>
+    >();
+    for (const group of modifierGroupRows) {
+      const enriched = Object.assign({}, group, {
+        options: optionsByGroupId.get(group.id) ?? [],
+      });
+      const list = modifierGroupsByItemId.get(group.catalogItemId);
+      if (list) {
+        list.push(enriched);
+      } else {
+        modifierGroupsByItemId.set(group.catalogItemId, [enriched]);
+      }
+    }
 
     const foodDetailByItemId = new Map(
       foodDetailsRows.map((detail) => [detail.catalogItemId, detail]),
     );
 
+    const visibleCatalogItems = items.filter((item) => {
+      const itemMenuRows = menuRows.filter((row) => row.catalogItemId === item.id);
+      if (itemMenuRows.length === 0) return true;
+      return itemMenuRows.some((row) =>
+        isWithinMenuWindow(row.availableFrom, row.availableTo, now),
+      );
+    });
+
     return {
       store: storeSummary,
       categories,
       offers: activeOffers,
-      items: items.map((item) => {
+      items: visibleCatalogItems.map((item) => {
         const itemInventory = inventoryRows.filter((row) => row.catalogItemId === item.id);
         const hasInventory = itemInventory.length > 0;
         const stockAvailable = hasInventory
@@ -273,16 +374,30 @@ export class CatalogService {
             });
           });
         const foodDetail = foodDetailByItemId.get(item.id);
+        const activeMenuEntry = menuRows.find(
+          (menuItem) =>
+            menuItem.catalogItemId === item.id &&
+            isWithinMenuWindow(menuItem.availableFrom, menuItem.availableTo, now),
+        );
 
         return Object.assign({}, item, {
           isCombo: Boolean(item.isCombo),
           comboItems: Array.isArray(item.comboItems) ? item.comboItems : [],
           isVegetarian: foodDetail ? foodDetail.isVegetarian : null,
+          isVegan: foodDetail ? (foodDetail.isVegan ?? false) : null,
+          spiceLevel: foodDetail ? (foodDetail.spiceLevel ?? null) : null,
+          calories: foodDetail ? (foodDetail.calories ?? null) : null,
+          preparationTimeMinutes: foodDetail ? (foodDetail.preparationTimeMinutes ?? null) : null,
+          allergens: foodDetail && Array.isArray(foodDetail.allergens) ? foodDetail.allergens : [],
+          ingredients:
+            foodDetail && Array.isArray(foodDetail.ingredients) ? foodDetail.ingredients : [],
+          modifierGroups: modifierGroupsByItemId.get(item.id) ?? [],
           stockAvailable,
           isAvailable: item.isAvailable && (!hasInventory || (stockAvailable ?? 0) > 0),
           variants: itemVariants,
           images: images.filter((image) => image.catalogItemId === item.id),
           sectionName:
+            activeMenuEntry?.sectionName ??
             menuRows.find((menuItem) => menuItem.catalogItemId === item.id)?.sectionName ??
             item.categoryName ??
             'Other',
@@ -819,6 +934,8 @@ export class CatalogService {
           storeId: body.storeId,
           name: body.name,
           description: body.description ?? null,
+          availableFrom: body.availableFrom ?? null,
+          availableTo: body.availableTo ?? null,
           isActive: body.isActive,
         })
         .returning();
@@ -957,5 +1074,74 @@ export class CatalogService {
       .returning();
 
     return promotion;
+  }
+
+  async createModifierGroup(
+    identity: AuthenticatedIdentity,
+    itemId: string,
+    body: z.infer<typeof createModifierGroupSchema>,
+  ) {
+    const db = getDb();
+    const [item] = await db
+      .select({ id: catalogItems.id, storeId: catalogItems.storeId })
+      .from(catalogItems)
+      .where(and(eq(catalogItems.id, itemId), isNull(catalogItems.deletedAt)))
+      .limit(1);
+    if (!item) {
+      throw new NotFoundException('Catalog item not found');
+    }
+
+    const [store] = await db.select().from(stores).where(eq(stores.id, item.storeId)).limit(1);
+    if (!store) {
+      throw new NotFoundException('Store not found');
+    }
+
+    assertMerchantAccess(identity, store.merchantAccountId, 'catalog:manage', {
+      storeId: store.id,
+      brandId: store.brandId,
+    });
+
+    const minSelect =
+      body.selectionType === 'single'
+        ? body.isRequired
+          ? 1
+          : 0
+        : body.isRequired
+          ? Math.max(1, body.minSelect)
+          : body.minSelect;
+    const maxSelect = body.selectionType === 'single' ? 1 : Math.max(minSelect, body.maxSelect);
+
+    return db.transaction(async (tx) => {
+      const [group] = await tx
+        .insert(modifierGroups)
+        .values({
+          catalogItemId: item.id,
+          name: body.name,
+          selectionType: body.selectionType,
+          isRequired: body.isRequired,
+          minSelect,
+          maxSelect,
+          sortOrder: body.sortOrder,
+          isActive: true,
+        })
+        .returning();
+
+      const insertedOptions = await tx
+        .insert(modifierOptions)
+        .values(
+          body.options.map((opt, idx) => ({
+            groupId: group.id,
+            name: opt.name,
+            priceDelta: toMoneyString(opt.priceDelta),
+            isVegetarian: opt.isVegetarian,
+            isAvailable: opt.isAvailable,
+            isDefault: opt.isDefault,
+            sortOrder: opt.sortOrder ?? idx,
+          })),
+        )
+        .returning();
+
+      return Object.assign({}, group, { options: insertedOptions });
+    });
   }
 }

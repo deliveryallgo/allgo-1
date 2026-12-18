@@ -15,6 +15,7 @@ import {
   createCatalogCategorySchema,
   createCatalogItemSchema,
   createMenuSchema,
+  createModifierGroupSchema,
   createOfferSchema,
   createProductVariantSchema,
   createPromotionSchema,
@@ -130,6 +131,19 @@ export class CatalogController {
     body: z.infer<typeof createProductVariantSchema>,
   ) {
     return this.service.createVariant(identity, itemId, body);
+  }
+
+  @Post('items/:itemId/modifier-groups')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async createModifierGroup(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
+    @Body(new ZodValidationPipe(createModifierGroupSchema))
+    body: z.infer<typeof createModifierGroupSchema>,
+  ) {
+    return this.service.createModifierGroup(identity, itemId, body);
   }
 
   @Post('items/:itemId/images')

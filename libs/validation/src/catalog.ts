@@ -94,6 +94,14 @@ export const createMenuSchema = z.object({
   storeId: z.string().uuid(),
   name: z.string().trim().min(2).max(120),
   description: z.string().trim().max(500).optional(),
+  availableFrom: z
+    .string()
+    .regex(/^\d{2}:\d{2}$/, 'Use HH:MM 24-hour format')
+    .optional(),
+  availableTo: z
+    .string()
+    .regex(/^\d{2}:\d{2}$/, 'Use HH:MM 24-hour format')
+    .optional(),
   isActive: z.boolean().default(true),
   items: z
     .array(
@@ -126,4 +134,23 @@ export const createPromotionSchema = z.object({
   body: z.string().trim().min(2).max(1000),
   bannerImageUrl: z.string().trim().url().max(2048).optional(),
   isActive: z.boolean().default(true),
+});
+
+export const createModifierOptionSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  priceDelta: z.number().min(0).max(10000).default(0),
+  isVegetarian: z.boolean().default(true),
+  isAvailable: z.boolean().default(true),
+  isDefault: z.boolean().default(false),
+  sortOrder: z.number().int().min(0).default(0),
+});
+
+export const createModifierGroupSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  selectionType: z.enum(['single', 'multiple']).default('single'),
+  isRequired: z.boolean().default(false),
+  minSelect: z.number().int().min(0).max(20).default(0),
+  maxSelect: z.number().int().min(1).max(20).default(1),
+  sortOrder: z.number().int().min(0).default(0),
+  options: z.array(createModifierOptionSchema).min(1).max(30),
 });

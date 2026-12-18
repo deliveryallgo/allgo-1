@@ -93,6 +93,10 @@ export class DiscoveryService {
         coverImageUrl: stores.coverImageUrl,
         brandCoverImageUrl: brands.coverImageUrl,
         preparationTimeMinutes: stores.preparationTimeMinutes,
+        cuisines: stores.cuisines,
+        costForTwo: stores.costForTwo,
+        isPureVeg: stores.isPureVeg,
+        fssaiLicenseNumber: stores.fssaiLicenseNumber,
         latitude: storeLocations.latitude,
         longitude: storeLocations.longitude,
         city: storeLocations.city,
@@ -109,12 +113,17 @@ export class DiscoveryService {
       .leftJoin(brands, eq(stores.brandId, brands.id))
       .where(and(...conditions));
 
+    const cuisineTerm = query.cuisine?.trim().toLowerCase();
+
     const serviceable = rows
       .map((row) => {
         const distanceKm = haversineDistanceKm(
           { latitude: query.latitude, longitude: query.longitude },
           { latitude: row.latitude, longitude: row.longitude },
         );
+        const estimatedDeliveryMinutes =
+          row.preparationTimeMinutes + estimateTravelMinutes(distanceKm);
+        const cuisines = Array.isArray(row.cuisines) ? row.cuisines : [];
         return {
           storeId: row.storeId,
           storeName: row.storeName,
@@ -124,6 +133,10 @@ export class DiscoveryService {
           brandId: row.brandId,
           brandName: row.brandName,
           coverImageUrl: row.coverImageUrl ?? row.brandCoverImageUrl,
+          cuisines,
+          costForTwo: row.costForTwo ?? null,
+          isPureVeg: Boolean(row.isPureVeg),
+          fssaiLicenseNumber: row.fssaiLicenseNumber ?? null,
           city: row.city,
           publicArea: row.hideExactAddress ? row.city : row.addressLine1,
           distanceKm,
@@ -132,19 +145,43 @@ export class DiscoveryService {
           isOpen: row.isOpen,
           ratingAverage: row.ratingAverage,
           ratingCount: row.ratingCount,
-          estimatedDeliveryMinutes: row.preparationTimeMinutes + estimateTravelMinutes(distanceKm),
+          estimatedDeliveryMinutes,
         };
       })
-      .filter((item) => item.distanceKm <= query.radiusKm && item.isServiceable)
-      .toSorted((a, b) => a.distanceKm - b.distanceKm);
+      .filter((item) => {
+        if (item.distanceKm > query.radiusKm || !item.isServiceable) return false;
+        if (query.pureVegOnly && !item.isPureVeg) return false;
+        if (query.openNow && !item.isOpen) return false;
+        if (
+          typeof query.minRating === 'number' &&
+          (item.ratingCount <= 0 || item.ratingAverage < query.minRating)
+        ) {
+          return false;
+        }
+        if (
+          typeof query.maxDeliveryMinutes === 'number' &&
+          item.estimatedDeliveryMinutes > query.maxDeliveryMinutes
+        ) {
+          return false;
+        }
+        if (
+          typeof query.maxCostForTwo === 'number' &&
+          (item.costForTwo === null || item.costForTwo > query.maxCostForTwo)
+        ) {
+          return false;
+        }
+        if (cuisineTerm) {
+          const matchesCuisine = item.cuisines.some((c) => c.toLowerCase().includes(cuisineTerm));
+          const matchesStore = item.storeName.toLowerCase().includes(cuisineTerm);
+          if (!matchesCuisine && !matchesStore) return false;
+        }
+        return true;
+      });
 
-    const offset = (query.page - 1) * query.limit;
-    const pagedItems = serviceable.slice(offset, offset + query.limit);
     const activeOfferByStoreId = new Map<string, string>();
-
-    if (pagedItems.length > 0) {
+    if (serviceable.length > 0) {
       const now = new Date();
-      const storeIds = pagedItems.map((item) => item.storeId);
+      const storeIds = serviceable.map((item) => item.storeId);
       const activeOffers = await db
         .select({
           storeId: offers.storeId,
@@ -170,6 +207,41 @@ export class DiscoveryService {
       }
     }
 
+    const filteredByOffers = query.offersOnly
+      ? serviceable.filter((item) => activeOfferByStoreId.has(item.storeId))
+      : serviceable;
+
+    const sortedStores = filteredByOffers.toSorted((a, b) => {
+      switch (query.sortBy) {
+        case 'delivery_time':
+          return a.estimatedDeliveryMinutes !== b.estimatedDeliveryMinutes
+            ? a.estimatedDeliveryMinutes - b.estimatedDeliveryMinutes
+            : a.distanceKm - b.distanceKm;
+        case 'rating':
+          if (b.ratingAverage !== a.ratingAverage) return b.ratingAverage - a.ratingAverage;
+          if (b.ratingCount !== a.ratingCount) return b.ratingCount - a.ratingCount;
+          return a.distanceKm - b.distanceKm;
+        case 'cost_low_to_high': {
+          const aCost = a.costForTwo ?? Number.MAX_SAFE_INTEGER;
+          const bCost = b.costForTwo ?? Number.MAX_SAFE_INTEGER;
+          return aCost !== bCost ? aCost - bCost : a.distanceKm - b.distanceKm;
+        }
+        case 'cost_high_to_low': {
+          const aCost = a.costForTwo ?? -1;
+          const bCost = b.costForTwo ?? -1;
+          return aCost !== bCost ? bCost - aCost : a.distanceKm - b.distanceKm;
+        }
+        case 'relevance':
+          if (a.isOpen !== b.isOpen) return a.isOpen ? -1 : 1;
+          return a.distanceKm - b.distanceKm;
+        default:
+          return a.distanceKm - b.distanceKm;
+      }
+    });
+
+    const offset = (query.page - 1) * query.limit;
+    const pagedItems = sortedStores.slice(offset, offset + query.limit);
+
     return {
       items: pagedItems.map((item) =>
         Object.assign({}, item, {
@@ -178,7 +250,7 @@ export class DiscoveryService {
       ),
       page: query.page,
       limit: query.limit,
-      total: serviceable.length,
+      total: sortedStores.length,
     };
   }
 

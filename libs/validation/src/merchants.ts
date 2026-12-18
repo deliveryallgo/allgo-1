@@ -107,6 +107,23 @@ export const nearbyDiscoverySchema = z.object({
     .optional(),
   brandId: z.string().uuid().optional(),
   search: z.string().trim().max(120).optional(),
+  cuisine: z.string().trim().max(60).optional(),
+  pureVegOnly: optionalQueryBooleanSchema,
+  minRating: z.coerce.number().min(1).max(5).optional(),
+  maxDeliveryMinutes: z.coerce.number().int().min(5).max(180).optional(),
+  maxCostForTwo: z.coerce.number().int().min(50).max(20000).optional(),
+  offersOnly: optionalQueryBooleanSchema,
+  openNow: optionalQueryBooleanSchema,
+  sortBy: z
+    .enum([
+      'relevance',
+      'delivery_time',
+      'rating',
+      'cost_low_to_high',
+      'cost_high_to_low',
+      'distance',
+    ])
+    .optional(),
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });

@@ -49,6 +49,29 @@ interface MenuVariant {
   attributes: Record<string, string>;
 }
 
+interface ModifierOption {
+  id: string;
+  groupId: string;
+  name: string;
+  priceDelta: string;
+  isVegetarian: boolean;
+  isAvailable: boolean;
+  isDefault: boolean;
+  sortOrder: number;
+}
+
+interface ModifierGroup {
+  id: string;
+  catalogItemId: string;
+  name: string;
+  selectionType: 'single' | 'multiple' | string;
+  isRequired: boolean;
+  minSelect: number;
+  maxSelect: number;
+  sortOrder: number;
+  options: ModifierOption[];
+}
+
 interface MenuItem {
   id: string;
   categoryId: string | null;
@@ -66,8 +89,15 @@ interface MenuItem {
   sectionName: string;
   stockAvailable: number;
   isVegetarian?: boolean | null;
+  isVegan?: boolean | null;
+  spiceLevel?: string | null;
+  calories?: number | null;
+  preparationTimeMinutes?: number | null;
+  allergens?: string[];
+  ingredients?: string[];
   unitLabel?: string | null;
   variants: MenuVariant[];
+  modifierGroups?: ModifierGroup[];
   images: Array<{ id: string; url: string; altText?: string | null }>;
 }
 
@@ -94,6 +124,10 @@ interface CustomerMenu {
     ratingCount?: number | null;
     distanceKm?: number | null;
     estimatedDeliveryMinutes?: number | null;
+    cuisines?: string[];
+    costForTwo?: number | null;
+    isPureVeg?: boolean;
+    fssaiLicenseNumber?: string | null;
   };
   categories: Array<{ id: string; name: string; sortOrder: number }>;
   items: MenuItem[];
@@ -145,7 +179,12 @@ export default function StoreDetailScreen() {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
   const [selectedSection, setSelectedSection] = useState<string>('All');
   const [dietaryFilter, setDietaryFilter] = useState<'all' | 'veg' | 'non_veg'>('all');
+  const [bestsellersOnly, setBestsellersOnly] = useState(false);
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
+  const [selectedModifierIdsByGroup, setSelectedModifierIdsByGroup] = useState<
+    Record<string, string[]>
+  >({});
   const [itemNotes, setItemNotes] = useState('');
   const [subscriptionId, setSubscriptionId] = useState<string | null>(null);
   const [favoriteBusy, setFavoriteBusy] = useState(false);
@@ -273,11 +312,20 @@ export default function StoreDetailScreen() {
       }
       if (dietaryFilter === 'veg' && item.isVegetarian !== true) return false;
       if (dietaryFilter === 'non_veg' && item.isVegetarian !== false) return false;
+      if (bestsellersOnly && !item.isFeatured) return false;
       if (selectedSection === 'All') return true;
       const itemSection = item.sectionName?.trim() || item.categoryName?.trim() || 'Menu';
       return itemSection === selectedSection;
     });
-  }, [data?.items, dietaryFilter, isGroceryMode, search, selectedCategoryId, selectedSection]);
+  }, [
+    bestsellersOnly,
+    data?.items,
+    dietaryFilter,
+    isGroceryMode,
+    search,
+    selectedCategoryId,
+    selectedSection,
+  ]);
 
   const groupedMenuSections = useMemo(() => {
     const map = new Map<string, MenuItem[]>();
@@ -350,7 +398,32 @@ export default function StoreDetailScreen() {
     }
   };
 
-  const addItem = async (item: MenuItem, variant?: MenuVariant, notes?: string) => {
+  const openCustomizationSheet = (item: MenuItem) => {
+    setItemNotes('');
+    const firstVariant = item.variants.find((v) => v.isAvailable) ?? null;
+    setSelectedVariantId(firstVariant?.id ?? null);
+    const initialMods: Record<string, string[]> = {};
+    for (const group of item.modifierGroups ?? []) {
+      const defaults = group.options.filter((o) => o.isAvailable && o.isDefault).map((o) => o.id);
+      if (defaults.length > 0) {
+        initialMods[group.id] = group.selectionType === 'single' ? [defaults[0]!] : defaults;
+      } else if (group.selectionType === 'single' && group.isRequired) {
+        const firstOpt = group.options.find((o) => o.isAvailable);
+        initialMods[group.id] = firstOpt ? [firstOpt.id] : [];
+      } else {
+        initialMods[group.id] = [];
+      }
+    }
+    setSelectedModifierIdsByGroup(initialMods);
+    setSelectedItem(item);
+  };
+
+  const addItem = async (
+    item: MenuItem,
+    variant?: MenuVariant,
+    notes?: string,
+    selectedModifierOptionIds?: string[],
+  ) => {
     if (!storeId || !isStoreOpen) return;
     try {
       await addItemToCart({
@@ -358,12 +431,15 @@ export default function StoreDetailScreen() {
         storeName: data?.store.name,
         catalogItemId: item.id,
         variantId: variant?.id ?? null,
+        ...(selectedModifierOptionIds?.length ? { selectedModifierOptionIds } : {}),
         name: variant ? `${item.name} · ${variant.name}` : item.name,
         itemType: normalizeCartOrderType(item.itemType) ?? 'product',
         delta: 1,
         ...(notes ? { notes } : {}),
       });
       setSelectedItem(null);
+      setSelectedVariantId(null);
+      setSelectedModifierIdsByGroup({});
       setItemNotes('');
     } catch (err) {
       showToast({
@@ -374,7 +450,12 @@ export default function StoreDetailScreen() {
     }
   };
 
-  const requestAdd = (item: MenuItem, variant?: MenuVariant, notes?: string) => {
+  const requestAdd = (
+    item: MenuItem,
+    variant?: MenuVariant,
+    notes?: string,
+    selectedModifierOptionIds?: string[],
+  ) => {
     if (!storeId || !isStoreOpen) {
       showToast({ title: 'Store is currently closed', tone: 'warning' });
       return;
@@ -386,7 +467,7 @@ export default function StoreDetailScreen() {
         ? activeCartStoreId
         : null;
     if (!otherStoreId || storeCart) {
-      void addItem(item, variant, notes);
+      void addItem(item, variant, notes, selectedModifierOptionIds);
       return;
     }
     const otherName = cartsByStore[otherStoreId]?.storeName ?? '';
@@ -399,7 +480,7 @@ export default function StoreDetailScreen() {
           text: 'Keep both',
           onPress: () => {
             setActiveCartStore(storeId);
-            void addItem(item, variant, notes);
+            void addItem(item, variant, notes, selectedModifierOptionIds);
           },
         },
         {
@@ -407,7 +488,7 @@ export default function StoreDetailScreen() {
           style: 'destructive',
           onPress: () => {
             void clearStoreCart(otherStoreId)
-              .then(() => addItem(item, variant, notes))
+              .then(() => addItem(item, variant, notes, selectedModifierOptionIds))
               .catch((err) =>
                 showToast({
                   title: 'Unable to clear previous cart',
@@ -459,6 +540,11 @@ export default function StoreDetailScreen() {
             <Text className="flex-1 text-base font-bold text-foreground" numberOfLines={2}>
               {item.name}
             </Text>
+            {item.isFeatured ? (
+              <View className="rounded-full bg-warning/15 px-2 py-0.5">
+                <Text className="text-[10px] font-bold text-warning">Bestseller</Text>
+              </View>
+            ) : null}
           </View>
 
           {item.description ? (
@@ -485,9 +571,10 @@ export default function StoreDetailScreen() {
             ) : null}
           </View>
 
-          {item.variants.length > 0 ? (
+          {item.variants.length > 0 || (item.modifierGroups?.length ?? 0) > 0 ? (
             <Text className="text-[11px] font-medium text-muted">
-              {item.variants.length} options available
+              Customizable
+              {item.variants.length > 0 ? ` · ${item.variants.length} options` : ''}
             </Text>
           ) : null}
         </PressableFeedback>
@@ -507,7 +594,7 @@ export default function StoreDetailScreen() {
             <View className="rounded-full border border-danger/20 bg-danger/10 px-2.5 py-1">
               <Text className="text-[11px] font-semibold text-danger">Out of stock</Text>
             </View>
-          ) : totalQuantity > 0 && !item.variants.length ? (
+          ) : totalQuantity > 0 && !item.variants.length && !(item.modifierGroups?.length ?? 0) ? (
             <View
               className={`flex-row items-center gap-1 rounded-full border border-accent/25 bg-accent/10 p-1 ${
                 isStoreOpen ? '' : 'opacity-50'
@@ -557,16 +644,15 @@ export default function StoreDetailScreen() {
               isDisabled={!isStoreOpen}
               className="min-w-20 rounded-full"
               onPress={() => {
-                if (item.variants.length) {
-                  setItemNotes('');
-                  setSelectedItem(item);
+                if (item.variants.length || (item.modifierGroups?.length ?? 0) > 0) {
+                  openCustomizationSheet(item);
                 } else {
                   requestAdd(item);
                 }
               }}
             >
               <Button.Label>
-                {item.variants.length
+                {item.variants.length || (item.modifierGroups?.length ?? 0) > 0
                   ? totalQuantity > 0
                     ? `Options (${totalQuantity})`
                     : 'Options'
@@ -1095,10 +1181,25 @@ export default function StoreDetailScreen() {
                   • {data.store.distanceKm.toFixed(1)} km
                 </Text>
               ) : null}
+              {typeof data?.store.costForTwo === 'number' ? (
+                <Text className="text-xs font-medium text-muted">
+                  • ₹{data.store.costForTwo} for two
+                </Text>
+              ) : null}
+              {data?.store.isPureVeg ? (
+                <View className="rounded-full bg-success/15 px-2 py-0.5">
+                  <Text className="text-[10px] font-bold text-success">Pure Veg</Text>
+                </View>
+              ) : null}
               <Text className="text-xs font-medium text-muted">
                 • {isGroceryMode ? 'Grocery & Essentials' : 'Restaurant Menu'}
               </Text>
             </View>
+            {data?.store.cuisines?.length ? (
+              <Text className="text-xs text-muted" numberOfLines={1}>
+                {data.store.cuisines.join(' · ')}
+              </Text>
+            ) : null}
           </View>
 
           {data?.store && !isStoreOpen ? (
@@ -1312,6 +1413,25 @@ export default function StoreDetailScreen() {
                         Non-Veg
                       </Text>
                     </PressableFeedback>
+                    <PressableFeedback
+                      onPress={() => setBestsellersOnly((prev) => !prev)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: bestsellersOnly }}
+                      className={`flex-row items-center gap-1.5 rounded-full border px-3 py-1.5 ${
+                        bestsellersOnly
+                          ? 'border-warning bg-warning/10'
+                          : 'border-border bg-surface'
+                      }`}
+                    >
+                      <HugeiconsIcon icon={StarIcon} size={12} color={warning} />
+                      <Text
+                        className={`text-xs font-semibold ${
+                          bestsellersOnly ? 'text-warning' : 'text-foreground'
+                        }`}
+                      >
+                        Bestseller
+                      </Text>
+                    </PressableFeedback>
                   </View>
                 </ScrollView>
 
@@ -1366,6 +1486,14 @@ export default function StoreDetailScreen() {
               ))}
             </View>
           )}
+
+          {data?.store.fssaiLicenseNumber ? (
+            <View className="mt-2 rounded-2xl border border-border bg-surface px-4 py-3">
+              <Text className="text-[11px] font-semibold text-muted">
+                FSSAI Lic. No. {data.store.fssaiLicenseNumber}
+              </Text>
+            </View>
+          ) : null}
         </View>
       </ScrollView>
 
@@ -1384,10 +1512,171 @@ export default function StoreDetailScreen() {
         title={selectedItem?.name}
         onClose={() => {
           setSelectedItem(null);
+          setSelectedVariantId(null);
+          setSelectedModifierIdsByGroup({});
           setItemNotes('');
         }}
       >
         <View className="gap-3 pb-6">
+          {selectedItem &&
+          (selectedItem.isFeatured ||
+            selectedItem.isVegan ||
+            selectedItem.spiceLevel ||
+            selectedItem.preparationTimeMinutes ||
+            selectedItem.calories ||
+            (selectedItem.allergens?.length ?? 0) > 0) ? (
+            <View className="gap-1.5 rounded-2xl border border-border bg-surface p-3">
+              <View className="flex-row flex-wrap gap-1.5">
+                {selectedItem.isFeatured ? (
+                  <View className="rounded-full bg-warning/15 px-2.5 py-0.5">
+                    <Text className="text-[11px] font-bold text-warning">Bestseller</Text>
+                  </View>
+                ) : null}
+                {selectedItem.isVegan ? (
+                  <View className="rounded-full bg-success/15 px-2.5 py-0.5">
+                    <Text className="text-[11px] font-bold text-success">Vegan</Text>
+                  </View>
+                ) : null}
+                {selectedItem.spiceLevel ? (
+                  <View className="rounded-full bg-accent/10 px-2.5 py-0.5">
+                    <Text className="text-[11px] font-semibold text-accent">
+                      Spice: {selectedItem.spiceLevel}
+                    </Text>
+                  </View>
+                ) : null}
+                {selectedItem.preparationTimeMinutes ? (
+                  <View className="rounded-full bg-background px-2.5 py-0.5">
+                    <Text className="text-[11px] font-medium text-muted">
+                      Prep ~{selectedItem.preparationTimeMinutes}m
+                    </Text>
+                  </View>
+                ) : null}
+                {selectedItem.calories ? (
+                  <View className="rounded-full bg-background px-2.5 py-0.5">
+                    <Text className="text-[11px] font-medium text-muted">
+                      {selectedItem.calories} kcal
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+              {selectedItem.allergens && selectedItem.allergens.length > 0 ? (
+                <Text className="text-[11px] text-muted">
+                  Allergens: {selectedItem.allergens.join(', ')}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+
+          {selectedItem?.variants.some((v) => v.isAvailable) ? (
+            <View className="gap-2">
+              <Text className="text-xs font-bold text-foreground uppercase">
+                Choose Size / Base
+              </Text>
+              {selectedItem.variants
+                .filter((variant) => variant.isAvailable)
+                .map((variant) => {
+                  const active = selectedVariantId === variant.id;
+                  return (
+                    <PressableFeedback
+                      key={variant.id}
+                      isDisabled={!isStoreOpen}
+                      onPress={() => setSelectedVariantId(variant.id)}
+                      className={`flex-row items-center justify-between rounded-2xl border p-3.5 ${
+                        active ? 'border-accent bg-accent/10' : 'border-border bg-surface'
+                      }`}
+                    >
+                      <View className="flex-1 pr-3">
+                        <Text className="text-sm font-bold text-foreground">{variant.name}</Text>
+                        {Object.keys(variant.attributes).length > 0 ? (
+                          <Text className="mt-0.5 text-xs text-muted">
+                            {Object.entries(variant.attributes)
+                              .map(([key, value]) => `${key}: ${value}`)
+                              .join(' · ')}
+                          </Text>
+                        ) : null}
+                      </View>
+                      <Text className="text-sm font-extrabold text-accent">
+                        {formatPaiseAsInr(parseDecimalStringToPaise(variant.price))}
+                      </Text>
+                    </PressableFeedback>
+                  );
+                })}
+            </View>
+          ) : null}
+
+          {(selectedItem?.modifierGroups ?? []).map((group) => {
+            const selectedIds = selectedModifierIdsByGroup[group.id] ?? [];
+            const isSingle = group.selectionType === 'single';
+            return (
+              <View key={group.id} className="gap-2">
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-xs font-bold text-foreground uppercase">{group.name}</Text>
+                  <Text className="text-[11px] font-semibold text-muted">
+                    {group.isRequired
+                      ? `Required${isSingle ? '' : ` (${Math.max(1, group.minSelect)}–${group.maxSelect})`}`
+                      : `Optional (up to ${group.maxSelect})`}
+                  </Text>
+                </View>
+                {group.options
+                  .filter((opt) => opt.isAvailable)
+                  .map((opt) => {
+                    const checked = selectedIds.includes(opt.id);
+                    const deltaPaise = parseDecimalStringToPaise(opt.priceDelta);
+                    return (
+                      <PressableFeedback
+                        key={opt.id}
+                        isDisabled={!isStoreOpen}
+                        onPress={() => {
+                          setSelectedModifierIdsByGroup((prev) => {
+                            const current = prev[group.id] ?? [];
+                            if (isSingle) {
+                              return Object.assign({}, prev, { [group.id]: [opt.id] });
+                            }
+                            if (current.includes(opt.id)) {
+                              return Object.assign({}, prev, {
+                                [group.id]: current.filter((id) => id !== opt.id),
+                              });
+                            }
+                            if (current.length >= group.maxSelect) {
+                              showToast({
+                                title: `Max ${group.maxSelect} option(s) for ${group.name}`,
+                                tone: 'warning',
+                              });
+                              return prev;
+                            }
+                            return Object.assign({}, prev, {
+                              [group.id]: [...current, opt.id],
+                            });
+                          });
+                        }}
+                        className={`flex-row items-center justify-between rounded-2xl border p-3.5 ${
+                          checked ? 'border-accent bg-accent/10' : 'border-border bg-surface'
+                        }`}
+                      >
+                        <View className="flex-row items-center gap-2.5">
+                          <View
+                            className={`h-4 w-4 items-center justify-center rounded border ${
+                              opt.isVegetarian ? 'border-success' : 'border-danger'
+                            }`}
+                          >
+                            <View
+                              className={`h-2 w-2 rounded-full ${
+                                opt.isVegetarian ? 'bg-success' : 'bg-danger'
+                              }`}
+                            />
+                          </View>
+                          <Text className="text-sm font-semibold text-foreground">{opt.name}</Text>
+                        </View>
+                        <Text className="text-xs font-bold text-accent">
+                          {deltaPaise > 0 ? `+${formatPaiseAsInr(deltaPaise)}` : 'Free'}
+                        </Text>
+                      </PressableFeedback>
+                    );
+                  })}
+              </View>
+            );
+          })}
+
           <View className="gap-1.5">
             <Text className="text-xs font-semibold text-muted">
               Special Instructions / Cooking Note (optional)
@@ -1404,36 +1693,62 @@ export default function StoreDetailScreen() {
             />
           </View>
 
-          {selectedItem?.variants
-            .filter((variant) => variant.isAvailable)
-            .map((variant) => (
-              <PressableFeedback
-                key={variant.id}
-                isDisabled={!isStoreOpen}
-                onPress={() =>
-                  requestAdd(selectedItem, variant, itemNotes.trim() ? itemNotes.trim() : undefined)
+          {selectedItem ? (
+            <Button
+              isDisabled={!isStoreOpen}
+              className="rounded-full"
+              onPress={() => {
+                const chosenVariant = selectedVariantId
+                  ? selectedItem.variants.find((v) => v.id === selectedVariantId)
+                  : undefined;
+                if (selectedItem.variants.some((v) => v.isAvailable) && !chosenVariant) {
+                  showToast({ title: 'Please choose an option', tone: 'warning' });
+                  return;
                 }
-                className={`flex-row items-center justify-between rounded-2xl border border-border bg-surface p-4 active:opacity-85 ${
-                  isStoreOpen ? '' : 'opacity-50'
-                }`}
-              >
-                <View className="flex-1 pr-3">
-                  <Text className="text-sm font-bold text-foreground">{variant.name}</Text>
-                  {Object.keys(variant.attributes).length > 0 ? (
-                    <Text className="mt-0.5 text-xs text-muted">
-                      {Object.entries(variant.attributes)
-                        .map(([key, value]) => `${key}: ${value}`)
-                        .join(' · ')}
-                    </Text>
-                  ) : null}
-                </View>
-                <Text className="text-sm font-extrabold text-accent">
-                  {formatPaiseAsInr(parseDecimalStringToPaise(variant.price))}
-                </Text>
-              </PressableFeedback>
-            ))}
-          {!selectedItem?.variants.some((variant) => variant.isAvailable) ? (
-            <Text className="text-sm text-muted">No options are currently available.</Text>
+                const allOptionIds: string[] = [];
+                for (const group of selectedItem.modifierGroups ?? []) {
+                  const chosen = selectedModifierIdsByGroup[group.id] ?? [];
+                  const effectiveMin = group.isRequired
+                    ? Math.max(1, group.minSelect)
+                    : group.minSelect;
+                  if (chosen.length < effectiveMin) {
+                    showToast({
+                      title: `Select at least ${effectiveMin} for ${group.name}`,
+                      tone: 'warning',
+                    });
+                    return;
+                  }
+                  allOptionIds.push(...chosen);
+                }
+                requestAdd(
+                  selectedItem,
+                  chosenVariant,
+                  itemNotes.trim() ? itemNotes.trim() : undefined,
+                  allOptionIds,
+                );
+              }}
+            >
+              <Button.Label>
+                {(() => {
+                  const chosenVariant = selectedVariantId
+                    ? selectedItem.variants.find((v) => v.id === selectedVariantId)
+                    : undefined;
+                  const basePaise = parseDecimalStringToPaise(
+                    chosenVariant?.price ?? selectedItem.basePrice,
+                  );
+                  let modPaise = 0;
+                  for (const group of selectedItem.modifierGroups ?? []) {
+                    const chosen = selectedModifierIdsByGroup[group.id] ?? [];
+                    for (const opt of group.options) {
+                      if (chosen.includes(opt.id)) {
+                        modPaise += parseDecimalStringToPaise(opt.priceDelta);
+                      }
+                    }
+                  }
+                  return `Add to Cart · ${formatPaiseAsInr(basePaise + modPaise)}`;
+                })()}
+              </Button.Label>
+            </Button>
           ) : null}
         </View>
       </BottomSheet>

@@ -15,6 +15,14 @@ import { catalogItems, offers, productVariants } from '../catalog/index.js';
 import { merchantAccounts, stores } from '../merchants/index.js';
 import { customerAddresses, customerProfiles } from '../users/index.js';
 
+export interface SelectedModifierSnapshot {
+  groupId: string;
+  groupName: string;
+  optionId: string;
+  optionName: string;
+  priceDelta: string;
+}
+
 export const shoppingCarts = pgTable(
   'shopping_carts',
   {
@@ -49,6 +57,10 @@ export const cartItems = pgTable(
     }),
     quantity: integer('quantity').notNull().default(1),
     unitPrice: decimal('unit_price', { precision: 12, scale: 2 }).notNull(),
+    selectedModifiers: jsonb('selected_modifiers')
+      .$type<SelectedModifierSnapshot[]>()
+      .notNull()
+      .default([]),
     notes: text('notes'),
     version: integer('version').notNull().default(1),
     createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -175,6 +187,10 @@ export const orderItems = pgTable(
     quantity: integer('quantity').notNull(),
     unitPrice: decimal('unit_price', { precision: 12, scale: 2 }).notNull(),
     lineTotal: decimal('line_total', { precision: 12, scale: 2 }).notNull(),
+    selectedModifiers: jsonb('selected_modifiers')
+      .$type<SelectedModifierSnapshot[]>()
+      .notNull()
+      .default([]),
   },
   (t) => [index('order_items_order_idx').on(t.orderId)],
 );

@@ -5,6 +5,7 @@ export const addToCartSchema = z.object({
   storeId: z.string().uuid(),
   catalogItemId: z.string().uuid(),
   variantId: z.string().uuid().optional(),
+  selectedModifierOptionIds: z.array(z.string().uuid()).max(30).optional(),
   quantity: z.number().int().min(1).max(50),
   notes: z.string().trim().max(300).optional(),
 });
