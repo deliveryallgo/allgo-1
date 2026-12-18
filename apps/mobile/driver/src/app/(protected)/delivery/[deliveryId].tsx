@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Linking, Platform, RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Image,
+  Linking,
+  Platform,
+  RefreshControl,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { Button, Card, PressableFeedback } from 'heroui-native';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -28,6 +37,14 @@ interface DeliveryJobDetail {
   dropoffAddress?: string | null;
   customerPhone?: string | null;
   merchantPhone?: string | null;
+  orderNumber?: string | null;
+  paymentMethod?: string | null;
+  codCollectAmount?: number | null;
+  deliveryTip?: string | number | null;
+  cutleryRequested?: boolean;
+  deliveryInstructions?: string[];
+  recipientName?: string | null;
+  recipientPhone?: string | null;
 }
 
 interface DeliveryStopItem {
@@ -81,7 +98,9 @@ export default function DeliveryDetailScreen() {
     }
     try {
       setLoadError(null);
-      const activeJobs = await mobileDriverApi.request<DeliveryJobDetail[]>('/partners/deliveries/active');
+      const activeJobs = await mobileDriverApi.request<DeliveryJobDetail[]>(
+        '/partners/deliveries/active',
+      );
       const found = activeJobs.find((j) => j.id === deliveryId) ?? null;
       if (!found) {
         setJob(null);
@@ -152,7 +171,9 @@ export default function DeliveryDetailScreen() {
     if (!permission.granted) {
       showToast({
         title: 'Permission required',
-        description: useCamera ? 'Allow camera access for proof of delivery.' : 'Allow photo library access.',
+        description: useCamera
+          ? 'Allow camera access for proof of delivery.'
+          : 'Allow photo library access.',
         tone: 'warning',
       });
       return;
@@ -160,7 +181,11 @@ export default function DeliveryDetailScreen() {
 
     const result = useCamera
       ? await ImagePicker.launchCameraAsync({ allowsEditing: true, quality: 0.85 })
-      : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, quality: 0.85 });
+      : await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'],
+          allowsEditing: true,
+          quality: 0.85,
+        });
 
     if (result.canceled || !result.assets?.[0]) return;
 
@@ -174,7 +199,8 @@ export default function DeliveryDetailScreen() {
     setUploadingPod(true);
 
     try {
-      const apiBase = process.env['EXPO_PUBLIC_API_URL'] || (__DEV__ ? 'http://localhost:3000' : '');
+      const apiBase =
+        process.env['EXPO_PUBLIC_API_URL'] || (__DEV__ ? 'http://localhost:3000' : '');
       const formData = new FormData();
       formData.append('deliveryId', deliveryId);
       formData.append('file', {
@@ -338,6 +364,68 @@ export default function DeliveryDetailScreen() {
         Status: {(job?.status ?? 'assigned').replace(/_/g, ' ').toUpperCase()}
       </Text>
 
+      {job?.orderNumber ||
+      (job?.codCollectAmount ?? 0) > 0 ||
+      Number(job?.deliveryTip ?? 0) > 0 ||
+      job?.cutleryRequested === false ||
+      (job?.deliveryInstructions?.length ?? 0) > 0 ||
+      job?.recipientName ? (
+        <Card className="gap-2 rounded-2xl border border-border bg-surface p-3.5">
+          <View className="flex-row flex-wrap items-center justify-between gap-2">
+            <Text className="text-xs font-bold tracking-wide text-muted uppercase">
+              {job.orderNumber ? `Order #${job.orderNumber} Details` : 'Delivery Details'}
+            </Text>
+            {(job.codCollectAmount ?? 0) > 0 ? (
+              <View className="rounded-full bg-warning/15 px-2.5 py-1">
+                <Text className="text-xs font-extrabold text-warning">
+                  Collect ₹{Number(job.codCollectAmount).toFixed(2)} Cash (COD)
+                </Text>
+              </View>
+            ) : null}
+          </View>
+          {Number(job.deliveryTip ?? 0) > 0 ? (
+            <View className="self-start rounded-full bg-success/15 px-2.5 py-1">
+              <Text className="text-xs font-bold text-success">
+                Includes ₹{Number(job.deliveryTip).toFixed(2)} Customer Tip
+              </Text>
+            </View>
+          ) : null}
+          {job.cutleryRequested === false ? (
+            <Text className="text-xs font-semibold text-foreground">
+              Eco note: Customer opted out of cutlery
+            </Text>
+          ) : null}
+          {job.deliveryInstructions && job.deliveryInstructions.length > 0 ? (
+            <View className="flex-row flex-wrap gap-1.5">
+              {job.deliveryInstructions.map((pref) => (
+                <View
+                  key={pref}
+                  className="rounded-full border border-border bg-background px-2.5 py-1"
+                >
+                  <Text className="text-xs font-medium text-foreground">{pref}</Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+          {job.recipientName ? (
+            <View className="flex-row items-center justify-between gap-2 pt-1">
+              <Text className="text-xs text-foreground">
+                Recipient: {job.recipientName}
+                {job.recipientPhone ? ` (${job.recipientPhone})` : ''}
+              </Text>
+              {job.recipientPhone ? (
+                <PressableFeedback
+                  onPress={() => callPhone(job.recipientPhone!, 'customer')}
+                  className="rounded-full border border-border bg-background px-2.5 py-1"
+                >
+                  <Text className="text-xs font-semibold text-accent">Call Recipient</Text>
+                </PressableFeedback>
+              ) : null}
+            </View>
+          ) : null}
+        </Card>
+      ) : null}
+
       {stops.length > 0 ? (
         <BundleDeliveryCard
           title="Multi-Stop Bundle Pickups"
@@ -351,7 +439,9 @@ export default function DeliveryDetailScreen() {
           }))}
           dropoffAddress={job?.dropoffAddress ?? 'Customer Dropoff'}
           primaryActionLabel={
-            nextStop ? `Confirm Pickup: ${nextStop.storeName ?? `Stop #${nextStop.stopSequence}`}` : undefined
+            nextStop
+              ? `Confirm Pickup: ${nextStop.storeName ?? `Stop #${nextStop.stopSequence}`}`
+              : undefined
           }
           isSubmitting={submitting}
           onPrimaryAction={
@@ -605,48 +695,48 @@ export default function DeliveryDetailScreen() {
               </PressableFeedback>
             </View>
           </View>
-        <ProofOfDeliveryForm
-          isSubmitting={submitting || uploadingPod}
-          onSubmit={async (values) => {
-            if (!deliveryId) return;
-            setSubmitting(true);
-            try {
-              const res = await executeOrQueueMutation({
-                entityType: 'delivery',
-                entityId: deliveryId,
-                actionLabel: 'Complete Delivery',
-                path: `/partners/deliveries/${deliveryId}/complete`,
-                method: 'POST',
-                body: {
-                  ...values,
-                  photoUrl: podPhotoUrl ?? (values as { photoUrl?: string }).photoUrl,
-                },
-              });
-              if (res.queued) {
-                showToast({
-                  title: 'Delivery saved offline',
-                  description: 'Completion queued in SQLite outbox and will sync on reconnect.',
-                  tone: 'warning',
+          <ProofOfDeliveryForm
+            isSubmitting={submitting || uploadingPod}
+            onSubmit={async (values) => {
+              if (!deliveryId) return;
+              setSubmitting(true);
+              try {
+                const res = await executeOrQueueMutation({
+                  entityType: 'delivery',
+                  entityId: deliveryId,
+                  actionLabel: 'Complete Delivery',
+                  path: `/partners/deliveries/${deliveryId}/complete`,
+                  method: 'POST',
+                  body: {
+                    ...values,
+                    photoUrl: podPhotoUrl ?? (values as { photoUrl?: string }).photoUrl,
+                  },
                 });
-              } else {
+                if (res.queued) {
+                  showToast({
+                    title: 'Delivery saved offline',
+                    description: 'Completion queued in SQLite outbox and will sync on reconnect.',
+                    tone: 'warning',
+                  });
+                } else {
+                  showToast({
+                    title: 'Delivery completed',
+                    description: '3-minute ride handoff window is now active for this customer.',
+                    tone: 'success',
+                  });
+                  router.replace('/rides');
+                }
+              } catch (err) {
                 showToast({
-                  title: 'Delivery completed',
-                  description: '3-minute ride handoff window is now active for this customer.',
-                  tone: 'success',
+                  title: 'Completion failed',
+                  description: err instanceof Error ? err.message : 'Unable to complete delivery',
+                  tone: 'danger',
                 });
-                router.replace('/rides');
+              } finally {
+                setSubmitting(false);
               }
-            } catch (err) {
-              showToast({
-                title: 'Completion failed',
-                description: err instanceof Error ? err.message : 'Unable to complete delivery',
-                tone: 'danger',
-              });
-            } finally {
-              setSubmitting(false);
-            }
-          }}
-        />
+            }}
+          />
         </View>
       ) : null}
     </ScrollView>

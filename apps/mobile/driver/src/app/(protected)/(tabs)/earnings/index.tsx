@@ -2,7 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Button, Card } from 'heroui-native';
-import { AppEmptyState, EarningsList, PayoutCard, SegmentedControl, useToast } from '@org/ui-mobile';
+import {
+  AppEmptyState,
+  EarningsList,
+  PayoutCard,
+  SegmentedControl,
+  useToast,
+} from '@org/ui-mobile';
 import { mobileDriverApi } from '../../../../lib/auth';
 
 interface PartnerEarningSummary {
@@ -39,6 +45,14 @@ interface EarningsSummary {
   items?: PartnerEarningSummary[];
 }
 
+interface CodLedgerSummary {
+  floatingCashAmount: number;
+  floatingCashLimit: number;
+  limitExceeded: boolean;
+  deliveredCodOrdersCount: number;
+  currency: string;
+}
+
 type EarningsTab = 'summary' | 'ledger' | 'payouts';
 
 export default function DriverEarningsScreen() {
@@ -48,6 +62,7 @@ export default function DriverEarningsScreen() {
   const [ledgerItems, setLedgerItems] = useState<PartnerEarningSummary[]>([]);
   const [payouts, setPayouts] = useState<PartnerPayoutRow[]>([]);
   const [ratings, setRatings] = useState<PartnerRatingRow[]>([]);
+  const [codLedger, setCodLedger] = useState<CodLedgerSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -55,16 +70,20 @@ export default function DriverEarningsScreen() {
   const loadData = useCallback(async () => {
     try {
       setLoadError(null);
-      const [summary, ledger, payoutList, ratingList] = await Promise.all([
+      const [summary, ledger, payoutList, ratingList, codLedgerData] = await Promise.all([
         mobileDriverApi.request<EarningsSummary>('/partners/earnings/summary'),
         mobileDriverApi.request<PartnerEarningSummary[]>('/partners/earnings').catch(() => []),
         mobileDriverApi.request<PartnerPayoutRow[]>('/partners/payouts').catch(() => []),
         mobileDriverApi.request<PartnerRatingRow[]>('/partners/ratings').catch(() => []),
+        mobileDriverApi
+          .request<CodLedgerSummary | null>('/partners/me/cod-ledger')
+          .catch(() => null),
       ]);
       setEarnings(summary);
       setLedgerItems(Array.isArray(ledger) ? ledger : []);
       setPayouts(Array.isArray(payoutList) ? payoutList : []);
       setRatings(Array.isArray(ratingList) ? ratingList : []);
+      setCodLedger(codLedgerData);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to fetch earnings';
       setLoadError(message);
@@ -185,11 +204,37 @@ export default function DriverEarningsScreen() {
           />
 
           <View className="gap-2">
+            {codLedger ? (
+              <Card
+                className={`mb-2 gap-1.5 rounded-2xl border p-3.5 ${
+                  codLedger.limitExceeded
+                    ? 'border-danger/40 bg-danger/10'
+                    : 'border-border bg-surface'
+                }`}
+              >
+                <View className="flex-row items-center justify-between gap-2">
+                  <Text className="text-sm font-bold text-foreground">COD Cash-in-Hand</Text>
+                  {codLedger.limitExceeded ? (
+                    <Text className="text-xs font-extrabold text-danger">Limit Reached</Text>
+                  ) : null}
+                </View>
+                <Text className="text-base font-extrabold text-foreground tabular-nums">
+                  ₹{codLedger.floatingCashAmount.toFixed(2)} / ₹{codLedger.floatingCashLimit}
+                </Text>
+                <Text className="text-xs text-muted">
+                  {codLedger.deliveredCodOrdersCount} delivered COD order(s) recorded
+                </Text>
+              </Card>
+            ) : null}
+
             <View className="flex-row items-center justify-between">
               <Text className="text-base font-semibold text-foreground">Customer Ratings</Text>
               {ratings.length > 0 ? (
                 <Text className="text-xs font-bold text-accent">
-                  {(ratings.reduce((sum, r) => sum + Number(r.rating || 0), 0) / ratings.length).toFixed(1)} ★ ({ratings.length})
+                  {(
+                    ratings.reduce((sum, r) => sum + Number(r.rating || 0), 0) / ratings.length
+                  ).toFixed(1)}{' '}
+                  ★ ({ratings.length})
                 </Text>
               ) : null}
             </View>
@@ -225,7 +270,7 @@ export default function DriverEarningsScreen() {
                   <Text className="text-sm font-semibold text-foreground">
                     {p.currency} {p.amount}
                   </Text>
-                  <Text className="text-xs font-medium capitalize text-muted">{p.status}</Text>
+                  <Text className="text-xs font-medium text-muted capitalize">{p.status}</Text>
                 </View>
               </Card>
             ))}

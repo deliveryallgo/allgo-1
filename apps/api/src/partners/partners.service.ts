@@ -29,6 +29,7 @@ import {
   desc,
   eq,
   getDb,
+  inArray,
   mobilityPartnerProfiles,
   ne,
   orderBundles,
@@ -711,13 +712,54 @@ export class PartnersService {
       .where(eq(deliveryJobs.partnerId, identity.mobilityPartner.id))
       .orderBy(desc(deliveryJobs.createdAt))
       .limit(20);
-    return rows.filter(
+    const activeJobs = rows.filter(
       (j) =>
         j.status === DELIVERY_JOB_STATUSES.ACCEPTED ||
         j.status === DELIVERY_JOB_STATUSES.ARRIVED_AT_MERCHANT ||
         j.status === DELIVERY_JOB_STATUSES.PICKED_UP ||
         j.status === DELIVERY_JOB_STATUSES.ARRIVED_AT_CUSTOMER,
     );
+    const orderIds = Array.from(
+      new Set(activeJobs.map((j) => j.orderId).filter((id): id is string => Boolean(id))),
+    );
+    if (orderIds.length === 0) {
+      return activeJobs;
+    }
+
+    const linkedOrders = await db
+      .select({
+        id: orders.id,
+        orderNumber: orders.orderNumber,
+        paymentMethod: orders.paymentMethod,
+        totalAmount: orders.totalAmount,
+        deliveryTip: orders.deliveryTip,
+        cutleryRequested: orders.cutleryRequested,
+        deliveryInstructions: orders.deliveryInstructions,
+        recipientName: orders.recipientName,
+        recipientPhone: orders.recipientPhone,
+      })
+      .from(orders)
+      .where(inArray(orders.id, orderIds));
+
+    const orderById = new Map(linkedOrders.map((o) => [o.id, o]));
+    return activeJobs.map((job) => {
+      const linked = job.orderId ? orderById.get(job.orderId) : undefined;
+      if (!linked) return job;
+      const codCollectAmount =
+        linked.paymentMethod === 'cod' ? Number.parseFloat(linked.totalAmount) || 0 : 0;
+      return Object.assign({}, job, {
+        orderNumber: linked.orderNumber,
+        paymentMethod: linked.paymentMethod,
+        codCollectAmount,
+        deliveryTip: linked.deliveryTip,
+        cutleryRequested: linked.cutleryRequested,
+        deliveryInstructions: Array.isArray(linked.deliveryInstructions)
+          ? linked.deliveryInstructions
+          : [],
+        recipientName: linked.recipientName,
+        recipientPhone: linked.recipientPhone,
+      });
+    });
   }
 
   async listAvailableDeliveries(identity: AuthenticatedIdentity) {
@@ -1805,5 +1847,61 @@ export class PartnersService {
       feedback: row.feedback,
       createdAt: row.createdAt.toISOString(),
     }));
+  }
+
+  async getCodLedger(identity: AuthenticatedIdentity) {
+    const COD_FLOATING_CASH_LIMIT_INR = 5000;
+    if (!identity.mobilityPartner) {
+      return {
+        floatingCashAmount: 0,
+        floatingCashLimit: COD_FLOATING_CASH_LIMIT_INR,
+        limitExceeded: false,
+        deliveredCodOrdersCount: 0,
+        recentCodOrders: [],
+        currency: 'INR',
+      };
+    }
+
+    const db = getDb();
+    const rows = await db
+      .select({
+        orderId: orders.id,
+        orderNumber: orders.orderNumber,
+        totalAmount: orders.totalAmount,
+        deliveredAt: deliveryJobs.deliveredAt,
+      })
+      .from(deliveryJobs)
+      .innerJoin(orders, eq(deliveryJobs.orderId, orders.id))
+      .where(
+        and(
+          eq(deliveryJobs.partnerId, identity.mobilityPartner.id),
+          eq(deliveryJobs.status, DELIVERY_JOB_STATUSES.DELIVERED),
+          eq(orders.paymentMethod, 'cod'),
+        ),
+      )
+      .orderBy(desc(deliveryJobs.deliveredAt))
+      .limit(50);
+
+    const floatingCashAmount =
+      Math.round(
+        rows.reduce((sum, row) => sum + (Number.parseFloat(row.totalAmount) || 0), 0) * 100,
+      ) / 100;
+
+    return {
+      floatingCashAmount,
+      floatingCashLimit: COD_FLOATING_CASH_LIMIT_INR,
+      limitExceeded: floatingCashAmount >= COD_FLOATING_CASH_LIMIT_INR,
+      deliveredCodOrdersCount: rows.length,
+      recentCodOrders: rows.map((row) => ({
+        orderId: row.orderId,
+        orderNumber: row.orderNumber,
+        totalAmount: Number.parseFloat(row.totalAmount) || 0,
+        deliveredAt:
+          row.deliveredAt instanceof Date
+            ? row.deliveredAt.toISOString()
+            : (row.deliveredAt ?? null),
+      })),
+      currency: 'INR',
+    };
   }
 }

@@ -213,4 +213,9 @@ export class PartnersController {
   ): Promise<PartnerRatingSummary[]> {
     return this.service.listRatings(identity);
   }
+
+  @Get('me/cod-ledger')
+  async getCodLedger(@CurrentIdentity() identity: AuthenticatedIdentity) {
+    return this.service.getCodLedger(identity);
+  }
 }
