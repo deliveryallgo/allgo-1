@@ -26,6 +26,7 @@ import {
   deliveryJobs,
   deliveryStops,
   desc,
+  dishRatings,
   eq,
   getDb,
   gte,
@@ -56,6 +57,8 @@ import {
   sql,
   storeLocations,
   stores,
+  supportMessages,
+  supportTickets,
   user,
   type SelectedModifierSnapshot,
 } from '@org/database';
@@ -81,6 +84,7 @@ import {
   createRefundSchema,
   createReviewSchema,
   quoteBundleOrderSchema,
+  reportOrderIssueSchema,
   updateCartItemSchema,
 } from '@org/validation';
 import { z } from 'zod';
@@ -3955,6 +3959,9 @@ export class OrdersService {
             storeId: order.storeId,
             orderId: order.id,
             rating: body.rating,
+            packagingRating: body.packagingRating ?? null,
+            deliveryRating: body.deliveryRating ?? null,
+            feedbackTags: body.feedbackTags ?? [],
             comment: body.comment ?? null,
           })
           .returning();
@@ -3977,6 +3984,41 @@ export class OrdersService {
             .where(eq(stores.id, order.storeId));
         }
 
+        if (body.itemRatings && body.itemRatings.length > 0) {
+          const itemRatingRows = body.itemRatings.map((itemRating) => ({
+            orderId: order.id,
+            catalogItemId: itemRating.catalogItemId,
+            customerId: order.customerId,
+            rating: itemRating.rating,
+          }));
+          await tx.insert(dishRatings).values(itemRatingRows).onConflictDoNothing();
+
+          const ratedItemIds = Array.from(
+            new Set(body.itemRatings.map((itemRating) => itemRating.catalogItemId)),
+          );
+          for (const catalogItemId of ratedItemIds) {
+            // oxlint-disable-next-line eslint/no-await-in-loop
+            const [itemAgg] = await tx
+              .select({
+                avgRating: sql<number>`coalesce(avg(${dishRatings.rating}), 0)::float`,
+                totalCount: sql<number>`count(*)::int`,
+              })
+              .from(dishRatings)
+              .where(eq(dishRatings.catalogItemId, catalogItemId));
+
+            if (itemAgg) {
+              // oxlint-disable-next-line eslint/no-await-in-loop
+              await tx
+                .update(catalogItems)
+                .set({
+                  ratingAverage: Math.round(itemAgg.avgRating * 100) / 100,
+                  ratingCount: itemAgg.totalCount,
+                })
+                .where(eq(catalogItems.id, catalogItemId));
+            }
+          }
+        }
+
         return [inserted];
       });
 
@@ -3987,5 +4029,146 @@ export class OrdersService {
       }
       throw err;
     }
+  }
+
+  async getOrderInvoice(identity: AuthenticatedIdentity, orderId: string) {
+    const db = getDb();
+    const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+    if (!order) {
+      throw new NotFoundException('Order not found');
+    }
+
+    const isCustomerOwner = identity.customerProfile?.id === order.customerId;
+    if (!isCustomerOwner) {
+      assertMerchantAccess(identity, order.merchantAccountId, 'orders:read', {
+        storeId: order.storeId,
+      });
+    }
+
+    const [[store], items] = await Promise.all([
+      db
+        .select({
+          id: stores.id,
+          name: stores.name,
+          fssaiLicenseNumber: stores.fssaiLicenseNumber,
+        })
+        .from(stores)
+        .where(eq(stores.id, order.storeId))
+        .limit(1),
+      db.select().from(orderItems).where(eq(orderItems.orderId, order.id)),
+    ]);
+
+    const tax = Number.parseFloat(order.taxAmount) || 0;
+    const cgstAmount = roundMoney(tax / 2);
+    const sgstAmount = roundMoney(tax - cgstAmount);
+
+    return {
+      invoiceNumber: `INV-${order.orderNumber}`,
+      issuedAt:
+        order.createdAt instanceof Date ? order.createdAt.toISOString() : String(order.createdAt),
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      orderType: order.orderType,
+      paymentMethod: order.paymentMethod,
+      paymentStatus: order.paymentStatus,
+      currency: order.currency,
+      store: {
+        id: order.storeId,
+        name: store?.name ?? order.storeNameSnapshot,
+        fssaiLicenseNumber: store?.fssaiLicenseNumber ?? null,
+      },
+      deliveryAddress: order.deliveryAddressSnapshot,
+      items: items.map((item) => ({
+        id: item.id,
+        name: item.itemNameSnapshot,
+        variantName: item.variantNameSnapshot ?? null,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        lineTotal: item.lineTotal,
+        selectedModifiers: item.selectedModifiers ?? [],
+      })),
+      taxBreakdown: {
+        cgstRatePercent: 2.5,
+        cgstAmount,
+        sgstRatePercent: 2.5,
+        sgstAmount,
+        totalTaxAmount: roundMoney(tax),
+      },
+      subtotal: Number.parseFloat(order.subtotal) || 0,
+      packagingFee: Number.parseFloat(order.packagingFee ?? '0') || 0,
+      deliveryFee: Number.parseFloat(order.deliveryFee) || 0,
+      platformFee: Number.parseFloat(order.platformFee ?? '0') || 0,
+      deliveryTip: Number.parseFloat(order.deliveryTip ?? '0') || 0,
+      discountAmount: Number.parseFloat(order.discountAmount ?? '0') || 0,
+      totalAmount: Number.parseFloat(order.totalAmount) || 0,
+    };
+  }
+
+  async reportOrderIssue(
+    identity: AuthenticatedIdentity,
+    orderId: string,
+    body: z.infer<typeof reportOrderIssueSchema>,
+  ) {
+    const db = getDb();
+    const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+    if (!order) {
+      throw new NotFoundException('Order not found');
+    }
+
+    assertCustomerOwnership(identity, order.customerId);
+
+    const items = await db.select().from(orderItems).where(eq(orderItems.orderId, order.id));
+    const affectedIds = new Set(body.affectedItemIds ?? []);
+    const affectedItemNames =
+      affectedIds.size > 0
+        ? items
+            .filter(
+              (item) =>
+                affectedIds.has(item.id) ||
+                (item.catalogItemId ? affectedIds.has(item.catalogItemId) : false),
+            )
+            .map((item) => `${item.quantity}x ${item.itemNameSnapshot}`)
+        : [];
+
+    const issueLabels: Record<z.infer<typeof reportOrderIssueSchema>['issueType'], string> = {
+      missing_item: 'Missing Item',
+      wrong_item: 'Wrong Item Delivered',
+      damaged_packaging: 'Damaged / Spilled Packaging',
+      quality_issue: 'Food Quality Issue',
+      late_delivery: 'Late Delivery',
+    };
+
+    const subject = `Order #${order.orderNumber}: ${issueLabels[body.issueType]}`;
+    const bodyParts = [
+      `Issue type: ${issueLabels[body.issueType]}`,
+      ...(affectedItemNames.length > 0 ? [`Affected items: ${affectedItemNames.join(', ')}`] : []),
+      `Details: ${body.description}`,
+      ...(body.photoUrl ? [`Evidence photo: ${body.photoUrl}`] : []),
+    ];
+
+    return db.transaction(async (tx) => {
+      const [ticket] = await tx
+        .insert(supportTickets)
+        .values({
+          userId: identity.userId,
+          subject,
+          category: 'order_issue',
+          orderId: order.id,
+          status: 'open',
+        })
+        .returning();
+
+      const [message] = await tx
+        .insert(supportMessages)
+        .values({
+          ticketId: ticket.id,
+          senderId: identity.userId,
+          senderRole: 'customer',
+          body: bodyParts.join('\n'),
+        })
+        .returning();
+
+      return { ticket, message };
+    });
   }
 }

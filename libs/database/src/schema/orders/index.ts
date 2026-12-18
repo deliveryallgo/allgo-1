@@ -316,11 +316,58 @@ export const customerReviews = pgTable(
     storeId: uuid('store_id').references(() => stores.id, { onDelete: 'cascade' }),
     orderId: uuid('order_id').references(() => orders.id, { onDelete: 'set null' }),
     rating: integer('rating').notNull(), // 1-5
+    packagingRating: integer('packaging_rating'),
+    deliveryRating: integer('delivery_rating'),
+    feedbackTags: jsonb('feedback_tags').$type<string[]>().notNull().default([]),
     comment: text('comment'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => [
     index('customer_reviews_store_idx').on(t.storeId),
     uniqueIndex('customer_reviews_order_uidx').on(t.orderId),
+  ],
+);
+
+export const dishRatings = pgTable(
+  'dish_ratings',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'cascade' }),
+    catalogItemId: uuid('catalog_item_id')
+      .notNull()
+      .references(() => catalogItems.id, { onDelete: 'cascade' }),
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customerProfiles.id, { onDelete: 'cascade' }),
+    rating: integer('rating').notNull(),
+    comment: text('comment'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [
+    index('dish_ratings_item_idx').on(t.catalogItemId),
+    uniqueIndex('dish_ratings_order_item_uidx').on(t.orderId, t.catalogItemId),
+  ],
+);
+
+export const customerFavorites = pgTable(
+  'customer_favorites',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customerProfiles.id, { onDelete: 'cascade' }),
+    storeId: uuid('store_id')
+      .notNull()
+      .references(() => stores.id, { onDelete: 'cascade' }),
+    catalogItemId: uuid('catalog_item_id').references(() => catalogItems.id, {
+      onDelete: 'cascade',
+    }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [
+    index('customer_favorites_customer_idx').on(t.customerId),
+    index('customer_favorites_store_idx').on(t.storeId),
   ],
 );

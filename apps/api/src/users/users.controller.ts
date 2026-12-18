@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import type { AuthenticatedIdentity } from '@org/types';
-import { customerOnboardingSchema } from '@org/validation';
+import { customerOnboardingSchema, toggleFavoriteSchema } from '@org/validation';
 import { z } from 'zod';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
@@ -106,5 +106,19 @@ export class UsersController {
   @Delete('customers/account')
   async deleteCustomerAccount(@CurrentIdentity() identity: AuthenticatedIdentity) {
     return this.service.deleteCustomerAccount(identity);
+  }
+
+  @Get('customers/favorites')
+  async listFavorites(@CurrentIdentity() identity: AuthenticatedIdentity) {
+    return this.service.listFavorites(identity);
+  }
+
+  @Post('customers/favorites/toggle')
+  async toggleFavorite(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(toggleFavoriteSchema))
+    body: z.infer<typeof toggleFavoriteSchema>,
+  ) {
+    return this.service.toggleFavorite(identity, body);
   }
 }

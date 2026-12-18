@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   decimal,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -58,6 +59,8 @@ export const catalogItems = pgTable(
     isFeatured: boolean('is_featured').notNull().default(false),
     isCombo: boolean('is_combo').notNull().default(false),
     comboItems: jsonb('combo_items').$type<ComboItemEntry[]>().notNull().default([]),
+    ratingAverage: doublePrecision('rating_average').notNull().default(0),
+    ratingCount: integer('rating_count').notNull().default(0),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()

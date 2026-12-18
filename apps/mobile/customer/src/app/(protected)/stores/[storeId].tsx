@@ -98,6 +98,8 @@ interface MenuItem {
   unitLabel?: string | null;
   variants: MenuVariant[];
   modifierGroups?: ModifierGroup[];
+  ratingAverage?: number;
+  ratingCount?: number;
   images: Array<{ id: string; url: string; altText?: string | null }>;
 }
 
@@ -141,11 +143,10 @@ interface CustomerMenu {
   }>;
 }
 
-interface CustomerSubscriptionRow {
+interface CustomerFavoriteRow {
   id: string;
-  targetType: string;
-  targetId: string;
-  isActive: boolean;
+  storeId: string;
+  catalogItemId?: string | null;
 }
 
 export default function StoreDetailScreen() {
@@ -186,7 +187,7 @@ export default function StoreDetailScreen() {
     Record<string, string[]>
   >({});
   const [itemNotes, setItemNotes] = useState('');
-  const [subscriptionId, setSubscriptionId] = useState<string | null>(null);
+  const [isFavoriteStore, setIsFavoriteStore] = useState(false);
   const [favoriteBusy, setFavoriteBusy] = useState(false);
 
   const scrollViewRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -202,20 +203,16 @@ export default function StoreDetailScreen() {
     if (!storeId) return;
     setError(null);
     try {
-      const [menu, subscriptions] = await Promise.all([
+      const [menu, favorites] = await Promise.all([
         mobileCustomerApi.request<CustomerMenu>(`/catalog/stores/${storeId}/customer-menu`),
         identity?.customerProfile
-          ? mobileCustomerApi
-              .request<CustomerSubscriptionRow[]>('/subscriptions/customer/mine')
-              .catch(() => [])
-          : Promise.resolve<CustomerSubscriptionRow[]>([]),
+          ? mobileCustomerApi.request<CustomerFavoriteRow[]>('/customers/favorites').catch(() => [])
+          : Promise.resolve<CustomerFavoriteRow[]>([]),
         loadStoreCart(storeId).catch(() => null),
       ]);
       setData(menu);
-      const existingSub = subscriptions.find(
-        (sub) => sub.targetType === 'store' && sub.targetId === storeId && sub.isActive,
-      );
-      setSubscriptionId(existingSub?.id ?? null);
+      const isSaved = favorites.some((fav) => fav.storeId === storeId && !fav.catalogItemId);
+      setIsFavoriteStore(isSaved);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load store menu');
     } finally {
@@ -353,29 +350,18 @@ export default function StoreDetailScreen() {
     }
     setFavoriteBusy(true);
     try {
-      if (subscriptionId) {
-        await mobileCustomerApi.request(`/subscriptions/customer/follow/${subscriptionId}`, {
-          method: 'DELETE',
-        });
-        setSubscriptionId(null);
-        showToast({ title: 'Removed from favorites', tone: 'info' });
-      } else {
-        const created = await mobileCustomerApi.request<{ id: string }>(
-          '/subscriptions/customer/follow',
-          {
-            method: 'POST',
-            body: JSON.stringify({
-              targetType: 'store',
-              targetId: storeId,
-              notifyOffers: true,
-              notifyNewProducts: true,
-              notifyAnnouncements: false,
-            }),
-          },
-        );
-        setSubscriptionId(created.id);
-        showToast({ title: 'Added to favorites', tone: 'success' });
-      }
+      const res = await mobileCustomerApi.request<{ favorited: boolean }>(
+        '/customers/favorites/toggle',
+        {
+          method: 'POST',
+          body: JSON.stringify({ storeId }),
+        },
+      );
+      setIsFavoriteStore(res.favorited);
+      showToast({
+        title: res.favorited ? 'Saved to favorites' : 'Removed from favorites',
+        tone: res.favorited ? 'success' : 'info',
+      });
     } catch (err) {
       showToast({
         title: 'Unable to update favorite',
@@ -563,6 +549,13 @@ export default function StoreDetailScreen() {
               <Text className="text-xs text-muted line-through">
                 {formatPaiseAsInr(compareAtPaise)}
               </Text>
+            ) : null}
+            {(item.ratingCount ?? 0) > 0 && typeof item.ratingAverage === 'number' ? (
+              <View className="rounded-full bg-warning/15 px-2 py-0.5">
+                <Text className="text-[10px] font-bold text-warning">
+                  ★ {item.ratingAverage.toFixed(1)} ({item.ratingCount})
+                </Text>
+              </View>
             ) : null}
             {!item.isAvailable ? (
               <View className="rounded-full bg-danger/10 px-2 py-0.5">
@@ -1114,13 +1107,13 @@ export default function StoreDetailScreen() {
                 onPress={() => void handleToggleFavorite()}
                 isDisabled={favoriteBusy}
                 accessibilityRole="button"
-                accessibilityLabel={subscriptionId ? 'Remove favorite' : 'Add to favorites'}
+                accessibilityLabel={isFavoriteStore ? 'Remove favorite' : 'Add to favorites'}
                 className="h-10 w-10 items-center justify-center rounded-full bg-surface/90 shadow-sm"
               >
                 <HugeiconsIcon
                   icon={FavouriteIcon}
                   size={20}
-                  color={subscriptionId ? '#EF4444' : foreground}
+                  color={isFavoriteStore ? '#EF4444' : foreground}
                 />
               </PressableFeedback>
               <PressableFeedback

@@ -53,7 +53,37 @@ export const paymentWebhookSchema = z.object({
 
 export const createReviewSchema = z.object({
   rating: z.number().int().min(1).max(5),
+  packagingRating: z.number().int().min(1).max(5).optional(),
+  deliveryRating: z.number().int().min(1).max(5).optional(),
+  feedbackTags: z.array(z.string().trim().min(1).max(40)).max(10).optional(),
+  itemRatings: z
+    .array(
+      z.object({
+        catalogItemId: z.string().uuid(),
+        rating: z.number().int().min(1).max(5),
+      }),
+    )
+    .max(30)
+    .optional(),
   comment: z.string().trim().max(1000).optional(),
+});
+
+export const reportOrderIssueSchema = z.object({
+  issueType: z.enum([
+    'missing_item',
+    'wrong_item',
+    'damaged_packaging',
+    'quality_issue',
+    'late_delivery',
+  ]),
+  affectedItemIds: z.array(z.string().uuid()).max(30).optional(),
+  description: z.string().trim().min(5).max(1000),
+  photoUrl: z.string().url().max(1000).optional(),
+});
+
+export const toggleFavoriteSchema = z.object({
+  storeId: z.string().uuid(),
+  catalogItemId: z.string().uuid().optional(),
 });
 
 export const createBundleOrderSchema = z.object({

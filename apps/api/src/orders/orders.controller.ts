@@ -18,6 +18,7 @@ import {
   createRefundSchema,
   createReviewSchema,
   quoteBundleOrderSchema,
+  reportOrderIssueSchema,
 } from '@org/validation';
 import { z } from 'zod';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
@@ -125,6 +126,14 @@ export class OrdersController {
     return this.service.getOrderTrackingDetail(identity, orderId);
   }
 
+  @Get(':orderId/invoice')
+  async getOrderInvoice(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ) {
+    return this.service.getOrderInvoice(identity, orderId);
+  }
+
   @Post(':orderId/payment/initiate')
   async initiateOrderPayment(
     @CurrentIdentity() identity: AuthenticatedIdentity,
@@ -179,5 +188,15 @@ export class OrdersController {
     @Param('orderId', ParseUUIDPipe) orderId: string,
   ) {
     return this.service.reorder(identity, orderId);
+  }
+
+  @Post(':orderId/issues')
+  async reportOrderIssue(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body(new ZodValidationPipe(reportOrderIssueSchema))
+    body: z.infer<typeof reportOrderIssueSchema>,
+  ) {
+    return this.service.reportOrderIssue(identity, orderId, body);
   }
 }

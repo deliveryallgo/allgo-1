@@ -2,16 +2,20 @@ import { BadRequestException, NotFoundException, Injectable } from '@nestjs/comm
 import { APP_IDS } from '@org/constants';
 import {
   and,
+  catalogItems,
   customerAddresses,
+  customerFavorites,
   customerProfiles,
+  desc,
   eq,
   getDb,
   isNull,
   session,
+  stores,
   userAppAccess,
 } from '@org/database';
 import type { AuthenticatedIdentity } from '@org/types';
-import { customerOnboardingSchema } from '@org/validation';
+import { customerOnboardingSchema, toggleFavoriteSchema } from '@org/validation';
 import { z } from 'zod';
 import type {
   CreateAddressPayload,
@@ -318,5 +322,80 @@ export class UsersService {
     });
 
     return { deleted: true };
+  }
+
+  async listFavorites(identity: AuthenticatedIdentity) {
+    if (!identity.customerProfile) {
+      throw new BadRequestException('Complete customer onboarding first');
+    }
+    const db = getDb();
+    return db
+      .select({
+        id: customerFavorites.id,
+        storeId: customerFavorites.storeId,
+        catalogItemId: customerFavorites.catalogItemId,
+        createdAt: customerFavorites.createdAt,
+        storeName: stores.name,
+        storeCoverImageUrl: stores.coverImageUrl,
+        storeRatingAverage: stores.ratingAverage,
+        storeIsOpen: stores.isOpen,
+        storeCuisines: stores.cuisines,
+        itemName: catalogItems.name,
+        itemBasePrice: catalogItems.basePrice,
+      })
+      .from(customerFavorites)
+      .innerJoin(stores, eq(customerFavorites.storeId, stores.id))
+      .leftJoin(catalogItems, eq(customerFavorites.catalogItemId, catalogItems.id))
+      .where(eq(customerFavorites.customerId, identity.customerProfile.id))
+      .orderBy(desc(customerFavorites.createdAt));
+  }
+
+  async toggleFavorite(
+    identity: AuthenticatedIdentity,
+    body: z.infer<typeof toggleFavoriteSchema>,
+  ) {
+    if (!identity.customerProfile) {
+      throw new BadRequestException('Complete customer onboarding first');
+    }
+    const customerId = identity.customerProfile.id;
+    const db = getDb();
+    const matchCondition = body.catalogItemId
+      ? and(
+          eq(customerFavorites.customerId, customerId),
+          eq(customerFavorites.storeId, body.storeId),
+          eq(customerFavorites.catalogItemId, body.catalogItemId),
+        )
+      : and(
+          eq(customerFavorites.customerId, customerId),
+          eq(customerFavorites.storeId, body.storeId),
+          isNull(customerFavorites.catalogItemId),
+        );
+
+    const [existing] = await db
+      .select({ id: customerFavorites.id })
+      .from(customerFavorites)
+      .where(matchCondition)
+      .limit(1);
+
+    if (existing) {
+      await db.delete(customerFavorites).where(eq(customerFavorites.id, existing.id));
+      return {
+        favorited: false,
+        storeId: body.storeId,
+        catalogItemId: body.catalogItemId ?? null,
+      };
+    }
+
+    await db.insert(customerFavorites).values({
+      customerId,
+      storeId: body.storeId,
+      catalogItemId: body.catalogItemId ?? null,
+    });
+
+    return {
+      favorited: true,
+      storeId: body.storeId,
+      catalogItemId: body.catalogItemId ?? null,
+    };
   }
 }

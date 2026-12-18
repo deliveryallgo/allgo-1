@@ -134,6 +134,13 @@
       "when": 1797239109000,
       "tag": "0018_food_checkout_and_tips",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797239110000,
+      "tag": "0019_food_ratings_favorites_and_invoice",
+      "breakpoints": true
     }
   ]
 }

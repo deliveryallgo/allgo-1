@@ -187,6 +187,41 @@ interface RideEligibilityResponse {
   partnerName?: string | null;
 }
 
+interface OrderGstInvoiceResponse {
+  invoiceNumber: string;
+  issuedAt: string;
+  orderNumber: string;
+  store: {
+    id: string;
+    name: string;
+    fssaiLicenseNumber?: string | null;
+  };
+  taxBreakdown: {
+    cgstRatePercent: number;
+    cgstAmount: number;
+    sgstRatePercent: number;
+    sgstAmount: number;
+    totalTaxAmount: number;
+  };
+  subtotal: number;
+  packagingFee: number;
+  deliveryFee: number;
+  platformFee: number;
+  deliveryTip: number;
+  discountAmount: number;
+  totalAmount: number;
+}
+
+const ORDER_ISSUE_TYPES = [
+  { value: 'missing_item', label: 'Missing item' },
+  { value: 'wrong_item', label: 'Wrong item' },
+  { value: 'damaged_packaging', label: 'Damaged packaging' },
+  { value: 'quality_issue', label: 'Food quality' },
+  { value: 'late_delivery', label: 'Late delivery' },
+] as const;
+
+type OrderIssueType = (typeof ORDER_ISSUE_TYPES)[number]['value'];
+
 export default function OrderDetailScreen() {
   const { orderId } = useLocalSearchParams<{ orderId: string }>();
   const { showToast } = useToast();
@@ -202,6 +237,80 @@ export default function OrderDetailScreen() {
   const [selectedCancelReason, setSelectedCancelReason] = useState<string>(CANCELLATION_REASONS[0]);
   const [customCancelReason, setCustomCancelReason] = useState('');
   const [receiptSheetOpen, setReceiptSheetOpen] = useState(false);
+  const [invoiceSheetOpen, setInvoiceSheetOpen] = useState(false);
+  const [invoiceData, setInvoiceData] = useState<OrderGstInvoiceResponse | null>(null);
+  const [invoiceLoading, setInvoiceLoading] = useState(false);
+  const [issueSheetOpen, setIssueSheetOpen] = useState(false);
+  const [selectedIssueType, setSelectedIssueType] = useState<OrderIssueType>('missing_item');
+  const [selectedAffectedItemIds, setSelectedAffectedItemIds] = useState<string[]>([]);
+  const [issueDescription, setIssueDescription] = useState('');
+  const [issueSubmitting, setIssueSubmitting] = useState(false);
+
+  const openGstInvoice = async () => {
+    if (!orderId) return;
+    setInvoiceSheetOpen(true);
+    setInvoiceLoading(true);
+    try {
+      const res = await mobileCustomerApi.request<OrderGstInvoiceResponse>(
+        `/orders/${encodeURIComponent(orderId)}/invoice`,
+      );
+      setInvoiceData(res);
+    } catch (err) {
+      showToast({
+        title: 'Unable to load GST invoice',
+        description: err instanceof Error ? err.message : 'Please try again',
+        tone: 'danger',
+      });
+    } finally {
+      setInvoiceLoading(false);
+    }
+  };
+
+  const toggleAffectedItem = (itemId: string) => {
+    setSelectedAffectedItemIds((prev) =>
+      prev.includes(itemId) ? prev.filter((id) => id !== itemId) : [...prev, itemId],
+    );
+  };
+
+  const submitOrderIssue = async () => {
+    if (!orderId || issueDescription.trim().length < 5) {
+      showToast({
+        title: 'More details needed',
+        description: 'Please describe the issue in at least 5 characters.',
+        tone: 'warning',
+      });
+      return;
+    }
+    setIssueSubmitting(true);
+    try {
+      await mobileCustomerApi.request(`/orders/${encodeURIComponent(orderId)}/issues`, {
+        method: 'POST',
+        body: JSON.stringify({
+          issueType: selectedIssueType,
+          ...(selectedAffectedItemIds.length > 0
+            ? { affectedItemIds: selectedAffectedItemIds }
+            : {}),
+          description: issueDescription.trim(),
+        }),
+      });
+      setIssueSheetOpen(false);
+      setIssueDescription('');
+      setSelectedAffectedItemIds([]);
+      showToast({
+        title: 'Issue ticket raised',
+        description: 'Our support team has logged your order issue.',
+        tone: 'success',
+      });
+    } catch (err) {
+      showToast({
+        title: 'Unable to submit issue',
+        description: err instanceof Error ? err.message : 'Please try again',
+        tone: 'danger',
+      });
+    } finally {
+      setIssueSubmitting(false);
+    }
+  };
 
   const loadOrder = useCallback(async () => {
     if (!orderId) return;
@@ -491,6 +600,24 @@ export default function OrderDetailScreen() {
           <Button.Label>View Order Receipt</Button.Label>
         </Button>
 
+        <Button variant="secondary" onPress={() => void openGstInvoice()}>
+          <Button.Label>View GST Tax Invoice</Button.Label>
+        </Button>
+
+        {order.status === 'delivered' ? (
+          <Button
+            variant="outline"
+            onPress={() => {
+              setSelectedIssueType('missing_item');
+              setSelectedAffectedItemIds([]);
+              setIssueDescription('');
+              setIssueSheetOpen(true);
+            }}
+          >
+            <Button.Label>Report Item Issue</Button.Label>
+          </Button>
+        ) : null}
+
         <Button variant="outline" onPress={() => router.push(`/support?orderId=${order.id}`)}>
           <Button.Label>Report an Order Problem</Button.Label>
         </Button>
@@ -736,6 +863,184 @@ export default function OrderDetailScreen() {
 
           <Button className="rounded-full" onPress={() => setReceiptSheetOpen(false)}>
             <Button.Label>Done</Button.Label>
+          </Button>
+        </View>
+      </BottomSheet>
+
+      <BottomSheet
+        visible={invoiceSheetOpen}
+        title="GST Tax Invoice"
+        onClose={() => setInvoiceSheetOpen(false)}
+      >
+        {invoiceLoading ? (
+          <View className="items-center py-6">
+            <ActivityIndicator />
+            <Text className="mt-2 text-xs text-muted">Loading tax invoice...</Text>
+          </View>
+        ) : invoiceData ? (
+          <View className="gap-3">
+            <View className="gap-1 rounded-2xl border border-border bg-surface p-3.5">
+              <View className="flex-row items-center justify-between">
+                <Text className="text-xs text-muted">Invoice No.</Text>
+                <Text className="text-xs font-bold text-foreground">
+                  {invoiceData.invoiceNumber}
+                </Text>
+              </View>
+              <View className="flex-row items-center justify-between">
+                <Text className="text-xs text-muted">Restaurant</Text>
+                <Text className="text-xs font-semibold text-foreground">
+                  {invoiceData.store.name}
+                </Text>
+              </View>
+              {invoiceData.store.fssaiLicenseNumber ? (
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-xs text-muted">FSSAI Lic. No.</Text>
+                  <Text className="text-xs font-semibold text-foreground">
+                    {invoiceData.store.fssaiLicenseNumber}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+
+            <View className="gap-1.5 rounded-2xl border border-border bg-surface p-3.5">
+              <View className="flex-row items-center justify-between">
+                <Text className="text-xs text-muted">Items Subtotal</Text>
+                <Text className="text-xs text-foreground tabular-nums">
+                  ₹{invoiceData.subtotal.toFixed(2)}
+                </Text>
+              </View>
+              {invoiceData.packagingFee > 0 ? (
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-xs text-muted">Packaging Charges</Text>
+                  <Text className="text-xs text-foreground tabular-nums">
+                    ₹{invoiceData.packagingFee.toFixed(2)}
+                  </Text>
+                </View>
+              ) : null}
+              <View className="flex-row items-center justify-between">
+                <Text className="text-xs text-muted">
+                  CGST ({invoiceData.taxBreakdown.cgstRatePercent}%)
+                </Text>
+                <Text className="text-xs text-foreground tabular-nums">
+                  ₹{invoiceData.taxBreakdown.cgstAmount.toFixed(2)}
+                </Text>
+              </View>
+              <View className="flex-row items-center justify-between">
+                <Text className="text-xs text-muted">
+                  SGST ({invoiceData.taxBreakdown.sgstRatePercent}%)
+                </Text>
+                <Text className="text-xs text-foreground tabular-nums">
+                  ₹{invoiceData.taxBreakdown.sgstAmount.toFixed(2)}
+                </Text>
+              </View>
+              <View className="flex-row items-center justify-between">
+                <Text className="text-xs text-muted">Delivery &amp; Platform Fee</Text>
+                <Text className="text-xs text-foreground tabular-nums">
+                  ₹{(invoiceData.deliveryFee + invoiceData.platformFee).toFixed(2)}
+                </Text>
+              </View>
+              {invoiceData.deliveryTip > 0 ? (
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-xs text-muted">Delivery Partner Tip</Text>
+                  <Text className="text-xs text-foreground tabular-nums">
+                    ₹{invoiceData.deliveryTip.toFixed(2)}
+                  </Text>
+                </View>
+              ) : null}
+              <View className="mt-1 flex-row items-center justify-between border-t border-separator pt-2">
+                <Text className="text-sm font-bold text-foreground">Invoice Total</Text>
+                <Text className="text-base font-extrabold text-accent tabular-nums">
+                  ₹{invoiceData.totalAmount.toFixed(2)}
+                </Text>
+              </View>
+            </View>
+
+            <Button className="rounded-full" onPress={() => setInvoiceSheetOpen(false)}>
+              <Button.Label>Close</Button.Label>
+            </Button>
+          </View>
+        ) : (
+          <Button className="rounded-full" onPress={() => setInvoiceSheetOpen(false)}>
+            <Button.Label>Close</Button.Label>
+          </Button>
+        )}
+      </BottomSheet>
+
+      <BottomSheet
+        visible={issueSheetOpen}
+        title="Report Item Issue"
+        onClose={() => {
+          if (!issueSubmitting) setIssueSheetOpen(false);
+        }}
+      >
+        <View className="gap-3">
+          <View className="flex-row flex-wrap gap-2">
+            {ORDER_ISSUE_TYPES.map((issue) => {
+              const selected = selectedIssueType === issue.value;
+              return (
+                <PressableFeedback
+                  key={issue.value}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => setSelectedIssueType(issue.value)}
+                  className={`rounded-full border px-3 py-1.5 ${
+                    selected ? 'border-accent bg-accent/10' : 'border-border bg-surface'
+                  }`}
+                >
+                  <Text
+                    className={`text-xs font-semibold ${
+                      selected ? 'text-accent' : 'text-foreground'
+                    }`}
+                  >
+                    {issue.label}
+                  </Text>
+                </PressableFeedback>
+              );
+            })}
+          </View>
+
+          {order.items && order.items.length > 0 ? (
+            <View className="gap-1.5">
+              <Text className="text-xs font-semibold text-muted">
+                Select affected items (optional)
+              </Text>
+              {order.items.map((item) => {
+                const checked = selectedAffectedItemIds.includes(item.id);
+                return (
+                  <PressableFeedback
+                    key={item.id}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked }}
+                    onPress={() => toggleAffectedItem(item.id)}
+                    className={`flex-row items-center justify-between rounded-xl border px-3 py-2 ${
+                      checked ? 'border-accent bg-accent/10' : 'border-border bg-surface'
+                    }`}
+                  >
+                    <Text className="flex-1 text-xs font-medium text-foreground" numberOfLines={1}>
+                      {item.quantity} × {item.itemNameSnapshot || item.name || 'Item'}
+                    </Text>
+                    <Text className="text-xs font-bold text-accent">
+                      {checked ? 'Selected' : 'Select'}
+                    </Text>
+                  </PressableFeedback>
+                );
+              })}
+            </View>
+          ) : null}
+
+          <Input
+            value={issueDescription}
+            onChangeText={setIssueDescription}
+            placeholder="Describe what went wrong (minimum 5 characters)..."
+            maxLength={500}
+          />
+
+          <Button
+            className="rounded-full"
+            isDisabled={issueSubmitting}
+            onPress={() => void submitOrderIssue()}
+          >
+            <Button.Label>{issueSubmitting ? 'Submitting...' : 'Submit Issue'}</Button.Label>
           </Button>
         </View>
       </BottomSheet>

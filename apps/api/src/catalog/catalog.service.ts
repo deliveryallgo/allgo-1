@@ -199,6 +199,8 @@ export class CatalogService {
           isFeatured: catalogItems.isFeatured,
           isCombo: catalogItems.isCombo,
           comboItems: catalogItems.comboItems,
+          ratingAverage: catalogItems.ratingAverage,
+          ratingCount: catalogItems.ratingCount,
         })
         .from(catalogItems)
         .leftJoin(catalogCategories, eq(catalogItems.categoryId, catalogCategories.id))
@@ -392,6 +394,8 @@ export class CatalogService {
           ingredients:
             foodDetail && Array.isArray(foodDetail.ingredients) ? foodDetail.ingredients : [],
           modifierGroups: modifierGroupsByItemId.get(item.id) ?? [],
+          ratingAverage: item.ratingAverage ?? 0,
+          ratingCount: item.ratingCount ?? 0,
           stockAvailable,
           isAvailable: item.isAvailable && (!hasInventory || (stockAvailable ?? 0) > 0),
           variants: itemVariants,
