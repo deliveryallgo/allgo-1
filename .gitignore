@@ -90,4 +90,3 @@ test-results/
 *.pid.lock
 .eslintcache
 .stylelintcache
-*.tsbuildinfo
