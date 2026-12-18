@@ -65,6 +65,7 @@ import {
   UnsupportedPaymentProviderError,
   calculateCommissionBreakdown,
   createMockOrProviderPaymentIntent,
+  refundGatewayPayment,
 } from '@org/payments';
 import { assertCustomerOwnership, assertMerchantAccess } from '@org/permissions';
 import type { AuthenticatedIdentity } from '@org/types';
@@ -3363,12 +3364,209 @@ export class OrdersService {
       throw new BadRequestException('Only cancelled or delivered orders can be refunded');
     }
 
-    if (order.paymentStatus !== 'captured' && order.paymentStatus !== 'wallet_credited') {
+    const payoutMethod = body.payoutMethod ?? 'wallet';
+
+    if (
+      payoutMethod === 'original_source'
+        ? order.paymentStatus !== 'captured' && order.paymentStatus !== 'refunded'
+        : order.paymentStatus !== 'captured' && order.paymentStatus !== 'wallet_credited'
+    ) {
       throw new BadRequestException('Only orders with captured payments can be refunded');
     }
 
     if (body.amount <= 0) {
       throw new BadRequestException('Refund amount must be positive');
+    }
+
+    if (payoutMethod === 'original_source') {
+      if (order.paymentMethod !== 'online') {
+        throw new BadRequestException(
+          'Original source refund requires a captured online payment transaction',
+        );
+      }
+
+      const prep = await db.transaction(async (tx) => {
+        await lockEntityInTx(tx, order.bundleId ?? order.id);
+
+        const resolved = await resolveOrderPaymentTarget(tx, order);
+        const targetOrders = resolved.targetOrders;
+        const targetOrderIds = targetOrders.map((t) => t.id);
+        const refundAmount = toMoneyString(body.amount);
+        const existingRefunds = await tx
+          .select()
+          .from(refunds)
+          .where(inArray(refunds.orderId, targetOrderIds));
+
+        const duplicateRefund = existingRefunds.find(
+          (refund) =>
+            refund.orderId === order.id &&
+            refund.amount === refundAmount &&
+            refund.reason === body.reason &&
+            refund.processedByUserId === identity.userId &&
+            refund.status === 'processed',
+        );
+        if (duplicateRefund) {
+          return {
+            kind: 'existing' as const,
+            refund: { ...duplicateRefund, payoutMethod: 'original_source' as const },
+          };
+        }
+
+        const inFlightRefund = existingRefunds.find(
+          (refund) =>
+            refund.orderId === order.id &&
+            refund.amount === refundAmount &&
+            refund.reason === body.reason &&
+            refund.processedByUserId === identity.userId &&
+            refund.status === 'pending',
+        );
+        if (inFlightRefund) {
+          throw new ConflictException('A gateway refund for this order is already in progress');
+        }
+
+        if (order.paymentStatus !== 'captured') {
+          throw new BadRequestException('Only captured orders can receive an additional refund');
+        }
+
+        const payment = resolved.orderPayment;
+        if (!payment?.id) {
+          throw new BadRequestException(
+            'Original source refund requires a captured online payment transaction',
+          );
+        }
+
+        const paymentTxs = await tx
+          .select()
+          .from(paymentTransactions)
+          .where(eq(paymentTransactions.orderPaymentId, payment.id));
+        const chargeTx = paymentTxs.find(
+          (t) => t.transactionType === 'charge' && t.status === 'captured',
+        );
+        if (!chargeTx) {
+          throw new BadRequestException(
+            'Original source refund requires a captured online payment transaction',
+          );
+        }
+
+        const total = Number.parseFloat(
+          resolved.bundle ? resolved.bundle.totalAmount : order.totalAmount,
+        );
+        const alreadyRefunded = roundMoney(
+          existingRefunds
+            .filter(
+              (r) =>
+                r.status === 'processed' ||
+                r.status === 'pending' ||
+                r.status === 'wallet_credited',
+            )
+            .reduce((sum, r) => sum + Number.parseFloat(r.amount), 0),
+        );
+        const remaining = roundMoney(Math.max(0, total - alreadyRefunded));
+
+        if (body.amount > remaining) {
+          throw new BadRequestException(
+            `Refund amount exceeds remaining refundable balance (${toMoneyString(remaining)})`,
+          );
+        }
+
+        const [pendingRefund] = await tx
+          .insert(refunds)
+          .values({
+            orderId: order.id,
+            orderPaymentId: payment.id,
+            amount: refundAmount,
+            reason: body.reason,
+            status: 'pending',
+            processedByUserId: identity.userId,
+          })
+          .returning();
+
+        return {
+          kind: 'proceed' as const,
+          refundId: pendingRefund.id,
+          refundAmount,
+          paymentId: payment.id,
+          provider: payment.provider,
+          providerTransactionId: chargeTx.providerTransactionId,
+          bundleId: resolved.bundle?.id ?? null,
+          targetOrderIds,
+          total,
+          alreadyRefunded,
+        };
+      });
+
+      if (prep.kind === 'existing') {
+        return prep.refund;
+      }
+
+      let gatewayResult: Awaited<ReturnType<typeof refundGatewayPayment>>;
+      try {
+        gatewayResult = await refundGatewayPayment(prep.provider, {
+          providerTransactionId: prep.providerTransactionId,
+          amount: body.amount,
+          currency: order.currency,
+          reason: body.reason,
+          idempotencyKey: `refund:${order.id}:${body.amount}:${body.reason}`,
+        });
+        if (gatewayResult.status === 'failed') {
+          throw new BadRequestException('Payment gateway rejected the refund');
+        }
+      } catch (err) {
+        await db
+          .transaction(async (tx) => {
+            await tx.update(refunds).set({ status: 'failed' }).where(eq(refunds.id, prep.refundId));
+          })
+          .catch(() => undefined);
+        throw err;
+      }
+
+      return db.transaction(async (tx) => {
+        await lockEntityInTx(tx, order.bundleId ?? order.id);
+
+        const [updatedRefund] = await tx
+          .update(refunds)
+          .set({ status: gatewayResult.status })
+          .where(eq(refunds.id, prep.refundId))
+          .returning();
+
+        await tx
+          .insert(paymentTransactions)
+          .values({
+            orderPaymentId: prep.paymentId,
+            provider: gatewayResult.provider,
+            providerTransactionId: gatewayResult.refundTransactionId,
+            transactionType: 'refund',
+            amount: prep.refundAmount,
+            status: gatewayResult.status,
+            ...(gatewayResult.rawPayload ? { rawPayload: gatewayResult.rawPayload } : {}),
+          })
+          .onConflictDoNothing();
+
+        if (
+          gatewayResult.status === 'processed' &&
+          roundMoney(prep.alreadyRefunded + body.amount) >= prep.total
+        ) {
+          if (prep.bundleId) {
+            await tx
+              .update(orderBundles)
+              .set({ paymentStatus: 'refunded' })
+              .where(eq(orderBundles.id, prep.bundleId));
+          }
+          for (const targetId of prep.targetOrderIds) {
+            // oxlint-disable-next-line eslint/no-await-in-loop
+            await tx
+              .update(orders)
+              .set({ paymentStatus: 'refunded' })
+              .where(eq(orders.id, targetId));
+          }
+          await tx
+            .update(orderPayments)
+            .set({ status: 'refunded' })
+            .where(eq(orderPayments.id, prep.paymentId));
+        }
+
+        return { ...updatedRefund, payoutMethod: 'original_source' as const };
+      });
     }
 
     return db.transaction(async (tx) => {

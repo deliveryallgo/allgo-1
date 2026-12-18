@@ -48,6 +48,7 @@ export function CustomerShell({
   const [identity, setIdentity] = useState<AuthenticatedIdentity | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [supportPhone, setSupportPhone] = useState('');
 
   const loadIdentity = async () => {
     setError(null);
@@ -71,6 +72,21 @@ export function CustomerShell({
 
   useEffect(() => {
     void loadIdentity();
+    let active = true;
+    const loadSupportConfig = async () => {
+      try {
+        const res = await customerApi.get<{ config?: { phone?: string } }>('/support/config');
+        if (active && typeof res?.config?.phone === 'string') {
+          setSupportPhone(res.config.phone);
+        }
+      } catch {
+        // Support config is optional; ignore failures silently.
+      }
+    };
+    void loadSupportConfig();
+    return () => {
+      active = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -115,10 +131,19 @@ export function CustomerShell({
     >
       {typeof children === 'function' ? children(identity) : children}
       <footer className="mt-8 border-t border-border pt-4 text-center text-xs text-muted">
-        AllGo Customer Support:{' '}
-        <a href="tel:+916383364683" className="font-medium text-foreground underline">
-          +91 6383364683
-        </a>
+        {supportPhone.trim() ? (
+          <>
+            AllGo Customer Support:{' '}
+            <a
+              href={`tel:${supportPhone.trim().replace(/\s+/g, '')}`}
+              className="font-medium text-foreground underline"
+            >
+              {supportPhone.trim()}
+            </a>
+          </>
+        ) : (
+          'AllGo Customer Support'
+        )}
       </footer>
     </AppShell>
   );

@@ -33,6 +33,7 @@ export const updateCartItemSchema = z.object({
 export const createRefundSchema = z.object({
   amount: z.number().positive(),
   reason: z.string().trim().min(3).max(500),
+  payoutMethod: z.enum(['wallet', 'original_source']).optional(),
 });
 
 export const paymentWebhookSchema = z.object({

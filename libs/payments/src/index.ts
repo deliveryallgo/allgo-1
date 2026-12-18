@@ -429,3 +429,158 @@ export async function createMockOrProviderPaymentIntent(
     currency: input.currency ?? DEFAULT_CURRENCY,
   };
 }
+
+export interface GatewayRefundInput {
+  providerTransactionId: string;
+  amount: number;
+  currency?: string;
+  reason?: string;
+  idempotencyKey: string;
+}
+
+export interface GatewayRefundResult {
+  provider: string;
+  refundTransactionId: string;
+  status: 'processed' | 'pending' | 'failed';
+  rawPayload?: Record<string, unknown>;
+}
+
+async function refundStripePayment(input: GatewayRefundInput): Promise<GatewayRefundResult> {
+  const secretKey = process.env['STRIPE_SECRET_KEY']?.trim();
+  if (!secretKey) {
+    throw new UnsupportedPaymentProviderError('stripe');
+  }
+
+  const amountSmallestUnit = Math.round(roundMoney(input.amount) * 100);
+  const form = new URLSearchParams({
+    amount: String(amountSmallestUnit),
+  });
+  if (input.providerTransactionId.startsWith('ch_')) {
+    form.set('charge', input.providerTransactionId);
+  } else {
+    form.set('payment_intent', input.providerTransactionId);
+  }
+  if (input.reason) {
+    form.set('metadata[reason]', input.reason.slice(0, 500));
+  }
+
+  const response = await fetch('https://api.stripe.com/v1/refunds', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${secretKey}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'Idempotency-Key': input.idempotencyKey,
+    },
+    body: form.toString(),
+    signal: AbortSignal.timeout(15_000),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Stripe refund failed with HTTP ${response.status}`);
+  }
+
+  const data = (await response.json()) as {
+    id: string;
+    status?: string;
+    [key: string]: unknown;
+  };
+  let status: GatewayRefundResult['status'] = 'processed';
+  if (data.status === 'failed' || data.status === 'canceled') {
+    status = 'failed';
+  } else if (data.status === 'pending' || data.status === 'requires_action') {
+    status = 'pending';
+  }
+
+  return {
+    provider: 'stripe',
+    refundTransactionId: data.id,
+    status,
+    rawPayload: data,
+  };
+}
+
+async function refundRazorpayPayment(input: GatewayRefundInput): Promise<GatewayRefundResult> {
+  const keyId = process.env['RAZORPAY_KEY_ID']?.trim();
+  const keySecret = process.env['RAZORPAY_KEY_SECRET']?.trim();
+  if (!keyId || !keySecret) {
+    throw new UnsupportedPaymentProviderError('razorpay');
+  }
+
+  const amountPaise = Math.round(roundMoney(input.amount) * 100);
+  const authHeader = `Basic ${Buffer.from(`${keyId}:${keySecret}`, 'utf8').toString('base64')}`;
+  const headers: Record<string, string> = {
+    Authorization: authHeader,
+    'Content-Type': 'application/json',
+  };
+  const accountId = process.env['RAZORPAY_ACCOUNT_ID']?.trim();
+  if (accountId) {
+    headers['X-Razorpay-Account'] = accountId;
+  }
+
+  const response = await fetch(
+    `https://api.razorpay.com/v1/payments/${encodeURIComponent(input.providerTransactionId)}/refund`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        amount: amountPaise,
+        receipt: input.idempotencyKey.slice(0, 40),
+        notes: {
+          reason: input.reason ?? '',
+          idempotencyKey: input.idempotencyKey,
+        },
+      }),
+      signal: AbortSignal.timeout(15_000),
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(`Razorpay refund failed with HTTP ${response.status}`);
+  }
+
+  const data = (await response.json()) as {
+    id: string;
+    status?: string;
+    [key: string]: unknown;
+  };
+  let status: GatewayRefundResult['status'] = 'processed';
+  if (data.status === 'failed') {
+    status = 'failed';
+  } else if (data.status === 'pending') {
+    status = 'pending';
+  }
+
+  return {
+    provider: 'razorpay',
+    refundTransactionId: data.id,
+    status,
+    rawPayload: data,
+  };
+}
+
+export async function refundGatewayPayment(
+  provider: string,
+  input: GatewayRefundInput,
+): Promise<GatewayRefundResult> {
+  if (!Number.isFinite(input.amount) || input.amount <= 0) {
+    throw new Error('Refund amount must be positive');
+  }
+  if (provider === 'stripe') {
+    return refundStripePayment(input);
+  }
+  if (provider === 'razorpay') {
+    return refundRazorpayPayment(input);
+  }
+  if (provider !== 'mock') {
+    throw new UnsupportedPaymentProviderError(provider);
+  }
+  if (process.env['NODE_ENV'] === 'production') {
+    throw new Error('Mock payment provider cannot be used in production');
+  }
+  return {
+    provider: 'mock',
+    refundTransactionId: `mock_ref_${input.idempotencyKey}`,
+    status: 'processed',
+    rawPayload: { mock: true },
+  };
+}
