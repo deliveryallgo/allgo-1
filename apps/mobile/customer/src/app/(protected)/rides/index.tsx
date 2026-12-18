@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Platform,
+  RefreshControl,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
+import * as SecureStore from 'expo-secure-store';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react-native';
@@ -23,6 +32,10 @@ import {
   AppEmptyState,
   BottomSheet,
   DriverInfoCard,
+  type MobilePaymentCheckoutPayload,
+  type MobilePaymentGatewayProvider,
+  type MobilePaymentGatewayStatus,
+  PaymentGatewaySheet,
   RidePitStopCard,
   SosButton,
   TripStatusCard,
@@ -63,6 +76,76 @@ interface SavedAddressSummary {
 }
 
 type RidePaymentMethod = 'cash' | 'online' | 'wallet';
+
+const RIDE_PAYMENT_PREF_KEY = 'allgo_preferred_ride_payment_method';
+
+function getWebStorage(): {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+} | null {
+  const storage = (
+    globalThis as {
+      localStorage?: {
+        getItem(key: string): string | null;
+        setItem(key: string, value: string): void;
+      };
+    }
+  ).localStorage;
+  return storage ?? null;
+}
+
+async function readPreferredRidePaymentMethod(): Promise<RidePaymentMethod | null> {
+  try {
+    const stored =
+      Platform.OS === 'web'
+        ? (getWebStorage()?.getItem(RIDE_PAYMENT_PREF_KEY) ?? null)
+        : await SecureStore.getItemAsync(RIDE_PAYMENT_PREF_KEY);
+    if (stored === 'cash' || stored === 'online' || stored === 'wallet') {
+      return stored;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function savePreferredRidePaymentMethod(method: RidePaymentMethod): Promise<void> {
+  try {
+    if (Platform.OS === 'web') {
+      getWebStorage()?.setItem(RIDE_PAYMENT_PREF_KEY, method);
+      return;
+    }
+    await SecureStore.setItemAsync(RIDE_PAYMENT_PREF_KEY, method);
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+interface RidePaymentSheetState {
+  visible: boolean;
+  tripId: string | null;
+  provider?: MobilePaymentGatewayProvider | null;
+  status: MobilePaymentGatewayStatus;
+  message: string;
+  providerTransactionId?: string | null;
+  checkoutPayload?: MobilePaymentCheckoutPayload | null;
+  clientSecret?: string | null;
+}
+
+interface RidePaymentIntentResponse {
+  status?: string;
+  paymentStatus?: string;
+  provider?: MobilePaymentGatewayProvider | null;
+  providerTransactionId?: string | null;
+  checkoutPayload?: MobilePaymentCheckoutPayload | null;
+  clientSecret?: string | null;
+}
+
+type RideTripListRow = RideTripSummary & {
+  tripId?: string | null;
+  paymentMethod?: string | null;
+  paymentStatus?: string | null;
+};
 
 const PAYMENT_OPTIONS: Array<{ value: RidePaymentMethod; label: string }> = [
   { value: 'cash', label: 'Cash' },
@@ -127,6 +210,12 @@ export default function CustomerRidesScreen() {
   const [pickupSuggestions, setPickupSuggestions] = useState<CustomerGeocodedLocation[]>([]);
   const [dropoffSuggestions, setDropoffSuggestions] = useState<CustomerGeocodedLocation[]>([]);
   const [paymentMethod, setPaymentMethod] = useState<RidePaymentMethod>('cash');
+  const [paymentSheet, setPaymentSheet] = useState<RidePaymentSheetState>({
+    visible: false,
+    tripId: null,
+    status: 'initiating',
+    message: '',
+  });
 
   useEffect(() => {
     if (
@@ -135,7 +224,19 @@ export default function CustomerRidesScreen() {
       paramPaymentMethod === 'wallet'
     ) {
       setPaymentMethod(paramPaymentMethod);
+      void savePreferredRidePaymentMethod(paramPaymentMethod);
+      return;
     }
+    let active = true;
+    void (async () => {
+      const stored = await readPreferredRidePaymentMethod();
+      if (active && stored) {
+        setPaymentMethod(stored);
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, [paramPaymentMethod]);
   const [pitStopEnabled, setPitStopEnabled] = useState(false);
   const [pitStopNote, setPitStopNote] = useState('');
@@ -202,6 +303,85 @@ export default function CustomerRidesScreen() {
   }, [loadData]);
 
   useLivePolling(loadData, 6_000, true);
+
+  const initiateRidePayment = useCallback(
+    async (tripId: string) => {
+      setPaymentSheet({
+        visible: true,
+        tripId,
+        status: 'initiating',
+        message: 'Creating online ride payment session...',
+      });
+      try {
+        const res = await mobileCustomerApi.request<RidePaymentIntentResponse>(
+          `/rides/trips/${encodeURIComponent(tripId)}/payment/intent`,
+          { method: 'POST' },
+        );
+        const resolvedStatus = res.paymentStatus ?? res.status;
+        if (resolvedStatus === 'captured') {
+          setPaymentSheet({
+            visible: true,
+            tripId,
+            provider: res.provider ?? 'mock',
+            status: 'success',
+            message: 'Ride payment confirmed! Thank you for riding with AllGo.',
+            providerTransactionId: res.providerTransactionId ?? null,
+            checkoutPayload: res.checkoutPayload ?? null,
+            clientSecret: res.clientSecret ?? null,
+          });
+          showToast({ title: 'Ride payment confirmed', tone: 'success' });
+          await loadData();
+          return;
+        }
+        setPaymentSheet({
+          visible: true,
+          tripId,
+          provider: res.provider ?? 'razorpay',
+          status: 'pending',
+          message: 'Complete your online ride payment or check payment status below.',
+          providerTransactionId: res.providerTransactionId ?? null,
+          checkoutPayload: res.checkoutPayload ?? null,
+          clientSecret: res.clientSecret ?? null,
+        });
+      } catch (err) {
+        setPaymentSheet({
+          visible: true,
+          tripId,
+          status: 'failed',
+          message:
+            err instanceof Error ? err.message : 'Unable to initiate ride payment. Please retry.',
+        });
+      }
+    },
+    [loadData, showToast],
+  );
+
+  const checkRidePaymentStatus = useCallback(
+    async (tripId: string): Promise<boolean> => {
+      const detail = await mobileCustomerApi.request<{ paymentStatus?: string }>(
+        `/rides/trips/${encodeURIComponent(tripId)}`,
+      );
+      if (detail.paymentStatus === 'captured') {
+        setPaymentSheet((prev) => ({
+          ...prev,
+          status: 'success',
+          message: 'Ride payment confirmed!',
+        }));
+        showToast({ title: 'Ride payment confirmed', tone: 'success' });
+        await loadData();
+        return true;
+      }
+      if (detail.paymentStatus === 'failed') {
+        setPaymentSheet((prev) => ({
+          ...prev,
+          status: 'failed',
+          message: 'Ride payment failed. Please retry.',
+        }));
+      }
+      return false;
+    },
+    [loadData, showToast],
+  );
 
   useEffect(() => {
     const trimmed = pickupAddress.trim();
@@ -453,8 +633,9 @@ export default function CustomerRidesScreen() {
       }
 
       const idempotencyKey = bookingKeyRef.current;
+      let createdTripId: string | null = null;
       if (deliveryJobId) {
-        await mobileCustomerApi.request('/rides/handoff', {
+        const res = await mobileCustomerApi.request<{ tripId?: string | null }>('/rides/handoff', {
           method: 'POST',
           body: JSON.stringify({
             deliveryJobId,
@@ -469,13 +650,14 @@ export default function CustomerRidesScreen() {
             idempotencyKey,
           }),
         });
+        createdTripId = res?.tripId ?? null;
         showToast({
           title: 'Handoff ride sent',
           description: 'Your delivery partner has been offered this ride directly.',
           tone: 'success',
         });
       } else {
-        await mobileCustomerApi.request('/rides/request', {
+        const res = await mobileCustomerApi.request<{ tripId?: string | null }>('/rides/request', {
           method: 'POST',
           body: JSON.stringify({
             categoryId: selectedCategoryId,
@@ -492,6 +674,7 @@ export default function CustomerRidesScreen() {
             idempotencyKey,
           }),
         });
+        createdTripId = res?.tripId ?? null;
         showToast({
           title: 'Ride requested',
           description: `Searching for a nearby ${mobileAppName} partner.`,
@@ -505,6 +688,9 @@ export default function CustomerRidesScreen() {
       setPitStopEnabled(false);
       setPitStopNote('');
       await loadData();
+      if (paymentMethod === 'online' && createdTripId) {
+        await initiateRidePayment(createdTripId);
+      }
     } catch (err) {
       showToast({
         title: 'Booking failed',
@@ -1028,6 +1214,28 @@ export default function CustomerRidesScreen() {
                   setCancelTargetId(activeTrip.id);
                 }}
               />
+              {(() => {
+                const activeRow = activeTrip as unknown as RideTripListRow;
+                if (
+                  activeRow.tripId &&
+                  activeRow.paymentMethod === 'online' &&
+                  activeRow.paymentStatus !== 'captured'
+                ) {
+                  return (
+                    <Button
+                      className="rounded-full"
+                      onPress={() => void initiateRidePayment(activeRow.tripId!)}
+                    >
+                      <Button.Label>
+                        {activeRow.paymentStatus === 'failed'
+                          ? 'Retry Online Payment'
+                          : 'Pay Online Now'}
+                      </Button.Label>
+                    </Button>
+                  );
+                }
+                return null;
+              })()}
               {(activeTrip as unknown as { startPin?: string | null }).startPin ? (
                 <View className="flex-row items-center justify-between rounded-3xl border border-accent/25 bg-accent/10 px-4 py-3">
                   <Text className="text-xs font-bold text-foreground uppercase">
@@ -1126,16 +1334,37 @@ export default function CustomerRidesScreen() {
               description="Book a bike, auto, or car ride anytime—or right after a delivery."
             />
           ) : (
-            trips.map((trip) => (
-              <PressableFeedback
-                key={trip.id}
-                onPress={() => router.push(`/rides/${trip.id}`)}
-                accessibilityRole="button"
-                accessibilityLabel={`View ride ${trip.id.slice(0, 8)}`}
-              >
-                <TripStatusCard trip={trip} />
-              </PressableFeedback>
-            ))
+            trips.map((trip) => {
+              const rideRow = trip as unknown as RideTripListRow;
+              const canPayOnline =
+                Boolean(rideRow.tripId) &&
+                !trip.status.startsWith('cancelled') &&
+                rideRow.paymentMethod === 'online' &&
+                rideRow.paymentStatus !== 'captured';
+              return (
+                <View key={trip.id} className="gap-2">
+                  <PressableFeedback
+                    onPress={() => router.push(`/rides/${trip.id}`)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`View ride ${trip.id.slice(0, 8)}`}
+                  >
+                    <TripStatusCard trip={trip} />
+                  </PressableFeedback>
+                  {canPayOnline && rideRow.tripId ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="self-end rounded-full"
+                      onPress={() => void initiateRidePayment(rideRow.tripId!)}
+                    >
+                      <Button.Label>
+                        {rideRow.paymentStatus === 'failed' ? 'Retry Online Payment' : 'Pay Online'}
+                      </Button.Label>
+                    </Button>
+                  ) : null}
+                </View>
+              );
+            })
           )}
 
           <BottomSheet
@@ -1191,6 +1420,32 @@ export default function CustomerRidesScreen() {
               </View>
             </View>
           </BottomSheet>
+
+          <PaymentGatewaySheet
+            visible={paymentSheet.visible}
+            title="Ride Online Payment"
+            provider={paymentSheet.provider}
+            status={paymentSheet.status}
+            message={paymentSheet.message}
+            providerTransactionId={paymentSheet.providerTransactionId}
+            checkoutPayload={paymentSheet.checkoutPayload}
+            clientSecret={paymentSheet.clientSecret}
+            onCheckStatus={
+              paymentSheet.tripId ? () => checkRidePaymentStatus(paymentSheet.tripId!) : undefined
+            }
+            onRetry={
+              paymentSheet.tripId ? () => void initiateRidePayment(paymentSheet.tripId!) : undefined
+            }
+            primaryActionLabel="Done"
+            onPrimaryAction={() => {
+              setPaymentSheet((prev) => ({ ...prev, visible: false }));
+              void loadData();
+            }}
+            onClose={() => {
+              if (paymentSheet.status === 'initiating') return;
+              setPaymentSheet((prev) => ({ ...prev, visible: false }));
+            }}
+          />
         </ScrollView>
       </View>
 

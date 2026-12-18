@@ -10,6 +10,10 @@ import {
   AppSelect,
   AppSpinner,
   MapPreview,
+  PaymentGatewayModal,
+  type PaymentCheckoutPayload,
+  type PaymentGatewayProvider,
+  type PaymentGatewayStatus,
   RideEstimateCard,
   RideRequestForm,
   StarRatingForm,
@@ -41,6 +45,8 @@ interface CustomerRideRow {
   estimatedFare: string | number;
   finalFare?: string | number | null;
   currency?: string;
+  paymentMethod?: string | null;
+  paymentStatus?: string | null;
   createdAt?: string;
   driver?: {
     name: string;
@@ -50,6 +56,32 @@ interface CustomerRideRow {
     latitude: number | null;
     longitude: number | null;
   } | null;
+}
+
+type RideTripWithPayment = RideTripSummary & {
+  paymentMethod?: string | null;
+  paymentStatus?: string | null;
+};
+
+interface RidePaymentModalState {
+  open: boolean;
+  tripId: string | null;
+  provider?: PaymentGatewayProvider | null;
+  status: PaymentGatewayStatus;
+  amountLabel?: string;
+  providerTransactionId?: string | null;
+  checkoutPayload?: PaymentCheckoutPayload | null;
+  clientSecret?: string | null;
+  message?: string;
+}
+
+interface RidePaymentIntentResponse {
+  status?: string;
+  paymentStatus?: string;
+  provider?: PaymentGatewayProvider | null;
+  providerTransactionId?: string | null;
+  checkoutPayload?: PaymentCheckoutPayload | null;
+  clientSecret?: string | null;
 }
 
 const TERMINAL_STATUSES = new Set([
@@ -71,8 +103,13 @@ export default function RidesClient() {
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'online' | 'wallet'>('cash');
   const [requesting, setRequesting] = useState(false);
   const [rides, setRides] = useState<CustomerRideRow[]>([]);
-  const [tripDetailsById, setTripDetailsById] = useState<Record<string, RideTripSummary>>({});
+  const [tripDetailsById, setTripDetailsById] = useState<Record<string, RideTripWithPayment>>({});
   const [ratingTripId, setRatingTripId] = useState<string | null>(null);
+  const [paymentModal, setPaymentModal] = useState<RidePaymentModalState>({
+    open: false,
+    tripId: null,
+    status: 'initiating',
+  });
   const [loading, setLoading] = useState(true);
   const idempotencyRef = useRef<{ categoryId: string; key: string } | null>(null);
 
@@ -86,22 +123,22 @@ export default function RidesClient() {
       const list = Array.isArray(rideRes) ? rideRes : [];
       setRides(list);
 
-      const completedTripIds = list
-        .filter((r) => r.status === 'completed' && r.tripId)
-        .slice(0, 6)
+      const tripIdsToFetch = list
+        .filter((r) => r.tripId && (r.status === 'completed' || !TERMINAL_STATUSES.has(r.status)))
+        .slice(0, 8)
         .map((r) => r.tripId as string);
-      if (completedTripIds.length > 0) {
+      if (tripIdsToFetch.length > 0) {
         const tripEntries = await Promise.all(
-          completedTripIds.map(async (tid) => {
+          tripIdsToFetch.map(async (tid) => {
             try {
-              const detail = await customerApi.get<RideTripSummary>(`/rides/trips/${tid}`);
+              const detail = await customerApi.get<RideTripWithPayment>(`/rides/trips/${tid}`);
               return [tid, detail] as const;
             } catch {
               return null;
             }
           }),
         );
-        const map: Record<string, RideTripSummary> = {};
+        const map: Record<string, RideTripWithPayment> = {};
         for (const entry of tripEntries) {
           if (entry) map[entry[0]] = entry[1];
         }
@@ -152,6 +189,86 @@ export default function RidesClient() {
     }
   };
 
+  const initiateRidePayment = useCallback(
+    async (tripId: string, amountLabel?: string) => {
+      setPaymentModal({
+        open: true,
+        tripId,
+        status: 'initiating',
+        amountLabel,
+        message: 'Creating online ride payment session...',
+      });
+      try {
+        const res = await customerApi.post<RidePaymentIntentResponse>(
+          `/rides/trips/${tripId}/payment/intent`,
+        );
+        const resolvedStatus = res.paymentStatus ?? res.status;
+        if (resolvedStatus === 'captured') {
+          setPaymentModal({
+            open: true,
+            tripId,
+            provider: res.provider ?? 'mock',
+            status: 'success',
+            amountLabel,
+            providerTransactionId: res.providerTransactionId ?? null,
+            checkoutPayload: res.checkoutPayload ?? null,
+            clientSecret: res.clientSecret ?? null,
+            message: 'Ride payment confirmed! Thank you for riding with AllGo.',
+          });
+          appToast.success('Ride Payment Confirmed');
+          await loadRides();
+          return;
+        }
+        setPaymentModal({
+          open: true,
+          tripId,
+          provider: res.provider ?? 'razorpay',
+          status: 'pending',
+          amountLabel,
+          providerTransactionId: res.providerTransactionId ?? null,
+          checkoutPayload: res.checkoutPayload ?? null,
+          clientSecret: res.clientSecret ?? null,
+          message: 'Complete your ride fare payment in the gateway window.',
+        });
+      } catch (err) {
+        setPaymentModal({
+          open: true,
+          tripId,
+          status: 'failed',
+          amountLabel,
+          message:
+            err instanceof Error ? err.message : 'Unable to initiate ride payment. Please retry.',
+        });
+      }
+    },
+    [loadRides],
+  );
+
+  const checkRidePaymentStatus = useCallback(
+    async (tripId: string): Promise<boolean> => {
+      const detail = await customerApi.get<RideTripWithPayment>(`/rides/trips/${tripId}`);
+      if (detail.paymentStatus === 'captured') {
+        setPaymentModal((prev) => ({
+          ...prev,
+          status: 'success',
+          message: 'Ride payment confirmed!',
+        }));
+        appToast.success('Ride Payment Confirmed');
+        await loadRides();
+        return true;
+      }
+      if (detail.paymentStatus === 'failed') {
+        setPaymentModal((prev) => ({
+          ...prev,
+          status: 'failed',
+          message: 'Ride payment failed. Please retry.',
+        }));
+      }
+      return false;
+    },
+    [loadRides],
+  );
+
   const handleRequestRide = async () => {
     if (!pickup || !dropoff || !selectedCategoryId) {
       appToast.warning('Select a ride option', 'Estimate fares and select a vehicle category.');
@@ -165,21 +282,31 @@ export default function RidesClient() {
           key: `ride_${crypto.randomUUID()}`,
         };
       }
-      await customerApi.post('/rides/request', {
-        categoryId: selectedCategoryId,
-        pickupAddress: pickupAddress.trim() || 'Pickup Point',
-        pickupLatitude: pickup.latitude,
-        pickupLongitude: pickup.longitude,
-        dropoffAddress: dropoffAddress.trim() || 'Dropoff Point',
-        dropoffLatitude: dropoff.latitude,
-        dropoffLongitude: dropoff.longitude,
-        paymentMethod,
-        idempotencyKey: idempotencyRef.current.key,
-      });
+      const created = await customerApi.post<{ id?: string; tripId?: string | null }>(
+        '/rides/request',
+        {
+          categoryId: selectedCategoryId,
+          pickupAddress: pickupAddress.trim() || 'Pickup Point',
+          pickupLatitude: pickup.latitude,
+          pickupLongitude: pickup.longitude,
+          dropoffAddress: dropoffAddress.trim() || 'Dropoff Point',
+          dropoffLatitude: dropoff.latitude,
+          dropoffLongitude: dropoff.longitude,
+          paymentMethod,
+          idempotencyKey: idempotencyRef.current.key,
+        },
+      );
       idempotencyRef.current = null;
+      const selectedEst = estimates.find((e) => e.categoryId === selectedCategoryId);
       setEstimates([]);
       appToast.success('Ride requested', 'Searching for a nearby mobility partner.');
       await loadRides();
+      if (paymentMethod === 'online' && created?.tripId) {
+        await initiateRidePayment(
+          created.tripId,
+          selectedEst ? formatCurrency(selectedEst.totalFare, 'INR') : undefined,
+        );
+      }
     } catch (err) {
       appToast.danger('Request failed', err instanceof Error ? err.message : 'Unable to book ride');
     } finally {
@@ -291,6 +418,13 @@ export default function RidesClient() {
                       const isActive = !TERMINAL_STATUSES.has(r.status);
                       const fare = r.finalFare ?? r.estimatedFare;
                       const tripDetail = r.tripId ? tripDetailsById[r.tripId] : undefined;
+                      const effectivePaymentMethod = r.paymentMethod ?? tripDetail?.paymentMethod;
+                      const effectivePaymentStatus = r.paymentStatus ?? tripDetail?.paymentStatus;
+                      const canPayOnline =
+                        Boolean(r.tripId) &&
+                        !r.status.startsWith('cancelled') &&
+                        effectivePaymentMethod === 'online' &&
+                        effectivePaymentStatus !== 'captured';
                       const canRate =
                         r.status === 'completed' &&
                         Boolean(r.tripId) &&
@@ -317,6 +451,25 @@ export default function RidesClient() {
                                 >
                                   {r.status.replace(/_/g, ' ').toUpperCase()}
                                 </Chip>
+                                {effectivePaymentMethod === 'online' ? (
+                                  <Chip
+                                    size="sm"
+                                    color={
+                                      effectivePaymentStatus === 'captured'
+                                        ? 'success'
+                                        : effectivePaymentStatus === 'failed'
+                                          ? 'danger'
+                                          : 'warning'
+                                    }
+                                    variant="soft"
+                                  >
+                                    {effectivePaymentStatus === 'captured'
+                                      ? 'PAID ONLINE'
+                                      : effectivePaymentStatus === 'failed'
+                                        ? 'PAYMENT FAILED'
+                                        : 'PAYMENT PENDING'}
+                                  </Chip>
+                                ) : null}
                                 {r.startPin && isActive ? (
                                   <Chip size="sm" color="success" variant="soft">
                                     Start PIN: {r.startPin}
@@ -413,6 +566,23 @@ export default function RidesClient() {
                               </Button>
                             ) : null}
 
+                            {canPayOnline && r.tripId ? (
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                onPress={() =>
+                                  void initiateRidePayment(
+                                    r.tripId!,
+                                    formatCurrency(Number(fare), r.currency || 'INR'),
+                                  )
+                                }
+                              >
+                                {effectivePaymentStatus === 'failed'
+                                  ? 'Retry Payment'
+                                  : 'Pay Online'}
+                              </Button>
+                            ) : null}
+
                             {canRate && r.tripId ? (
                               <Button
                                 size="sm"
@@ -452,6 +622,34 @@ export default function RidesClient() {
           </div>
         </div>
       </div>
+
+      <PaymentGatewayModal
+        open={paymentModal.open}
+        title="Ride Online Payment"
+        provider={paymentModal.provider}
+        status={paymentModal.status}
+        amountLabel={paymentModal.amountLabel}
+        providerTransactionId={paymentModal.providerTransactionId}
+        checkoutPayload={paymentModal.checkoutPayload}
+        clientSecret={paymentModal.clientSecret}
+        message={paymentModal.message}
+        onCheckStatus={
+          paymentModal.tripId ? () => checkRidePaymentStatus(paymentModal.tripId!) : undefined
+        }
+        onRetry={
+          paymentModal.tripId
+            ? () => void initiateRidePayment(paymentModal.tripId!, paymentModal.amountLabel)
+            : undefined
+        }
+        primaryActionLabel="Done"
+        onPrimaryAction={() => {
+          setPaymentModal((prev) => ({ ...prev, open: false }));
+          void loadRides();
+        }}
+        onClose={() => {
+          setPaymentModal((prev) => ({ ...prev, open: false }));
+        }}
+      />
     </CustomerShell>
   );
 }

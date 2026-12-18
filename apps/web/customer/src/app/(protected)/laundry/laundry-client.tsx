@@ -11,6 +11,10 @@ import {
   AppInput,
   AppSelect,
   AppSpinner,
+  PaymentGatewayModal,
+  type PaymentCheckoutPayload,
+  type PaymentGatewayProvider,
+  type PaymentGatewayStatus,
   appToast,
   useLiveEvents,
 } from '@org/ui-web';
@@ -51,7 +55,30 @@ interface LaundryBookingRow {
   adjustedTotalAmount?: string | null;
   actualWeightKg?: string | null;
   garmentTagCode?: string | null;
+  paymentMethod?: string | null;
+  paymentStatus?: string | null;
   createdAt: string;
+}
+
+interface LaundryPaymentModalState {
+  open: boolean;
+  bookingId: string | null;
+  provider?: PaymentGatewayProvider | null;
+  status: PaymentGatewayStatus;
+  amountLabel?: string;
+  providerTransactionId?: string | null;
+  checkoutPayload?: PaymentCheckoutPayload | null;
+  clientSecret?: string | null;
+  message?: string;
+}
+
+interface LaundryPaymentInitiateResponse {
+  status?: string;
+  paymentStatus?: string;
+  provider?: PaymentGatewayProvider | null;
+  providerTransactionId?: string | null;
+  checkoutPayload?: PaymentCheckoutPayload | null;
+  clientSecret?: string | null;
 }
 
 interface CustomerAddressRow {
@@ -91,6 +118,11 @@ export default function LaundryClient() {
   const [loadingServices, setLoadingServices] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [paymentModal, setPaymentModal] = useState<LaundryPaymentModalState>({
+    open: false,
+    bookingId: null,
+    status: 'initiating',
+  });
 
   const loadInitial = useCallback(async () => {
     setError(null);
@@ -172,6 +204,88 @@ export default function LaundryClient() {
   );
   const deliveryFee = selectedItems.length > 0 ? 30 : 0;
 
+  const initiateLaundryPayment = useCallback(
+    async (bookingId: string, amountLabel?: string) => {
+      setPaymentModal({
+        open: true,
+        bookingId,
+        status: 'initiating',
+        amountLabel,
+        message: 'Initiating online laundry payment...',
+      });
+      try {
+        const payRes = await customerApi.post<LaundryPaymentInitiateResponse>(
+          `/laundry/bookings/${bookingId}/payment/initiate`,
+        );
+        const resolvedStatus = payRes.paymentStatus ?? payRes.status;
+        if (resolvedStatus === 'captured') {
+          setPaymentModal({
+            open: true,
+            bookingId,
+            provider: payRes.provider ?? 'mock',
+            status: 'success',
+            amountLabel,
+            providerTransactionId: payRes.providerTransactionId ?? null,
+            checkoutPayload: payRes.checkoutPayload ?? null,
+            clientSecret: payRes.clientSecret ?? null,
+            message: 'Laundry payment confirmed! Pickup is scheduled.',
+          });
+          appToast.success('Laundry pickup booked!', 'Online payment confirmed.');
+          await loadInitial();
+          return;
+        }
+        setPaymentModal({
+          open: true,
+          bookingId,
+          provider: payRes.provider ?? 'razorpay',
+          status: 'pending',
+          amountLabel,
+          providerTransactionId: payRes.providerTransactionId ?? null,
+          checkoutPayload: payRes.checkoutPayload ?? null,
+          clientSecret: payRes.clientSecret ?? null,
+          message: 'Complete your online payment in the gateway window to confirm pickup.',
+        });
+      } catch (err) {
+        setPaymentModal({
+          open: true,
+          bookingId,
+          status: 'failed',
+          amountLabel,
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Unable to initiate laundry payment. Please retry or pay from the booking page.',
+        });
+      }
+    },
+    [loadInitial],
+  );
+
+  const checkLaundryPaymentStatus = useCallback(
+    async (bookingId: string): Promise<boolean> => {
+      const detail = await customerApi.get<LaundryBookingRow>(`/laundry/bookings/${bookingId}`);
+      if (detail.paymentStatus === 'captured') {
+        setPaymentModal((prev) => ({
+          ...prev,
+          status: 'success',
+          message: 'Laundry payment captured and pickup confirmed!',
+        }));
+        appToast.success('Payment Confirmed', 'Your laundry pickup is confirmed.');
+        await loadInitial();
+        return true;
+      }
+      if (detail.paymentStatus === 'failed') {
+        setPaymentModal((prev) => ({
+          ...prev,
+          status: 'failed',
+          message: 'Laundry payment failed. Please retry.',
+        }));
+      }
+      return false;
+    },
+    [loadInitial],
+  );
+
   const handleBookLaundry = async () => {
     if (!selectedShopId) {
       appToast.warning('Select a laundry hub', 'Choose a laundry partner first.');
@@ -202,9 +316,14 @@ export default function LaundryClient() {
           quantity: entry.quantity,
         })),
       });
-      appToast.success('Laundry pickup booked!', 'Track pickup, hub weighing, and delivery below.');
       setQuantities({});
       setInstructions('');
+      if (paymentMethod === 'online') {
+        void loadInitial();
+        await initiateLaundryPayment(created.id, formatCurrency(subtotal + deliveryFee, 'INR'));
+        return;
+      }
+      appToast.success('Laundry pickup booked!', 'Track pickup, hub weighing, and delivery below.');
       router.push(`/laundry/${created.id}`);
     } catch (err) {
       appToast.danger(
@@ -507,6 +626,25 @@ export default function LaundryClient() {
                                 'INR',
                               )}
                             </span>
+                            {b.paymentMethod === 'online' &&
+                            b.paymentStatus !== 'captured' &&
+                            !b.status.startsWith('cancelled') ? (
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                onPress={() =>
+                                  void initiateLaundryPayment(
+                                    b.id,
+                                    formatCurrency(
+                                      Number(b.adjustedTotalAmount ?? b.totalAmount),
+                                      'INR',
+                                    ),
+                                  )
+                                }
+                              >
+                                Pay Online
+                              </Button>
+                            ) : null}
                             <Button
                               size="sm"
                               variant="outline"
@@ -525,6 +663,39 @@ export default function LaundryClient() {
           </div>
         )}
       </div>
+
+      <PaymentGatewayModal
+        open={paymentModal.open}
+        title="Laundry Online Payment"
+        provider={paymentModal.provider}
+        status={paymentModal.status}
+        amountLabel={paymentModal.amountLabel}
+        providerTransactionId={paymentModal.providerTransactionId}
+        checkoutPayload={paymentModal.checkoutPayload}
+        clientSecret={paymentModal.clientSecret}
+        message={paymentModal.message}
+        onCheckStatus={
+          paymentModal.bookingId
+            ? () => checkLaundryPaymentStatus(paymentModal.bookingId!)
+            : undefined
+        }
+        onRetry={
+          paymentModal.bookingId
+            ? () => void initiateLaundryPayment(paymentModal.bookingId!, paymentModal.amountLabel)
+            : undefined
+        }
+        primaryActionLabel="Track Booking"
+        onPrimaryAction={() => {
+          const targetId = paymentModal.bookingId;
+          setPaymentModal((prev) => ({ ...prev, open: false }));
+          if (targetId) router.push(`/laundry/${targetId}`);
+        }}
+        onClose={() => {
+          const targetId = paymentModal.bookingId;
+          setPaymentModal((prev) => ({ ...prev, open: false }));
+          if (targetId) router.push(`/laundry/${targetId}`);
+        }}
+      />
     </CustomerShell>
   );
 }

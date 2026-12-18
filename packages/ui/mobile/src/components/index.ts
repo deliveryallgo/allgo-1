@@ -75,6 +75,7 @@ export * from './catalog/merchant-item-row';
 export * from './catalog/item-form';
 export * from './catalog/stock-adjuster';
 export * from './catalog/category-chips';
+export * from './commerce/payment-gateway-sheet';
 export * from './money/payout-card';
 export * from './money/simple-bar-chart';
 export * from './money/kpi-grid';

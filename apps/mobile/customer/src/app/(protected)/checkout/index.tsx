@@ -8,6 +8,10 @@ import {
   AppEmptyState,
   BottomSheet,
   BundlePromoBanner,
+  type MobilePaymentCheckoutPayload,
+  type MobilePaymentGatewayProvider,
+  type MobilePaymentGatewayStatus,
+  PaymentGatewaySheet,
   PriceSummary,
   SegmentedControl,
   formatPaiseAsInr,
@@ -62,9 +66,12 @@ interface StoreOfferSummary {
 interface OnlinePaymentSheetState {
   visible: boolean;
   orderId: string | null;
-  status: 'initiating' | 'pending' | 'success' | 'failed';
+  provider?: MobilePaymentGatewayProvider | null;
+  status: MobilePaymentGatewayStatus;
   message: string;
   providerTransactionId?: string | null;
+  checkoutPayload?: MobilePaymentCheckoutPayload | null;
+  clientSecret?: string | null;
 }
 
 const ONLINE_CHANNELS: Array<{
@@ -76,6 +83,13 @@ const ONLINE_CHANNELS: Array<{
   { value: 'card', label: 'Card', description: 'Credit or Debit card (Visa, Mastercard, RuPay)' },
   { value: 'netbanking', label: 'Netbanking', description: 'All major Indian banks' },
 ];
+
+const DELIVERY_INSTRUCTION_PRESETS = [
+  'Leave at door',
+  "Don't ring bell",
+  'Call on arrival',
+  'Leave with guard',
+] as const;
 
 export default function CustomerCheckoutScreen() {
   const { offerCode: initialOfferCode } = useLocalSearchParams<{ offerCode?: string }>();
@@ -100,6 +114,9 @@ export default function CustomerCheckoutScreen() {
   const [onlineChannelSheetOpen, setOnlineChannelSheetOpen] = useState(false);
   const [deliveryTimeOption, setDeliveryTimeOption] = useState<DeliveryTimeOption>('asap');
   const [scheduledTimeNote, setScheduledTimeNote] = useState('');
+  const [cookingInstructions, setCookingInstructions] = useState('');
+  const [avoidCutlery, setAvoidCutlery] = useState(false);
+  const [selectedDeliveryPresets, setSelectedDeliveryPresets] = useState<string[]>([]);
   const [deliveryInstructions, setDeliveryInstructions] = useState('');
   const [offersSheetOpen, setOffersSheetOpen] = useState(false);
   const [storeOffers, setStoreOffers] = useState<StoreOfferSummary[]>([]);
@@ -174,9 +191,7 @@ export default function CustomerCheckoutScreen() {
       setWalletBalancePaise(walletResult.value.balancePaise);
     } else {
       const reason = walletResult.reason;
-      setWalletError(
-        reason instanceof Error ? reason.message : 'Unable to check wallet balance',
-      );
+      setWalletError(reason instanceof Error ? reason.message : 'Unable to check wallet balance');
     }
   }, []);
 
@@ -288,7 +303,7 @@ export default function CustomerCheckoutScreen() {
     setOffersError(null);
     try {
       const list = await mobileCustomerApi.request<StoreOfferSummary[]>(
-        `/stores/${cartMerchantId}/offers`,
+        `/catalog/stores/${cartMerchantId}/offers`,
       );
       setStoreOffers(list);
     } catch (err) {
@@ -311,7 +326,10 @@ export default function CustomerCheckoutScreen() {
       try {
         const payRes = await mobileCustomerApi.request<{
           status?: string;
-          providerTransactionId?: string;
+          provider?: MobilePaymentGatewayProvider | null;
+          providerTransactionId?: string | null;
+          checkoutPayload?: MobilePaymentCheckoutPayload | null;
+          clientSecret?: string | null;
         }>(`/orders/${encodeURIComponent(orderId)}/payment/initiate`, { method: 'POST' });
 
         if (payRes.status === 'captured') {
@@ -322,17 +340,23 @@ export default function CustomerCheckoutScreen() {
           setPaymentSheet({
             visible: true,
             orderId,
+            provider: payRes.provider ?? 'mock',
             status: 'success',
             message: `${channelLabel} payment confirmed! Your order is now confirmed.`,
             providerTransactionId: payRes.providerTransactionId ?? null,
+            checkoutPayload: payRes.checkoutPayload ?? null,
+            clientSecret: payRes.clientSecret ?? null,
           });
         } else {
           setPaymentSheet({
             visible: true,
             orderId,
+            provider: payRes.provider ?? 'razorpay',
             status: 'pending',
-            message: `Payment status is "${payRes.status ?? 'pending'}". You can retry or complete it from the order screen.`,
+            message: `Payment status is "${payRes.status ?? 'pending'}". Complete checkout or check status below.`,
             providerTransactionId: payRes.providerTransactionId ?? null,
+            checkoutPayload: payRes.checkoutPayload ?? null,
+            clientSecret: payRes.clientSecret ?? null,
           });
         }
       } catch (payErr) {
@@ -350,9 +374,55 @@ export default function CustomerCheckoutScreen() {
     [cartMerchantId, clearAppliedOfferCode, clearCachedStoreCart, onlineChannel],
   );
 
+  const checkOnlinePaymentStatus = useCallback(
+    async (orderId: string): Promise<boolean> => {
+      const channelLabel =
+        ONLINE_CHANNELS.find((c) => c.value === onlineChannel)?.label ?? 'Online';
+      const detail = await mobileCustomerApi.request<{
+        status?: string;
+        paymentStatus?: string;
+        order?: { status?: string; paymentStatus?: string };
+      }>(`/orders/${encodeURIComponent(orderId)}`);
+      const paymentStatus = detail.paymentStatus ?? detail.order?.paymentStatus;
+      const orderStatus = detail.status ?? detail.order?.status;
+
+      if (paymentStatus === 'captured') {
+        if (cartMerchantId) {
+          clearCachedStoreCart(cartMerchantId);
+          clearAppliedOfferCode(cartMerchantId);
+        }
+        setPaymentSheet((prev) => ({
+          ...prev,
+          status: 'success',
+          message: `${channelLabel} payment confirmed! Your order is now confirmed.`,
+        }));
+        return true;
+      }
+
+      if (paymentStatus === 'failed' || orderStatus === 'cancelled') {
+        setPaymentSheet((prev) => ({
+          ...prev,
+          status: 'failed',
+          message: 'Payment failed or was cancelled. Please retry.',
+        }));
+      }
+      return false;
+    },
+    [cartMerchantId, clearAppliedOfferCode, clearCachedStoreCart, onlineChannel],
+  );
+
   const selectedAddress = addresses.find((a) => a.id === selectedAddressId) ?? null;
   const selectedOnlineChannelMeta =
     ONLINE_CHANNELS.find((c) => c.value === onlineChannel) ?? ONLINE_CHANNELS[0];
+
+  const toggleDeliveryPreset = (preset: string) => {
+    setSelectedDeliveryPresets((prev) =>
+      prev.includes(preset) ? prev.filter((item) => item !== preset) : [...prev, preset],
+    );
+  };
+
+  const isFoodCheckout =
+    derivedOrderType === ORDER_TYPES.FOOD || derivedOrderType === ORDER_TYPES.HOME_FOOD;
 
   const buildOrderNotes = (): string | undefined => {
     const parts: string[] = [];
@@ -361,6 +431,15 @@ export default function CustomerCheckoutScreen() {
       parts.push(windowNote ? `Scheduled delivery: ${windowNote}` : 'Scheduled delivery');
     } else {
       parts.push('Delivery: ASAP');
+    }
+    if (isFoodCheckout && avoidCutlery) {
+      parts.push('No cutlery');
+    }
+    if (isFoodCheckout && cookingInstructions.trim()) {
+      parts.push(`Cooking: ${cookingInstructions.trim()}`);
+    }
+    if (selectedDeliveryPresets.length > 0) {
+      parts.push(`Delivery prefs: ${selectedDeliveryPresets.join(', ')}`);
     }
     if (deliveryInstructions.trim()) {
       parts.push(`Instructions: ${deliveryInstructions.trim()}`);
@@ -395,8 +474,7 @@ export default function CustomerCheckoutScreen() {
         });
         const createdOrderId = 'order' in created ? created.order.id : created.id;
         const finalStatus = 'order' in created ? created.order.status : created.status;
-        const serverTotal =
-          'order' in created ? created.order.totalAmount : created.totalAmount;
+        const serverTotal = 'order' in created ? created.order.totalAmount : created.totalAmount;
 
         if (finalStatus === 'confirmed') {
           clearCachedStoreCart(cartMerchantId);
@@ -405,10 +483,7 @@ export default function CustomerCheckoutScreen() {
         return { createdOrderId, finalStatus, serverTotal };
       });
 
-      if (
-        outcome.serverTotal &&
-        Number.parseFloat(outcome.serverTotal) !== quote.totalAmount
-      ) {
+      if (outcome.serverTotal && Number.parseFloat(outcome.serverTotal) !== quote.totalAmount) {
         showToast({
           title: 'Price updated at checkout',
           description: `Authoritative total: ₹${outcome.serverTotal}`,
@@ -622,6 +697,42 @@ export default function CustomerCheckoutScreen() {
         ) : null}
       </View>
 
+      {isFoodCheckout ? (
+        <View className="gap-2.5">
+          <Text className="text-lg font-semibold text-foreground">Cooking & Cutlery</Text>
+          <Input
+            value={cookingInstructions}
+            onChangeText={setCookingInstructions}
+            placeholder="Cooking requests (e.g. Less spicy, no onion/garlic)"
+            maxLength={200}
+          />
+          <PressableFeedback
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: avoidCutlery }}
+            onPress={() => setAvoidCutlery((prev) => !prev)}
+            className={`flex-row items-center justify-between gap-3 rounded-2xl border p-3.5 ${
+              avoidCutlery ? 'border-success bg-success/10' : 'border-border bg-surface'
+            }`}
+          >
+            <View className="flex-1 gap-0.5">
+              <Text className="text-sm font-semibold text-foreground">
+                Don&apos;t send cutlery, tissues &amp; straws
+              </Text>
+              <Text className="text-xs text-muted">
+                Reduce single-use plastic with your meal delivery
+              </Text>
+            </View>
+            <View
+              className={`h-5 w-5 items-center justify-center rounded-md border ${
+                avoidCutlery ? 'border-success bg-success' : 'border-border bg-background'
+              }`}
+            >
+              {avoidCutlery ? <Text className="text-xs font-bold text-white">✓</Text> : null}
+            </View>
+          </PressableFeedback>
+        </View>
+      ) : null}
+
       <View className="gap-2">
         <Text className="text-lg font-semibold text-foreground">Delivery Timing & Notes</Text>
         <SegmentedControl
@@ -640,6 +751,32 @@ export default function CustomerCheckoutScreen() {
             maxLength={120}
           />
         ) : null}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <View className="flex-row gap-2 py-0.5">
+            {DELIVERY_INSTRUCTION_PRESETS.map((preset) => {
+              const selected = selectedDeliveryPresets.includes(preset);
+              return (
+                <PressableFeedback
+                  key={preset}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => toggleDeliveryPreset(preset)}
+                  className={`rounded-full border px-3 py-1.5 ${
+                    selected ? 'border-accent bg-accent/10' : 'border-border bg-surface'
+                  }`}
+                >
+                  <Text
+                    className={`text-xs font-semibold ${
+                      selected ? 'text-accent' : 'text-foreground'
+                    }`}
+                  >
+                    {preset}
+                  </Text>
+                </PressableFeedback>
+              );
+            })}
+          </View>
+        </ScrollView>
         <Input
           value={deliveryInstructions}
           onChangeText={setDeliveryInstructions}
@@ -955,85 +1092,40 @@ export default function CustomerCheckoutScreen() {
         </View>
       </BottomSheet>
 
-      <BottomSheet
+      <PaymentGatewaySheet
         visible={paymentSheet.visible}
         title="Online Payment"
+        provider={paymentSheet.provider}
+        status={paymentSheet.status}
+        message={paymentSheet.message}
+        providerTransactionId={paymentSheet.providerTransactionId}
+        checkoutPayload={paymentSheet.checkoutPayload}
+        clientSecret={paymentSheet.clientSecret}
+        onCheckStatus={
+          paymentSheet.orderId ? () => checkOnlinePaymentStatus(paymentSheet.orderId!) : undefined
+        }
+        onRetry={
+          paymentSheet.orderId
+            ? () => {
+                void initiateOnlinePayment(paymentSheet.orderId!);
+              }
+            : undefined
+        }
+        primaryActionLabel={
+          paymentSheet.status === 'success' ? 'Track Order' : 'Continue to Order Screen'
+        }
+        onPrimaryAction={() => {
+          const targetId = paymentSheet.orderId;
+          setPaymentSheet((prev) => ({ ...prev, visible: false }));
+          if (targetId) router.replace(`/orders/${targetId}`);
+        }}
         onClose={() => {
           if (paymentSheet.status === 'initiating') return;
           const targetId = paymentSheet.orderId;
           setPaymentSheet((prev) => ({ ...prev, visible: false }));
           if (targetId) router.replace(`/orders/${targetId}`);
         }}
-      >
-        <View className="gap-3.5">
-          <View className="gap-2 rounded-2xl border border-border bg-surface p-4">
-            {paymentSheet.status === 'initiating' ? (
-              <View className="items-center gap-2 py-2">
-                <ActivityIndicator size="large" />
-                <Text className="text-center text-sm font-semibold text-foreground">
-                  {paymentSheet.message}
-                </Text>
-              </View>
-            ) : (
-              <View className="gap-1.5">
-                <Text
-                  className={`text-sm font-bold ${
-                    paymentSheet.status === 'success'
-                      ? 'text-success'
-                      : paymentSheet.status === 'failed'
-                        ? 'text-danger'
-                        : 'text-warning'
-                  }`}
-                >
-                  {paymentSheet.status === 'success'
-                    ? 'Payment Confirmed'
-                    : paymentSheet.status === 'failed'
-                      ? 'Payment Failed'
-                      : 'Payment Pending'}
-                </Text>
-                <Text className="text-xs leading-5 text-muted">{paymentSheet.message}</Text>
-                {paymentSheet.providerTransactionId ? (
-                  <Text className="text-[11px] text-muted">
-                    Ref: {paymentSheet.providerTransactionId}
-                  </Text>
-                ) : null}
-              </View>
-            )}
-          </View>
-
-          {paymentSheet.status !== 'initiating' && paymentSheet.orderId ? (
-            <View className="gap-2">
-              {paymentSheet.status !== 'success' ? (
-                <Button
-                  className="rounded-full"
-                  onPress={() => {
-                    if (paymentSheet.orderId) {
-                      void initiateOnlinePayment(paymentSheet.orderId);
-                    }
-                  }}
-                >
-                  <Button.Label>Retry Payment</Button.Label>
-                </Button>
-              ) : null}
-              <Button
-                variant={paymentSheet.status === 'success' ? 'primary' : 'secondary'}
-                className="rounded-full"
-                onPress={() => {
-                  const targetId = paymentSheet.orderId;
-                  setPaymentSheet((prev) => ({ ...prev, visible: false }));
-                  if (targetId) router.replace(`/orders/${targetId}`);
-                }}
-              >
-                <Button.Label>
-                  {paymentSheet.status === 'success'
-                    ? 'Track Order'
-                    : 'Continue to Order Screen'}
-                </Button.Label>
-              </Button>
-            </View>
-          ) : null}
-        </View>
-      </BottomSheet>
+      />
     </ScrollView>
   );
 }

@@ -13,10 +13,15 @@ import {
   AppSpinner,
   CartLineItem,
   MultiCheckoutBanner,
+  PaymentGatewayModal,
+  type PaymentCheckoutPayload,
+  type PaymentGatewayProvider,
+  type PaymentGatewayStatus,
   PriceSummary,
   appToast,
   inferBundleOrderType,
 } from '@org/ui-web';
+import { formatCurrency } from '@org/utils';
 import { CustomerShell } from '../../../components/customer-shell';
 import { customerApi } from '../../../lib/auth';
 
@@ -58,6 +63,27 @@ interface QuoteResponse {
   currency?: string;
 }
 
+interface OrderPaymentModalState {
+  open: boolean;
+  orderId: string | null;
+  orderNumber?: string;
+  provider?: PaymentGatewayProvider | null;
+  status: PaymentGatewayStatus;
+  amountLabel?: string;
+  providerTransactionId?: string | null;
+  checkoutPayload?: PaymentCheckoutPayload | null;
+  clientSecret?: string | null;
+  message?: string;
+}
+
+interface PaymentInitiateResponse {
+  status?: string;
+  provider?: PaymentGatewayProvider | null;
+  providerTransactionId?: string | null;
+  checkoutPayload?: PaymentCheckoutPayload | null;
+  clientSecret?: string | null;
+}
+
 export default function CheckoutClient() {
   const router = useRouter();
   const [carts, setCarts] = useState<CartGroup[]>([]);
@@ -71,6 +97,11 @@ export default function CheckoutClient() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
+  const [paymentModal, setPaymentModal] = useState<OrderPaymentModalState>({
+    open: false,
+    orderId: null,
+    status: 'initiating',
+  });
   const idempotencyRef = useRef<string | null>(null);
 
   const loadCheckoutState = useCallback(async () => {
@@ -153,6 +184,101 @@ export default function CheckoutClient() {
     }
   };
 
+  const initiateOrderPayment = useCallback(
+    async (orderId: string, orderNumber?: string, amountLabel?: string) => {
+      setPaymentModal({
+        open: true,
+        orderId,
+        orderNumber,
+        status: 'initiating',
+        amountLabel,
+        message: 'Initiating online payment session...',
+      });
+      try {
+        const payRes = await customerApi.post<PaymentInitiateResponse>(
+          `/orders/${orderId}/payment/initiate`,
+        );
+        if (payRes.status === 'captured') {
+          setPaymentModal({
+            open: true,
+            orderId,
+            orderNumber,
+            provider: payRes.provider ?? 'mock',
+            status: 'success',
+            amountLabel,
+            providerTransactionId: payRes.providerTransactionId ?? null,
+            checkoutPayload: payRes.checkoutPayload ?? null,
+            clientSecret: payRes.clientSecret ?? null,
+            message: orderNumber
+              ? `Payment confirmed for order ${orderNumber}.`
+              : 'Payment confirmed! Your order is now confirmed.',
+          });
+          appToast.success(
+            'Order Placed',
+            orderNumber ? `Order ${orderNumber} confirmed.` : 'Payment confirmed.',
+          );
+          return;
+        }
+        setPaymentModal({
+          open: true,
+          orderId,
+          orderNumber,
+          provider: payRes.provider ?? 'razorpay',
+          status: 'pending',
+          amountLabel,
+          providerTransactionId: payRes.providerTransactionId ?? null,
+          checkoutPayload: payRes.checkoutPayload ?? null,
+          clientSecret: payRes.clientSecret ?? null,
+          message: 'Complete your payment in the gateway window to confirm this order.',
+        });
+      } catch (err) {
+        setPaymentModal({
+          open: true,
+          orderId,
+          orderNumber,
+          status: 'failed',
+          amountLabel,
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Unable to initiate payment. Please retry or pay from your order screen.',
+        });
+      }
+    },
+    [],
+  );
+
+  const checkOrderPaymentStatus = useCallback(async (orderId: string): Promise<boolean> => {
+    const detail = await customerApi.get<{
+      status?: string;
+      paymentStatus?: string;
+      order?: { status?: string; paymentStatus?: string };
+    }>(`/orders/${orderId}`);
+    const paymentStatus = detail.paymentStatus ?? detail.order?.paymentStatus;
+    const orderStatus = detail.status ?? detail.order?.status;
+
+    if (paymentStatus === 'captured') {
+      setPaymentModal((prev) => ({
+        ...prev,
+        status: 'success',
+        message: prev.orderNumber
+          ? `Payment confirmed for order ${prev.orderNumber}.`
+          : 'Payment captured and order confirmed.',
+      }));
+      appToast.success('Payment Confirmed', 'Your order is confirmed.');
+      return true;
+    }
+
+    if (paymentStatus === 'failed' || orderStatus === 'cancelled') {
+      setPaymentModal((prev) => ({
+        ...prev,
+        status: 'failed',
+        message: 'Payment failed or was cancelled. Please retry.',
+      }));
+    }
+    return false;
+  }, []);
+
   const handlePlaceOrder = async () => {
     if (carts.length === 0) return;
     if (!selectedAddressId) {
@@ -169,7 +295,7 @@ export default function CheckoutClient() {
       if (isBundle) {
         const res = await customerApi.post<{
           bundleId?: string;
-          orders?: Array<{ id: string }>;
+          orders?: Array<{ id: string; status?: string; orderNumber?: string }>;
         }>('/orders/bundle', {
           stores: carts.slice(0, 3).map((cart) => ({
             storeId: cart.storeId,
@@ -181,9 +307,20 @@ export default function CheckoutClient() {
           idempotencyKey: idempotencyRef.current,
         });
         idempotencyRef.current = null;
+        const firstOrder = res.orders?.[0];
+        if (
+          paymentMethod === 'online' &&
+          firstOrder?.id &&
+          firstOrder.status === 'payment_pending'
+        ) {
+          const amountText = quote
+            ? formatCurrency(quote.totalAmount, quote.currency ?? 'INR')
+            : undefined;
+          await initiateOrderPayment(firstOrder.id, firstOrder.orderNumber, amountText);
+          return;
+        }
         appToast.success('Combo Bundle Placed!', '1 partner assigned across your stops.');
-        const firstOrderId = res.orders?.[0]?.id;
-        router.push(firstOrderId ? `/orders/${firstOrderId}` : '/dashboard?tab=orders');
+        router.push(firstOrder?.id ? `/orders/${firstOrder.id}` : '/dashboard?tab=orders');
         return;
       }
 
@@ -213,7 +350,11 @@ export default function CheckoutClient() {
       idempotencyRef.current = null;
 
       if (paymentMethod === 'online' && created.status === 'payment_pending') {
-        await customerApi.post(`/orders/${created.id}/payment/initiate`).catch(() => null);
+        const amountText = quote
+          ? formatCurrency(quote.totalAmount, quote.currency ?? 'INR')
+          : undefined;
+        await initiateOrderPayment(created.id, created.orderNumber, amountText);
+        return;
       }
 
       appToast.success('Order Placed', `Order ${created.orderNumber} confirmed.`);
@@ -418,6 +559,46 @@ export default function CheckoutClient() {
           </div>
         )}
       </div>
+
+      <PaymentGatewayModal
+        open={paymentModal.open}
+        title={
+          paymentModal.orderNumber
+            ? `Pay for Order ${paymentModal.orderNumber}`
+            : 'Complete Order Payment'
+        }
+        provider={paymentModal.provider}
+        status={paymentModal.status}
+        amountLabel={paymentModal.amountLabel}
+        providerTransactionId={paymentModal.providerTransactionId}
+        checkoutPayload={paymentModal.checkoutPayload}
+        clientSecret={paymentModal.clientSecret}
+        message={paymentModal.message}
+        onCheckStatus={
+          paymentModal.orderId ? () => checkOrderPaymentStatus(paymentModal.orderId!) : undefined
+        }
+        onRetry={
+          paymentModal.orderId
+            ? () =>
+                void initiateOrderPayment(
+                  paymentModal.orderId!,
+                  paymentModal.orderNumber,
+                  paymentModal.amountLabel,
+                )
+            : undefined
+        }
+        primaryActionLabel={paymentModal.status === 'success' ? 'Track Order' : 'View Order'}
+        onPrimaryAction={() => {
+          const targetId = paymentModal.orderId;
+          setPaymentModal((prev) => ({ ...prev, open: false }));
+          if (targetId) router.push(`/orders/${targetId}`);
+        }}
+        onClose={() => {
+          const targetId = paymentModal.orderId;
+          setPaymentModal((prev) => ({ ...prev, open: false }));
+          if (targetId) router.push(`/orders/${targetId}`);
+        }}
+      />
     </CustomerShell>
   );
 }
