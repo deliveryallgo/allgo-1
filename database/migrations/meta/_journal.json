@@ -127,6 +127,13 @@
       "when": 1797239108000,
       "tag": "0017_food_discovery_and_modifiers",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797239109000,
+      "tag": "0018_food_checkout_and_tips",
+      "breakpoints": true
     }
   ]
 }

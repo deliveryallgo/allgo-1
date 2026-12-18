@@ -35,8 +35,10 @@ interface OrderQuoteResponse {
   storeId: string;
   distanceKm: number;
   subtotal: number;
+  packagingFee?: number;
   deliveryFee: number;
   platformFee: number;
+  deliveryTip?: number;
   discountAmount: number;
   taxAmount: number;
   totalAmount: number;
@@ -91,6 +93,8 @@ const DELIVERY_INSTRUCTION_PRESETS = [
   'Leave with guard',
 ] as const;
 
+const TIP_PRESETS = [0, 20, 30, 50, 100] as const;
+
 export default function CustomerCheckoutScreen() {
   const { offerCode: initialOfferCode } = useLocalSearchParams<{ offerCode?: string }>();
   const { showToast } = useToast();
@@ -118,6 +122,10 @@ export default function CustomerCheckoutScreen() {
   const [avoidCutlery, setAvoidCutlery] = useState(false);
   const [selectedDeliveryPresets, setSelectedDeliveryPresets] = useState<string[]>([]);
   const [deliveryInstructions, setDeliveryInstructions] = useState('');
+  const [deliveryTip, setDeliveryTip] = useState<number>(0);
+  const [orderForSomeoneElse, setOrderForSomeoneElse] = useState(false);
+  const [recipientName, setRecipientName] = useState('');
+  const [recipientPhone, setRecipientPhone] = useState('');
   const [offersSheetOpen, setOffersSheetOpen] = useState(false);
   const [storeOffers, setStoreOffers] = useState<StoreOfferSummary[]>([]);
   const [offersLoading, setOffersLoading] = useState(false);
@@ -206,6 +214,7 @@ export default function CustomerCheckoutScreen() {
           storeId: cartMerchantId,
           addressId: selectedAddressId,
           offerCode: appliedOffer ?? null,
+          deliveryTip,
           items: cartItems.map((i) => ({
             id: i.catalogItemId,
             variantId: i.variantId ?? null,
@@ -226,6 +235,7 @@ export default function CustomerCheckoutScreen() {
         storeId: cartMerchantId,
         addressId,
         offerCode: promo?.trim() || null,
+        deliveryTip,
         items: cartItems.map((i) => ({
           id: i.catalogItemId,
           variantId: i.variantId ?? null,
@@ -244,6 +254,7 @@ export default function CustomerCheckoutScreen() {
             storeId: cartMerchantId,
             addressId,
             ...(promo?.trim() ? { offerCode: promo.trim() } : {}),
+            ...(deliveryTip > 0 ? { deliveryTip } : {}),
           }),
         });
         if (reqId !== quoteSeqRef.current) return;
@@ -281,7 +292,7 @@ export default function CustomerCheckoutScreen() {
         }
       }
     },
-    [cartItems, cartMerchantId, clearAppliedOfferCode, setAppliedOfferCode, showToast],
+    [cartItems, cartMerchantId, clearAppliedOfferCode, deliveryTip, setAppliedOfferCode, showToast],
   );
 
   useEffect(() => {
@@ -450,11 +461,22 @@ export default function CustomerCheckoutScreen() {
 
   const handleConfirmPlaceOrder = async () => {
     if (!selectedAddressId || !cartMerchantId || !quote) return;
+    if (orderForSomeoneElse && (!recipientName.trim() || recipientPhone.trim().length < 7)) {
+      setConfirmSheetOpen(false);
+      showToast({
+        title: 'Recipient details required',
+        description: 'Enter both a recipient name and valid 7+ digit phone number.',
+        tone: 'warning',
+      });
+      return;
+    }
     setConfirmSheetOpen(false);
     setSubmitting(true);
     try {
       const promoToUse = appliedOffer ?? undefined;
       const orderNotes = buildOrderNotes();
+      const trimmedRecipientName = orderForSomeoneElse ? recipientName.trim() : '';
+      const trimmedRecipientPhone = orderForSomeoneElse ? recipientPhone.trim() : '';
       const outcome = await runWithStoreOrderLock([cartMerchantId], async () => {
         const created = await mobileCustomerApi.request<
           | { order: { id: string; status?: string; totalAmount?: string } }
@@ -467,6 +489,13 @@ export default function CustomerCheckoutScreen() {
             orderType: derivedOrderType,
             paymentMethod,
             expectedTotalAmount: quote.totalAmount,
+            ...(deliveryTip > 0 ? { deliveryTip } : {}),
+            cutleryRequested: !avoidCutlery,
+            ...(selectedDeliveryPresets.length > 0
+              ? { deliveryInstructions: selectedDeliveryPresets }
+              : {}),
+            ...(trimmedRecipientName ? { recipientName: trimmedRecipientName } : {}),
+            ...(trimmedRecipientPhone ? { recipientPhone: trimmedRecipientPhone } : {}),
             ...(promoToUse ? { offerCode: promoToUse } : {}),
             ...(orderNotes ? { notes: orderNotes } : {}),
             idempotencyKey: idempotencyKeyRef.current,
@@ -785,6 +814,83 @@ export default function CustomerCheckoutScreen() {
         />
       </View>
 
+      <View className="gap-2.5 rounded-2xl border border-border bg-surface p-3.5">
+        <View className="gap-0.5">
+          <Text className="text-base font-semibold text-foreground">Tip Your Delivery Partner</Text>
+          <Text className="text-xs text-muted">
+            100% of your tip goes directly to your delivery partner
+          </Text>
+        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <View className="flex-row gap-2 py-0.5">
+            {TIP_PRESETS.map((amount) => {
+              const selected = deliveryTip === amount;
+              return (
+                <PressableFeedback
+                  key={amount}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => setDeliveryTip(amount)}
+                  className={`rounded-full border px-3.5 py-1.5 ${
+                    selected ? 'border-accent bg-accent/10' : 'border-border bg-background'
+                  }`}
+                >
+                  <Text
+                    className={`text-xs font-semibold ${
+                      selected ? 'text-accent' : 'text-foreground'
+                    }`}
+                  >
+                    {amount === 0 ? 'No Tip' : `₹${amount}`}
+                  </Text>
+                </PressableFeedback>
+              );
+            })}
+          </View>
+        </ScrollView>
+      </View>
+
+      <View className="gap-2.5 rounded-2xl border border-border bg-surface p-3.5">
+        <PressableFeedback
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: orderForSomeoneElse }}
+          onPress={() => setOrderForSomeoneElse((prev) => !prev)}
+          className="flex-row items-center justify-between gap-3"
+        >
+          <View className="flex-1 gap-0.5">
+            <Text className="text-sm font-semibold text-foreground">
+              Ordering for someone else?
+            </Text>
+            <Text className="text-xs text-muted">
+              Add receiver name and phone so our partner can coordinate directly
+            </Text>
+          </View>
+          <View
+            className={`h-5 w-5 items-center justify-center rounded-md border ${
+              orderForSomeoneElse ? 'border-accent bg-accent' : 'border-border bg-background'
+            }`}
+          >
+            {orderForSomeoneElse ? <Text className="text-xs font-bold text-white">✓</Text> : null}
+          </View>
+        </PressableFeedback>
+        {orderForSomeoneElse ? (
+          <View className="gap-2 pt-1">
+            <Input
+              value={recipientName}
+              onChangeText={setRecipientName}
+              placeholder="Receiver's full name"
+              maxLength={120}
+            />
+            <Input
+              value={recipientPhone}
+              onChangeText={setRecipientPhone}
+              placeholder="Receiver's phone number (e.g. +919876543210)"
+              keyboardType="phone-pad"
+              maxLength={20}
+            />
+          </View>
+        ) : null}
+      </View>
+
       <View className="gap-2">
         <View className="flex-row items-center justify-between gap-2">
           <Text className="text-lg font-semibold text-foreground">Offer Code</Text>
@@ -977,43 +1083,54 @@ export default function CustomerCheckoutScreen() {
             </Text>
           ) : (
             <View className="gap-2.5">
-              {storeOffers.map((offer) => (
-                <View
-                  key={offer.id}
-                  className="flex-row items-center justify-between gap-3 rounded-2xl border border-border bg-surface p-3.5"
-                >
-                  <View className="flex-1 gap-0.5">
-                    <Text className="text-sm font-bold text-foreground">{offer.title}</Text>
-                    <Text className="text-xs text-muted">
-                      {offer.discountType === 'percentage'
-                        ? `${offer.discountValue}% off`
-                        : `₹${offer.discountValue} off`}
-                      {offer.minOrderAmount ? ` · Min ₹${offer.minOrderAmount}` : ''}
-                    </Text>
+              {storeOffers.map((offer) => {
+                const minOrder = Number.parseFloat(offer.minOrderAmount ?? '0') || 0;
+                const currentSubtotal = quote?.subtotal ?? 0;
+                const shortfall = Math.max(0, Math.ceil(minOrder - currentSubtotal));
+                const isEligible = minOrder <= 0 || shortfall <= 0;
+                return (
+                  <View
+                    key={offer.id}
+                    className="flex-row items-center justify-between gap-3 rounded-2xl border border-border bg-surface p-3.5"
+                  >
+                    <View className="flex-1 gap-0.5">
+                      <Text className="text-sm font-bold text-foreground">{offer.title}</Text>
+                      <Text className="text-xs text-muted">
+                        {offer.discountType === 'percentage'
+                          ? `${offer.discountValue}% off`
+                          : `₹${offer.discountValue} off`}
+                        {offer.minOrderAmount ? ` · Min ₹${offer.minOrderAmount}` : ''}
+                      </Text>
+                      {offer.code ? (
+                        <Text className="mt-0.5 text-xs font-bold text-accent">{offer.code}</Text>
+                      ) : null}
+                      {!isEligible ? (
+                        <Text className="mt-0.5 text-xs font-medium text-warning">
+                          Add ₹{shortfall} more to unlock
+                        </Text>
+                      ) : null}
+                    </View>
                     {offer.code ? (
-                      <Text className="mt-0.5 text-xs font-bold text-accent">{offer.code}</Text>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="rounded-full"
+                        isDisabled={!selectedAddressId || quoting || !isEligible}
+                        onPress={() => {
+                          const code = offer.code!;
+                          setOfferCode(code);
+                          setOffersSheetOpen(false);
+                          if (selectedAddressId) {
+                            void fetchQuote(selectedAddressId, code, true);
+                          }
+                        }}
+                      >
+                        <Button.Label>{isEligible ? 'Apply' : 'Locked'}</Button.Label>
+                      </Button>
                     ) : null}
                   </View>
-                  {offer.code ? (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      className="rounded-full"
-                      isDisabled={!selectedAddressId || quoting}
-                      onPress={() => {
-                        const code = offer.code!;
-                        setOfferCode(code);
-                        setOffersSheetOpen(false);
-                        if (selectedAddressId) {
-                          void fetchQuote(selectedAddressId, code, true);
-                        }
-                      }}
-                    >
-                      <Button.Label>Apply</Button.Label>
-                    </Button>
-                  ) : null}
-                </View>
-              ))}
+                );
+              })}
             </View>
           )}
         </View>

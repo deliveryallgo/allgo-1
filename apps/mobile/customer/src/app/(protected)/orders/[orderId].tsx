@@ -27,7 +27,6 @@ import {
   useToast,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
-import { normalizeCartOrderType } from '../../../store/canonical-cart';
 import { useSession } from '../../../store/session';
 
 interface LiveDriverTelemetry {
@@ -46,7 +45,14 @@ interface OrderDetail extends OrderSummary {
   deliveryStatus?: string | null;
   deliveryLatitude?: number | null;
   deliveryLongitude?: number | null;
+  storeNameSnapshot?: string | null;
   notes?: string | null;
+  packagingFee?: string | number | null;
+  deliveryTip?: string | number | null;
+  cutleryRequested?: boolean;
+  deliveryInstructions?: string[];
+  recipientName?: string | null;
+  recipientPhone?: string | null;
   rideHandoffEligible?: boolean;
   rideHandoffExpiresAt?: string | null;
   driver?: LiveDriverTelemetry | null;
@@ -184,7 +190,7 @@ interface RideEligibilityResponse {
 export default function OrderDetailScreen() {
   const { orderId } = useLocalSearchParams<{ orderId: string }>();
   const { showToast } = useToast();
-  const { cartsByStore, clearStoreCart, addItemToCart } = useSession();
+  const { cartsByStore, clearStoreCart, loadStoreCart, setActiveCartStore } = useSession();
   const [order, setOrder] = useState<OrderDetail | null>(null);
   const [handoff, setHandoff] = useState<RideEligibilityResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -401,10 +407,29 @@ export default function OrderDetailScreen() {
 
       <OrderStatusTimeline status={order.status} />
 
-      {order.notes?.trim() ? (
-        <View className="gap-1 rounded-2xl border border-border bg-surface p-3.5">
-          <Text className="text-xs font-bold text-foreground">Order Notes &amp; Instructions</Text>
-          <Text className="text-xs leading-4 text-muted">{order.notes.trim()}</Text>
+      {order.notes?.trim() ||
+      order.cutleryRequested === false ||
+      order.recipientName?.trim() ||
+      (order.deliveryInstructions && order.deliveryInstructions.length > 0) ? (
+        <View className="gap-1.5 rounded-2xl border border-border bg-surface p-3.5">
+          <Text className="text-xs font-bold text-foreground">Order Notes &amp; Preferences</Text>
+          {order.cutleryRequested === false ? (
+            <Text className="text-xs font-semibold text-success">No cutlery requested</Text>
+          ) : null}
+          {order.recipientName?.trim() ? (
+            <Text className="text-xs text-foreground">
+              Recipient: {order.recipientName.trim()}
+              {order.recipientPhone ? ` (${order.recipientPhone})` : ''}
+            </Text>
+          ) : null}
+          {order.deliveryInstructions && order.deliveryInstructions.length > 0 ? (
+            <Text className="text-xs text-muted">
+              Delivery: {order.deliveryInstructions.join(' · ')}
+            </Text>
+          ) : null}
+          {order.notes?.trim() ? (
+            <Text className="text-xs leading-4 text-muted">{order.notes.trim()}</Text>
+          ) : null}
         </View>
       ) : null}
 
@@ -482,21 +507,26 @@ export default function OrderDetailScreen() {
                   if ((cartsByStore[storeId]?.items.length ?? 0) > 0) {
                     await clearStoreCart(storeId);
                   }
-                  const itemType = normalizeCartOrderType(order.orderType);
-                  for (const item of order.items ?? []) {
-                    if (!item.catalogItemId) continue;
-                    // oxlint-disable-next-line eslint/no-await-in-loop
-                    await addItemToCart({
-                      storeId,
-                      catalogItemId: item.catalogItemId,
-                      variantId: item.variantId ?? null,
-                      name: item.itemNameSnapshot || item.name || 'Item',
-                      itemType,
-                      delta: Math.max(1, Number(item.quantity) || 1),
-                    });
+                  const res = await mobileCustomerApi.request<{
+                    storeId: string;
+                    addedCount: number;
+                    skippedItems?: Array<{ itemName: string; reason: string }>;
+                  }>(`/orders/${encodeURIComponent(order.id)}/reorder`, { method: 'POST' });
+                  await loadStoreCart(res.storeId || storeId, order.storeNameSnapshot ?? undefined);
+                  setActiveCartStore(res.storeId || storeId);
+                  const skipped = res.skippedItems?.length ?? 0;
+                  showToast({
+                    title:
+                      res.addedCount > 0 ? 'Added items to cart' : 'No items could be reordered',
+                    description:
+                      skipped > 0
+                        ? `${res.addedCount} added, ${skipped} unavailable item(s) skipped.`
+                        : undefined,
+                    tone: res.addedCount > 0 ? 'success' : 'warning',
+                  });
+                  if (res.addedCount > 0) {
+                    router.push('/checkout');
                   }
-                  showToast({ title: 'Added items to cart', tone: 'success' });
-                  router.push('/cart');
                 } catch (err) {
                   showToast({
                     title: 'Reorder failed',
@@ -668,6 +698,12 @@ export default function OrderDetailScreen() {
               <Text className="text-xs text-muted">Subtotal</Text>
               <Text className="text-xs text-foreground tabular-nums">₹{order.subtotal}</Text>
             </View>
+            {Number.parseFloat(String(order.packagingFee ?? '0')) > 0 ? (
+              <View className="flex-row items-center justify-between">
+                <Text className="text-xs text-muted">Restaurant Packaging</Text>
+                <Text className="text-xs text-foreground tabular-nums">₹{order.packagingFee}</Text>
+              </View>
+            ) : null}
             <View className="flex-row items-center justify-between">
               <Text className="text-xs text-muted">Delivery Fee</Text>
               <Text className="text-xs text-foreground tabular-nums">₹{order.deliveryFee}</Text>
@@ -676,6 +712,12 @@ export default function OrderDetailScreen() {
               <Text className="text-xs text-muted">Taxes</Text>
               <Text className="text-xs text-foreground tabular-nums">₹{order.taxAmount}</Text>
             </View>
+            {Number.parseFloat(String(order.deliveryTip ?? '0')) > 0 ? (
+              <View className="flex-row items-center justify-between">
+                <Text className="text-xs text-muted">Delivery Partner Tip</Text>
+                <Text className="text-xs text-foreground tabular-nums">₹{order.deliveryTip}</Text>
+              </View>
+            ) : null}
             {Number.parseFloat(order.discountAmount) > 0 ? (
               <View className="flex-row items-center justify-between">
                 <Text className="text-xs text-success">Discount</Text>

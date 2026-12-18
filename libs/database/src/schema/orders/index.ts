@@ -1,4 +1,5 @@
 import {
+  boolean,
   decimal,
   doublePrecision,
   index,
@@ -93,6 +94,12 @@ export const orderBundles = pgTable(
       .notNull()
       .default('0.00'),
     totalAmount: decimal('total_amount', { precision: 12, scale: 2 }).notNull(),
+    packagingFee: decimal('packaging_fee', { precision: 12, scale: 2 }).notNull().default('0.00'),
+    deliveryTip: decimal('delivery_tip', { precision: 12, scale: 2 }).notNull().default('0.00'),
+    cutleryRequested: boolean('cutlery_requested').notNull().default(true),
+    deliveryInstructions: jsonb('delivery_instructions').$type<string[]>().notNull().default([]),
+    recipientName: text('recipient_name'),
+    recipientPhone: text('recipient_phone'),
     currency: text('currency').notNull().default('INR'),
     paymentMethod: text('payment_method').notNull().default('online'),
     paymentStatus: text('payment_status').notNull().default('pending'),
@@ -151,6 +158,12 @@ export const orders = pgTable(
       .notNull()
       .default('0.00'),
     totalAmount: decimal('total_amount', { precision: 12, scale: 2 }).notNull(),
+    packagingFee: decimal('packaging_fee', { precision: 12, scale: 2 }).notNull().default('0.00'),
+    deliveryTip: decimal('delivery_tip', { precision: 12, scale: 2 }).notNull().default('0.00'),
+    cutleryRequested: boolean('cutlery_requested').notNull().default(true),
+    deliveryInstructions: jsonb('delivery_instructions').$type<string[]>().notNull().default([]),
+    recipientName: text('recipient_name'),
+    recipientPhone: text('recipient_phone'),
     currency: text('currency').notNull().default('INR'),
     notes: text('notes'),
     createdAt: timestamp('created_at').defaultNow().notNull(),

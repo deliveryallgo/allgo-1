@@ -1,5 +1,6 @@
 import {
   boolean,
+  decimal,
   doublePrecision,
   index,
   integer,
@@ -100,6 +101,7 @@ export const stores = pgTable(
     costForTwo: integer('cost_for_two'),
     isPureVeg: boolean('is_pure_veg').notNull().default(false),
     fssaiLicenseNumber: text('fssai_license_number'),
+    packagingFee: decimal('packaging_fee', { precision: 10, scale: 2 }).notNull().default('0.00'),
     ratingAverage: doublePrecision('rating_average').notNull().default(0),
     ratingCount: integer('rating_count').notNull().default(0),
     followerCount: integer('follower_count').notNull().default(0),

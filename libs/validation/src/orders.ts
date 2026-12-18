@@ -22,6 +22,11 @@ export const createOrderSchema = z.object({
   paymentMethod: z.enum(['online', 'cod', 'wallet']).default('online'),
   offerCode: z.string().trim().max(64).optional(),
   expectedTotalAmount: z.number().nonnegative().optional(),
+  deliveryTip: z.number().min(0).max(500).optional(),
+  cutleryRequested: z.boolean().optional(),
+  deliveryInstructions: z.array(z.string().trim().min(1).max(80)).max(10).optional(),
+  recipientName: z.string().trim().min(1).max(120).optional(),
+  recipientPhone: z.string().trim().min(7).max(20).optional(),
   notes: z.string().trim().max(500).optional(),
   idempotencyKey: z.string().trim().min(8).max(128),
 });

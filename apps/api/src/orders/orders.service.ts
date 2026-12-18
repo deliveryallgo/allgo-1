@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   InternalServerErrorException,
   Injectable,
   NotFoundException,
@@ -363,15 +364,22 @@ function calculateSingleOrderPricing(
   distanceKm: number,
   discountAmount: number,
   config: { baseDeliveryFee: number; perKmFee: number; platformFee: number; taxRateBps: number },
+  extras?: { packagingFee?: number; deliveryTip?: number },
 ) {
   const deliveryFee = roundMoney(Math.max(config.baseDeliveryFee, distanceKm * config.perKmFee));
   const discountedSubtotal = roundMoney(Math.max(0, subtotal - discountAmount));
-  const taxAmount = roundMoney(discountedSubtotal * (config.taxRateBps / 10_000));
-  const totalAmount = roundMoney(discountedSubtotal + deliveryFee + config.platformFee + taxAmount);
+  const packagingFee = roundMoney(Math.max(0, extras?.packagingFee ?? 0));
+  const deliveryTip = roundMoney(Math.max(0, extras?.deliveryTip ?? 0));
+  const taxAmount = roundMoney((discountedSubtotal + packagingFee) * (config.taxRateBps / 10_000));
+  const totalAmount = roundMoney(
+    discountedSubtotal + packagingFee + deliveryFee + config.platformFee + taxAmount + deliveryTip,
+  );
   return {
     subtotal,
     deliveryFee,
     platformFee: config.platformFee,
+    packagingFee,
+    deliveryTip,
     discountAmount,
     discountedSubtotal,
     taxAmount,
@@ -448,6 +456,7 @@ const quoteOrderSchema = z.object({
   storeId: z.string().uuid(),
   addressId: z.string().uuid(),
   offerCode: z.string().trim().max(64).optional(),
+  deliveryTip: z.number().min(0).max(500).optional(),
   items: z
     .array(
       z.object({
@@ -689,28 +698,39 @@ export class OrdersService {
     }
 
     const pricingConfig = await this.getSingleOrderPricingConfig(db, 'default');
+    const storePackagingFee = Number.parseFloat(store.packagingFee ?? '0') || 0;
+    const requestedTip = body.deliveryTip ?? 0;
     const pricing = calculateSingleOrderPricing(
       subtotal,
       distanceKm,
       discountAmount,
       pricingConfig,
+      { packagingFee: storePackagingFee, deliveryTip: requestedTip },
     );
 
     return {
       storeId: store.id,
       distanceKm: Math.round(distanceKm * 100) / 100,
       subtotal: pricing.subtotal,
+      packagingFee: pricing.packagingFee,
       deliveryFee: pricing.deliveryFee,
       platformFee: pricing.platformFee,
+      deliveryTip: pricing.deliveryTip,
       discountAmount: pricing.discountAmount,
       taxAmount: pricing.taxAmount,
       totalAmount: pricing.totalAmount,
       lines: [
         { label: 'Items subtotal', amount: pricing.subtotal },
+        ...(pricing.packagingFee > 0
+          ? [{ label: 'Restaurant packaging', amount: pricing.packagingFee }]
+          : []),
         { label: 'Delivery fee', amount: pricing.deliveryFee },
         { label: 'Platform fee', amount: pricing.platformFee },
         { label: 'Discount', amount: -pricing.discountAmount },
         { label: 'Taxes', amount: pricing.taxAmount },
+        ...(pricing.deliveryTip > 0
+          ? [{ label: 'Delivery partner tip', amount: pricing.deliveryTip }]
+          : []),
       ],
       appliedOfferCode,
       currency: DEFAULT_CURRENCY,
@@ -1084,8 +1104,20 @@ export class OrdersService {
     }
 
     const pricingConfig = await this.getSingleOrderPricingConfig(db, body.orderType);
-    const { deliveryFee, platformFee, discountedSubtotal, taxAmount, totalAmount } =
-      calculateSingleOrderPricing(subtotal, distanceKm, discountAmount, pricingConfig);
+    const storePackagingFee = Number.parseFloat(store.packagingFee ?? '0') || 0;
+    const requestedTip = body.deliveryTip ?? 0;
+    const {
+      deliveryFee,
+      platformFee,
+      packagingFee,
+      deliveryTip,
+      discountedSubtotal,
+      taxAmount,
+      totalAmount,
+    } = calculateSingleOrderPricing(subtotal, distanceKm, discountAmount, pricingConfig, {
+      packagingFee: storePackagingFee,
+      deliveryTip: requestedTip,
+    });
 
     if (
       body.expectedTotalAmount !== undefined &&
@@ -1099,17 +1131,21 @@ export class OrdersService {
           storeId: store.id,
           distanceKm: Math.round(distanceKm * 100) / 100,
           subtotal,
+          packagingFee,
           deliveryFee,
           platformFee,
+          deliveryTip,
           discountAmount,
           taxAmount,
           totalAmount,
           lines: [
             { label: 'Items subtotal', amount: subtotal },
+            ...(packagingFee > 0 ? [{ label: 'Restaurant packaging', amount: packagingFee }] : []),
             { label: 'Delivery fee', amount: deliveryFee },
             { label: 'Platform fee', amount: platformFee },
             { label: 'Discount', amount: -discountAmount },
             { label: 'Taxes', amount: taxAmount },
+            ...(deliveryTip > 0 ? [{ label: 'Delivery partner tip', amount: deliveryTip }] : []),
           ],
           appliedOfferCode: appliedOffer?.code ?? null,
           currency: DEFAULT_CURRENCY,
@@ -1171,12 +1207,18 @@ export class OrdersService {
             paymentStatus: isWallet ? 'captured' : 'pending',
             paymentMethod: body.paymentMethod,
             subtotal: toMoneyString(subtotal),
+            packagingFee: toMoneyString(packagingFee),
             deliveryFee: toMoneyString(deliveryFee),
             platformFee: toMoneyString(platformFee),
+            deliveryTip: toMoneyString(deliveryTip),
             taxAmount: toMoneyString(taxAmount),
             discountAmount: toMoneyString(discountAmount),
             platformCommission: toMoneyString(commission.platformCommission),
             totalAmount: toMoneyString(totalAmount),
+            cutleryRequested: body.cutleryRequested ?? true,
+            deliveryInstructions: body.deliveryInstructions ?? [],
+            recipientName: body.recipientName ?? null,
+            recipientPhone: body.recipientPhone ?? null,
             notes: body.notes ?? null,
           })
           .returning();
@@ -2342,6 +2384,106 @@ export class OrdersService {
     };
   }
 
+  async reorder(identity: AuthenticatedIdentity, orderId: string) {
+    if (!identity.customerProfile) {
+      throw new BadRequestException('Complete customer onboarding first');
+    }
+    const db = getDb();
+    const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+    if (!order) {
+      throw new NotFoundException('Order not found');
+    }
+    if (order.customerId !== identity.customerProfile.id) {
+      throw new ForbiddenException('You can only reorder your own orders');
+    }
+
+    const prevItems = await db.select().from(orderItems).where(eq(orderItems.orderId, order.id));
+    if (prevItems.length === 0) {
+      throw new BadRequestException('No items found to reorder');
+    }
+
+    const catalogItemIds = Array.from(
+      new Set(
+        prevItems.map((item) => item.catalogItemId).filter((id): id is string => Boolean(id)),
+      ),
+    );
+    const variantIds = Array.from(
+      new Set(prevItems.map((item) => item.variantId).filter((id): id is string => Boolean(id))),
+    );
+
+    const [liveCatalogItems, liveVariants] = await Promise.all([
+      catalogItemIds.length > 0
+        ? db.select().from(catalogItems).where(inArray(catalogItems.id, catalogItemIds))
+        : Promise.resolve([]),
+      variantIds.length > 0
+        ? db.select().from(productVariants).where(inArray(productVariants.id, variantIds))
+        : Promise.resolve([]),
+    ]);
+
+    const itemById = new Map(liveCatalogItems.map((i) => [i.id, i]));
+    const variantById = new Map(liveVariants.map((v) => [v.id, v]));
+
+    let addedCount = 0;
+    const skippedItems: Array<{ itemName: string; reason: string }> = [];
+
+    for (const prev of prevItems) {
+      if (!prev.catalogItemId) {
+        skippedItems.push({
+          itemName: prev.itemNameSnapshot,
+          reason: 'Item is no longer in catalog',
+        });
+        continue;
+      }
+      const catalogItem = itemById.get(prev.catalogItemId);
+      if (!catalogItem || !catalogItem.isAvailable) {
+        skippedItems.push({
+          itemName: prev.itemNameSnapshot,
+          reason: 'Item is currently unavailable',
+        });
+        continue;
+      }
+      if (prev.variantId) {
+        const variant = variantById.get(prev.variantId);
+        if (!variant || !variant.isAvailable) {
+          skippedItems.push({
+            itemName: prev.itemNameSnapshot,
+            reason: 'Selected variant is currently unavailable',
+          });
+          continue;
+        }
+      }
+
+      const selectedModifierOptionIds = Array.isArray(prev.selectedModifiers)
+        ? prev.selectedModifiers
+            .map((m) => m.optionId)
+            .filter((id): id is string => typeof id === 'string' && id.length > 0)
+        : [];
+
+      try {
+        // oxlint-disable-next-line eslint/no-await-in-loop
+        await this.addToCart(identity, {
+          storeId: order.storeId,
+          catalogItemId: prev.catalogItemId,
+          ...(prev.variantId ? { variantId: prev.variantId } : {}),
+          ...(selectedModifierOptionIds.length > 0 ? { selectedModifierOptionIds } : {}),
+          quantity: Math.max(1, Math.min(50, prev.quantity)),
+        });
+        addedCount += 1;
+      } catch (err) {
+        skippedItems.push({
+          itemName: prev.itemNameSnapshot,
+          reason: err instanceof Error ? err.message : 'Unable to add item to cart',
+        });
+      }
+    }
+
+    return {
+      storeId: order.storeId,
+      addedCount,
+      skippedItems,
+    };
+  }
+
   async listStoreOrders(identity: AuthenticatedIdentity, storeId: string) {
     const db = getDb();
     const [store] = await db.select().from(stores).where(eq(stores.id, storeId)).limit(1);
@@ -3312,7 +3454,9 @@ export class OrdersService {
               dropoffLatitude: order.deliveryLatitude,
               dropoffLongitude: order.deliveryLongitude,
               estimatedDistanceKm: distKm,
-              payoutAmount: toMoneyString(Math.max(20, distKm * 7)),
+              payoutAmount: toMoneyString(
+                Math.max(20, distKm * 7) + (Number.parseFloat(order.deliveryTip ?? '0') || 0),
+              ),
             })
             .onConflictDoNothing();
         }

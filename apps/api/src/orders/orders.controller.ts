@@ -43,6 +43,7 @@ const quoteOrderSchema = z.object({
   storeId: z.string().uuid(),
   addressId: z.string().uuid(),
   offerCode: z.string().trim().max(64).optional(),
+  deliveryTip: z.number().min(0).max(500).optional(),
   items: z
     .array(
       z.object({
@@ -170,5 +171,13 @@ export class OrdersController {
     body: z.infer<typeof createReviewSchema>,
   ) {
     return this.service.reviewOrder(identity, orderId, body);
+  }
+
+  @Post(':orderId/reorder')
+  async reorder(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ) {
+    return this.service.reorder(identity, orderId);
   }
 }
