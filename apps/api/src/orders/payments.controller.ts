@@ -1,4 +1,15 @@
-import { BadRequestException, Body, Controller, Headers, Param, Post, Req } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Header,
+  Headers,
+  Param,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 import { normalizeProviderWebhookPayload } from '@org/payments';
@@ -11,11 +22,205 @@ const extendedPaymentWebhookSchema = paymentWebhookSchema.extend({
   currency: z.string().trim().min(3).max(10).optional(),
 });
 
+const razorpayCheckoutQuerySchema = z.object({
+  orderId: z.string().regex(/^[A-Za-z0-9_-]{4,80}$/),
+  keyId: z.string().regex(/^rzp_(test|live)_[A-Za-z0-9]{6,60}$/),
+  amountPaise: z.coerce.number().int().positive().max(100_000_000).optional(),
+  currency: z
+    .string()
+    .regex(/^[A-Z]{3}$/)
+    .default('INR'),
+  title: z.string().trim().max(80).default('AllGo Payment'),
+});
+
+const stripeCheckoutQuerySchema = z.object({
+  clientSecret: z.string().regex(/^[A-Za-z0-9_]+_secret_[A-Za-z0-9]+$/),
+  publishableKey: z.string().regex(/^pk_(test|live)_[A-Za-z0-9]{10,120}$/),
+  title: z.string().trim().max(80).default('AllGo Payment'),
+});
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function serializeForScript(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026');
+}
+
 @ApiTags('Payments')
 @Controller('payments')
 @SkipThrottle()
 export class PaymentsController {
   constructor(private readonly service: PaymentWebhookService) {}
+
+  @Get('checkout/razorpay')
+  @Header('Content-Type', 'text/html; charset=utf-8')
+  @Header('Cache-Control', 'no-store')
+  @Header('X-Frame-Options', 'DENY')
+  renderRazorpayCheckout(@Query() rawQuery: Record<string, unknown>): string {
+    const parsed = razorpayCheckoutQuerySchema.safeParse(rawQuery ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: 'Invalid Razorpay checkout parameters',
+        issues: parsed.error.issues,
+      });
+    }
+    const { orderId, keyId, amountPaise, currency, title } = parsed.data;
+    const safeTitle = escapeHtml(title);
+    const configJson = serializeForScript({
+      key: keyId,
+      order_id: orderId,
+      ...(amountPaise ? { amount: amountPaise } : {}),
+      currency,
+      name: 'AllGo',
+      description: title,
+    });
+
+    return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${safeTitle} — Razorpay Checkout</title>
+  <style>
+    body{font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:24px;display:flex;min-height:100vh;align-items:center;justify-content:center}
+    .card{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;max-width:420px;width:100%;box-shadow:0 10px 25px rgba(15,23,42,.08);text-align:center}
+    h1{font-size:18px;margin:0 0 8px}
+    p{font-size:14px;color:#475569;margin:0 0 18px;line-height:1.5}
+    button{background:#2563eb;color:#fff;border:0;border-radius:999px;padding:12px 20px;font-weight:600;font-size:14px;cursor:pointer;width:100%}
+    .ok{color:#15803d;font-weight:600}
+    .err{color:#b91c1c;font-weight:600}
+  </style>
+  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+</head>
+<body>
+  <div class="card">
+    <h1>${safeTitle}</h1>
+    <p id="status">Opening secure Razorpay checkout...</p>
+    <button id="pay-btn" type="button">Open Razorpay Checkout</button>
+  </div>
+  <script>
+    (function () {
+      var opts = ${configJson};
+      var statusEl = document.getElementById('status');
+      var payBtn = document.getElementById('pay-btn');
+      function openCheckout() {
+        if (!window.Razorpay) {
+          statusEl.className = 'err';
+          statusEl.textContent = 'Razorpay SDK failed to load. Check your network and try again.';
+          return;
+        }
+        var rzp = new window.Razorpay(Object.assign({}, opts, {
+          handler: function () {
+            statusEl.className = 'ok';
+            statusEl.textContent = 'Payment submitted! Return to the AllGo app to see your confirmed order.';
+            payBtn.style.display = 'none';
+          },
+          modal: {
+            ondismiss: function () {
+              statusEl.textContent = 'Checkout closed. Tap below to reopen or return to AllGo.';
+            }
+          }
+        }));
+        rzp.open();
+      }
+      payBtn.addEventListener('click', openCheckout);
+      window.addEventListener('load', openCheckout);
+    })();
+  </script>
+</body>
+</html>`;
+  }
+
+  @Get('checkout/stripe')
+  @Header('Content-Type', 'text/html; charset=utf-8')
+  @Header('Cache-Control', 'no-store')
+  @Header('X-Frame-Options', 'DENY')
+  renderStripeCheckout(@Query() rawQuery: Record<string, unknown>): string {
+    const parsed = stripeCheckoutQuerySchema.safeParse(rawQuery ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        message: 'Invalid Stripe checkout parameters',
+        issues: parsed.error.issues,
+      });
+    }
+    const { clientSecret, publishableKey, title } = parsed.data;
+    const safeTitle = escapeHtml(title);
+    const configJson = serializeForScript({ clientSecret, publishableKey });
+
+    return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${safeTitle} — Stripe Checkout</title>
+  <style>
+    body{font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:24px;display:flex;min-height:100vh;align-items:center;justify-content:center}
+    .card{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;max-width:420px;width:100%;box-shadow:0 10px 25px rgba(15,23,42,.08)}
+    h1{font-size:18px;margin:0 0 8px}
+    p{font-size:14px;color:#475569;margin:0 0 16px;line-height:1.5}
+    #card-element{border:1px solid #cbd5e1;border-radius:12px;padding:12px;margin-bottom:16px;background:#fff}
+    button{background:#2563eb;color:#fff;border:0;border-radius:999px;padding:12px 20px;font-weight:600;font-size:14px;cursor:pointer;width:100%}
+    button:disabled{opacity:.6}
+    .ok{color:#15803d;font-weight:600;margin-top:12px}
+    .err{color:#b91c1c;font-weight:600;margin-top:12px}
+  </style>
+  <script src="https://js.stripe.com/v3/"></script>
+</head>
+<body>
+  <div class="card">
+    <h1>${safeTitle}</h1>
+    <p>Enter your card details to complete your payment safely with Stripe.</p>
+    <form id="stripe-form">
+      <div id="card-element"></div>
+      <button id="submit-btn" type="submit">Pay Now</button>
+      <p id="status"></p>
+    </form>
+  </div>
+  <script>
+    (function () {
+      var cfg = ${configJson};
+      var statusEl = document.getElementById('status');
+      var submitBtn = document.getElementById('submit-btn');
+      var form = document.getElementById('stripe-form');
+      if (!window.Stripe) {
+        statusEl.className = 'err';
+        statusEl.textContent = 'Stripe SDK failed to load. Check your network and try again.';
+        return;
+      }
+      var stripe = window.Stripe(cfg.publishableKey);
+      var elements = stripe.elements();
+      var card = elements.create('card');
+      card.mount('#card-element');
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        submitBtn.disabled = true;
+        statusEl.className = '';
+        statusEl.textContent = 'Processing payment...';
+        stripe.confirmCardPayment(cfg.clientSecret, { payment_method: { card: card } }).then(function (result) {
+          if (result.error) {
+            submitBtn.disabled = false;
+            statusEl.className = 'err';
+            statusEl.textContent = result.error.message || 'Card payment failed.';
+          } else {
+            statusEl.className = 'ok';
+            statusEl.textContent = 'Payment submitted! Return to the AllGo app to confirm.';
+          }
+        });
+      });
+    })();
+  </script>
+</body>
+</html>`;
+  }
 
   @Post('webhook/:provider')
   async handleWebhook(

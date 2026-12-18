@@ -1,4 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
+import * as WebBrowser from 'expo-web-browser';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Platform, Text, View } from 'react-native';
@@ -272,6 +273,9 @@ export default function RidePaymentScreen() {
         providerTransactionId={paymentSheet.providerTransactionId}
         checkoutPayload={paymentSheet.checkoutPayload}
         clientSecret={paymentSheet.clientSecret}
+        onOpenCheckout={async (url) => {
+          await WebBrowser.openBrowserAsync(url);
+        }}
         onCheckStatus={
           paymentSheet.tripId ? () => checkTripPaymentStatus(paymentSheet.tripId!) : undefined
         }

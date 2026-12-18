@@ -54,15 +54,83 @@ interface RazorpayInstance {
   open: () => void;
 }
 
+interface StripeCardElement {
+  mount: (selectorOrElement: string | HTMLElement) => void;
+  unmount: () => void;
+}
+
+interface StripeInstance {
+  elements: () => {
+    create: (type: 'card') => StripeCardElement;
+  };
+  confirmCardPayment: (
+    clientSecret: string,
+    data: { payment_method: { card: StripeCardElement } },
+  ) => Promise<{ error?: { message?: string }; paymentIntent?: { status?: string } }>;
+}
+
 declare global {
   interface Window {
     Razorpay?: new (options: RazorpayCheckoutOptions) => RazorpayInstance;
+    Stripe?: (publishableKey: string) => StripeInstance;
   }
 }
 
 const RAZORPAY_SCRIPT_SRC = 'https://checkout.razorpay.com/v1/checkout.js';
+const STRIPE_SCRIPT_SRC = 'https://js.stripe.com/v3/';
 
 let razorpayScriptPromise: Promise<void> | null = null;
+let stripeScriptPromise: Promise<void> | null = null;
+
+function loadStripeScript(): Promise<void> {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('Stripe checkout requires a browser environment.'));
+  }
+  if (window.Stripe) {
+    return Promise.resolve();
+  }
+  if (stripeScriptPromise) {
+    return stripeScriptPromise;
+  }
+
+  stripeScriptPromise = new Promise<void>((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      `script[src="${STRIPE_SCRIPT_SRC}"]`,
+    );
+    if (existing) {
+      if (window.Stripe) {
+        resolve();
+        return;
+      }
+      existing.addEventListener('load', () => resolve(), { once: true });
+      existing.addEventListener(
+        'error',
+        () => {
+          stripeScriptPromise = null;
+          reject(new Error('Failed to load Stripe.js script.'));
+        },
+        { once: true },
+      );
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = STRIPE_SCRIPT_SRC;
+    script.async = true;
+    script.addEventListener('load', () => resolve(), { once: true });
+    script.addEventListener(
+      'error',
+      () => {
+        stripeScriptPromise = null;
+        reject(new Error('Failed to load Stripe.js script.'));
+      },
+      { once: true },
+    );
+    document.body.appendChild(script);
+  });
+
+  return stripeScriptPromise;
+}
 
 function loadRazorpayScript(): Promise<void> {
   if (typeof window === 'undefined') {
@@ -151,12 +219,17 @@ export function PaymentGatewayModal({
   const [pollingActive, setPollingActive] = useState(false);
   const [sdkError, setSdkError] = useState<string | null>(null);
   const [sdkDismissed, setSdkDismissed] = useState(false);
+  const [stripeCardReady, setStripeCardReady] = useState(false);
+  const [stripeConfirming, setStripeConfirming] = useState(false);
 
   const openRef = useRef(open);
   const mountedRef = useRef(true);
   const pollingRunRef = useRef(0);
   const autoOpenedOrderRef = useRef<string | null>(null);
   const onCheckStatusRef = useRef(onCheckStatus);
+  const stripeContainerRef = useRef<HTMLDivElement | null>(null);
+  const stripeInstanceRef = useRef<StripeInstance | null>(null);
+  const stripeCardRef = useRef<StripeCardElement | null>(null);
 
   openRef.current = open;
   onCheckStatusRef.current = onCheckStatus;
@@ -298,6 +371,81 @@ export function PaymentGatewayModal({
     }
   }, [open, pollCheckStatus, provider, status]);
 
+  const stripePublishableKey = getStripePublishableKey();
+  const canUseStripeElements =
+    status === 'pending' && provider === 'stripe' && Boolean(clientSecret && stripePublishableKey);
+
+  useEffect(() => {
+    if (!open || !canUseStripeElements || !stripePublishableKey) {
+      setStripeCardReady(false);
+      return;
+    }
+
+    let cancelled = false;
+    setSdkError(null);
+    const mountStripeCard = async () => {
+      try {
+        await loadStripeScript();
+        if (cancelled || !mountedRef.current || !openRef.current || !window.Stripe) return;
+        const container = stripeContainerRef.current;
+        if (!container) return;
+        const stripe = window.Stripe(stripePublishableKey);
+        const card = stripe.elements().create('card');
+        card.mount(container);
+        stripeInstanceRef.current = stripe;
+        stripeCardRef.current = card;
+        setStripeCardReady(true);
+      } catch (err) {
+        if (!cancelled && mountedRef.current) {
+          setSdkError(err instanceof Error ? err.message : 'Unable to load Stripe Elements.');
+        }
+      }
+    };
+    void mountStripeCard();
+
+    return () => {
+      cancelled = true;
+      if (stripeCardRef.current) {
+        try {
+          stripeCardRef.current.unmount();
+        } catch {
+          // Ignore already-unmounted Stripe card element
+        }
+        stripeCardRef.current = null;
+      }
+      stripeInstanceRef.current = null;
+      setStripeCardReady(false);
+    };
+  }, [canUseStripeElements, open, stripePublishableKey]);
+
+  const handleConfirmStripePayment = async () => {
+    if (!clientSecret || !stripeInstanceRef.current || !stripeCardRef.current || stripeConfirming) {
+      return;
+    }
+    setSdkError(null);
+    setStripeConfirming(true);
+    try {
+      const result = await stripeInstanceRef.current.confirmCardPayment(clientSecret, {
+        payment_method: { card: stripeCardRef.current },
+      });
+      if (result.error) {
+        if (mountedRef.current) {
+          setSdkError(result.error.message || 'Card payment failed. Please check details.');
+        }
+        return;
+      }
+      void pollCheckStatus(15, 1800);
+    } catch (err) {
+      if (mountedRef.current) {
+        setSdkError(err instanceof Error ? err.message : 'Unable to confirm card payment.');
+      }
+    } finally {
+      if (mountedRef.current) {
+        setStripeConfirming(false);
+      }
+    }
+  };
+
   if (!open) return null;
 
   const providerMeta = getProviderMeta(provider);
@@ -306,7 +454,6 @@ export function PaymentGatewayModal({
       ? formatCurrency(checkoutPayload.amountPaise / 100, checkoutPayload.currency || 'INR')
       : null;
   const resolvedAmount = amountLabel || formattedPayloadAmount;
-  const stripePublishableKey = getStripePublishableKey();
   const canUseRazorpaySdk =
     provider === 'razorpay' && Boolean(checkoutPayload?.orderId && checkoutPayload?.keyId);
 
@@ -412,13 +559,24 @@ export function PaymentGatewayModal({
             </div>
 
             {status === 'pending' && provider === 'stripe' && clientSecret ? (
-              <div className="space-y-1.5 rounded-xl border border-border bg-surface-secondary p-3 text-xs">
-                <p className="font-semibold text-foreground">Stripe Payment Session</p>
-                <p className="text-muted">
-                  {stripePublishableKey
-                    ? 'Stripe publishable key detected. Complete confirmation in your active Stripe flow, then verify status below.'
-                    : 'Stripe client secret issued. Complete authorization via your Stripe confirmation flow and check status below.'}
-                </p>
+              <div className="space-y-2 rounded-xl border border-border bg-surface-secondary p-3 text-xs">
+                <p className="font-semibold text-foreground">Stripe Card Checkout</p>
+                {stripePublishableKey ? (
+                  <>
+                    <div
+                      ref={stripeContainerRef}
+                      className="min-h-10 rounded-lg border border-border bg-background px-3 py-2.5"
+                    />
+                    {!stripeCardReady ? (
+                      <p className="text-[11px] text-muted">Loading secure card input...</p>
+                    ) : null}
+                  </>
+                ) : (
+                  <p className="text-muted">
+                    Set NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY to render card input directly, or confirm
+                    your Stripe intent externally and check status below.
+                  </p>
+                )}
                 <p className="font-mono text-[11px] text-muted">
                   Intent Secret: {clientSecret.slice(0, 16)}...
                 </p>
@@ -450,9 +608,25 @@ export function PaymentGatewayModal({
                   </AppButton>
                 ) : null}
 
+                {status === 'pending' && canUseStripeElements && stripeCardReady ? (
+                  <AppButton
+                    variant="primary"
+                    className="w-full"
+                    isLoading={stripeConfirming}
+                    loadingText="Confirming card..."
+                    onPress={() => void handleConfirmStripePayment()}
+                  >
+                    Pay Now with Stripe
+                  </AppButton>
+                ) : null}
+
                 {status === 'pending' && onCheckStatus ? (
                   <AppButton
-                    variant={canUseRazorpaySdk ? 'outline' : 'primary'}
+                    variant={
+                      canUseRazorpaySdk || (canUseStripeElements && stripeCardReady)
+                        ? 'outline'
+                        : 'primary'
+                    }
                     className="w-full"
                     isLoading={checkingStatus}
                     loadingText="Checking status..."

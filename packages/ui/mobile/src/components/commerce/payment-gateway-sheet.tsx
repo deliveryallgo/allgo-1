@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Text, View } from 'react-native';
 import { formatCurrency } from '@org/utils';
 import { Button } from 'heroui-native';
 import { AppBadge, type BadgeTone } from '../primitives/app-badge';
 import { BottomSheet } from '../primitives/bottom-sheet';
+import { buildHostedCheckoutUrl } from './payment-checkout-url';
 
 export type MobilePaymentGatewayProvider = 'razorpay' | 'stripe' | 'mock' | (string & {});
 export type MobilePaymentGatewayStatus = 'initiating' | 'pending' | 'success' | 'failed';
@@ -24,11 +25,20 @@ export interface PaymentGatewaySheetProps {
   providerTransactionId?: string | null;
   checkoutPayload?: MobilePaymentCheckoutPayload | null;
   clientSecret?: string | null;
+  apiBaseUrl?: string | null;
+  stripePublishableKey?: string | null;
+  checkoutUrl?: string | null;
+  onOpenCheckout?: (url: string) => Promise<void>;
   onClose: () => void;
   onRetry?: () => void;
   onCheckStatus?: () => Promise<boolean | void>;
   primaryActionLabel?: string;
   onPrimaryAction?: () => void;
+}
+
+function readPublicEnv(key: string): string | undefined {
+  if (typeof process === 'undefined') return undefined;
+  return (process as { env?: Record<string, string | undefined> }).env?.[key];
 }
 
 function resolveProviderBadge(provider?: MobilePaymentGatewayProvider | null): {
@@ -51,6 +61,10 @@ export function PaymentGatewaySheet({
   providerTransactionId,
   checkoutPayload,
   clientSecret,
+  apiBaseUrl,
+  stripePublishableKey,
+  checkoutUrl,
+  onOpenCheckout,
   onClose,
   onRetry,
   onCheckStatus,
@@ -59,6 +73,8 @@ export function PaymentGatewaySheet({
 }: PaymentGatewaySheetProps) {
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [pollingActive, setPollingActive] = useState(false);
+  const [launchingCheckout, setLaunchingCheckout] = useState(false);
+  const [launchError, setLaunchError] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
   const visibleRef = useRef(visible);
@@ -151,6 +167,49 @@ export function PaymentGatewaySheet({
       ? formatCurrency(checkoutPayload.amountPaise / 100, checkoutPayload.currency || 'INR')
       : null;
 
+  const resolvedApiBase = apiBaseUrl ?? readPublicEnv('EXPO_PUBLIC_API_URL');
+  const resolvedStripeKey =
+    stripePublishableKey ?? readPublicEnv('EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY');
+  const resolvedCheckoutUrl =
+    checkoutUrl ??
+    buildHostedCheckoutUrl({
+      apiBaseUrl: resolvedApiBase,
+      provider,
+      orderId: checkoutPayload?.orderId,
+      keyId: checkoutPayload?.keyId,
+      amountPaise: checkoutPayload?.amountPaise,
+      currency: checkoutPayload?.currency,
+      clientSecret,
+      stripePublishableKey: resolvedStripeKey,
+      title,
+    });
+
+  const handleOpenGatewayCheckout = async () => {
+    if (!resolvedCheckoutUrl || launchingCheckout) return;
+    setLaunchError(null);
+    setLaunchingCheckout(true);
+    try {
+      if (onOpenCheckout) {
+        await onOpenCheckout(resolvedCheckoutUrl);
+      } else {
+        await Linking.openURL(resolvedCheckoutUrl);
+      }
+      if (mountedRef.current && visibleRef.current && statusRef.current === 'pending') {
+        void handleManualCheckStatus();
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setLaunchError(
+          err instanceof Error ? err.message : 'Unable to open gateway checkout browser.',
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setLaunchingCheckout(false);
+      }
+    }
+  };
+
   return (
     <BottomSheet
       visible={visible}
@@ -233,10 +292,31 @@ export function PaymentGatewaySheet({
           )}
         </View>
 
+        {launchError ? (
+          <View className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2">
+            <Text className="text-xs text-danger">{launchError}</Text>
+          </View>
+        ) : null}
+
         {status !== 'initiating' ? (
           <View className="gap-2">
+            {status === 'pending' && resolvedCheckoutUrl ? (
+              <Button
+                className="rounded-full"
+                isDisabled={launchingCheckout}
+                onPress={() => void handleOpenGatewayCheckout()}
+              >
+                <Button.Label>
+                  {launchingCheckout
+                    ? 'Opening Checkout...'
+                    : `Pay Now with ${providerBadge.label}`}
+                </Button.Label>
+              </Button>
+            ) : null}
+
             {status === 'pending' && onCheckStatus ? (
               <Button
+                variant={resolvedCheckoutUrl ? 'secondary' : 'primary'}
                 className="rounded-full"
                 isDisabled={checkingStatus}
                 onPress={() => void handleManualCheckStatus()}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
 import { router, useLocalSearchParams } from 'expo-router';
 import { ORDER_TYPES } from '@org/constants';
 import { Button, Input, PressableFeedback } from 'heroui-native';
@@ -1218,6 +1219,9 @@ export default function CustomerCheckoutScreen() {
         providerTransactionId={paymentSheet.providerTransactionId}
         checkoutPayload={paymentSheet.checkoutPayload}
         clientSecret={paymentSheet.clientSecret}
+        onOpenCheckout={async (url) => {
+          await WebBrowser.openBrowserAsync(url);
+        }}
         onCheckStatus={
           paymentSheet.orderId ? () => checkOnlinePaymentStatus(paymentSheet.orderId!) : undefined
         }

@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
+import * as WebBrowser from 'expo-web-browser';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react-native';
@@ -1430,6 +1431,9 @@ export default function CustomerRidesScreen() {
             providerTransactionId={paymentSheet.providerTransactionId}
             checkoutPayload={paymentSheet.checkoutPayload}
             clientSecret={paymentSheet.clientSecret}
+            onOpenCheckout={async (url) => {
+              await WebBrowser.openBrowserAsync(url);
+            }}
             onCheckStatus={
               paymentSheet.tripId ? () => checkRidePaymentStatus(paymentSheet.tripId!) : undefined
             }
