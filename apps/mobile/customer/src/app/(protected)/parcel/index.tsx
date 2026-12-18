@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react-native';
 import {
   ArrowUpDownIcon,
@@ -24,11 +25,13 @@ import {
   BrandHeader,
   DriverInfoCard,
   FileUpload,
+  PaymentGatewaySheet,
   SegmentedControl,
   detectCurrentLocation,
   mobileAppName,
   useLivePolling,
   useToast,
+  type MobilePaymentGatewayStatus,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
 import { searchCustomerAddresses, type CustomerGeocodedLocation } from '../../../lib/geocoder';
@@ -64,6 +67,13 @@ interface ParcelItem {
     latitude?: number | null;
     longitude?: number | null;
   } | null;
+}
+
+interface ParcelPaymentSheetState {
+  visible: boolean;
+  parcelId: string | null;
+  status: MobilePaymentGatewayStatus;
+  message: string;
 }
 
 const SIZE_OPTIONS: Array<{
@@ -147,6 +157,12 @@ export default function CustomerParcelScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [paymentSheet, setPaymentSheet] = useState<ParcelPaymentSheetState>({
+    visible: false,
+    parcelId: null,
+    status: 'pending',
+    message: '',
+  });
   const parcelKeyRef = useRef(`parcel-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
   const loadParcels = useCallback(async () => {
@@ -332,6 +348,32 @@ export default function CustomerParcelScreen() {
     }
   };
 
+  const checkParcelPaymentStatus = useCallback(async (parcelId: string): Promise<boolean> => {
+    const detail = await mobileCustomerApi.request<{
+      status?: string;
+      paymentStatus?: string;
+      deliveryJob?: { status?: string; paymentStatus?: string };
+    }>(`/parcels/${encodeURIComponent(parcelId)}`);
+    const paymentStatus = detail.paymentStatus ?? detail.deliveryJob?.paymentStatus;
+    const jobStatus = detail.status ?? detail.deliveryJob?.status;
+    if (paymentStatus === 'captured') {
+      setPaymentSheet((prev) => ({
+        ...prev,
+        status: 'success',
+        message: 'Payment confirmed! Your parcel pickup is being arranged.',
+      }));
+      return true;
+    }
+    if (paymentStatus === 'failed' || jobStatus === 'cancelled') {
+      setPaymentSheet((prev) => ({
+        ...prev,
+        status: 'failed',
+        message: 'Payment failed or was cancelled. Please retry.',
+      }));
+    }
+    return false;
+  }, []);
+
   const handleRequestParcel = async () => {
     if (!parcelImageUrl) {
       showToast({
@@ -384,7 +426,9 @@ export default function CustomerParcelScreen() {
         .catch(() => null);
       if (est) setEstimate(est);
 
-      await mobileCustomerApi.request('/parcels/request', {
+      const created = await mobileCustomerApi.request<{
+        deliveryJob?: { id?: string; paymentStatus?: string };
+      }>('/parcels/request', {
         method: 'POST',
         body: JSON.stringify({
           pickupAddress: pickupAddress.trim(),
@@ -410,6 +454,18 @@ export default function CustomerParcelScreen() {
       setRecipientName('');
       setRecipientPhone('');
       setPackageDescription('');
+      const createdId = created?.deliveryJob?.id;
+      if (paymentMethod === 'online' && createdId) {
+        const captured = created?.deliveryJob?.paymentStatus === 'captured';
+        setPaymentSheet({
+          visible: true,
+          parcelId: createdId,
+          status: captured ? 'success' : 'pending',
+          message: captured
+            ? 'Payment confirmed! Your parcel pickup is being arranged.'
+            : 'Online payment is pending. Check status below once you have paid.',
+        });
+      }
       await loadParcels();
     } catch (err) {
       showToast({
@@ -931,6 +987,50 @@ export default function CustomerParcelScreen() {
           ))}
         </View>
       )}
+
+      <PaymentGatewaySheet
+        visible={paymentSheet.visible}
+        title="Parcel Payment"
+        provider={null}
+        status={paymentSheet.status}
+        message={paymentSheet.message}
+        onOpenCheckout={async (url) => {
+          await WebBrowser.openBrowserAsync(url);
+        }}
+        onCheckStatus={
+          paymentSheet.parcelId ? () => checkParcelPaymentStatus(paymentSheet.parcelId!) : undefined
+        }
+        onRetry={
+          paymentSheet.parcelId
+            ? () => {
+                const id = paymentSheet.parcelId!;
+                setPaymentSheet((prev) => ({
+                  ...prev,
+                  status: 'pending',
+                  message: 'Checking payment status...',
+                }));
+                void checkParcelPaymentStatus(id).catch(() => {
+                  setPaymentSheet((prev) => ({
+                    ...prev,
+                    status: 'failed',
+                    message: 'Unable to verify payment. Please retry.',
+                  }));
+                });
+              }
+            : undefined
+        }
+        primaryActionLabel={paymentSheet.status === 'success' ? 'Track Parcel' : 'View Parcel'}
+        onPrimaryAction={() => {
+          const targetId = paymentSheet.parcelId;
+          setPaymentSheet((prev) => ({ ...prev, visible: false }));
+          if (targetId) router.push(`/parcel/${targetId}`);
+        }}
+        onClose={() => {
+          const targetId = paymentSheet.parcelId;
+          setPaymentSheet((prev) => ({ ...prev, visible: false }));
+          if (targetId) router.push(`/parcel/${targetId}`);
+        }}
+      />
     </ScrollView>
   );
 }

@@ -1,8 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
 import { Button, Card, Input } from 'heroui-native';
-import { AppEmptyState, BrandHeader, useToast } from '@org/ui-mobile';
+import {
+  AppEmptyState,
+  BrandHeader,
+  PaymentGatewaySheet,
+  SegmentedControl,
+  useToast,
+  type MobilePaymentCheckoutPayload,
+  type MobilePaymentGatewayProvider,
+  type MobilePaymentGatewayStatus,
+} from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
 
 interface LaundryServiceItem {
@@ -11,6 +21,17 @@ interface LaundryServiceItem {
   category?: string | null;
   price: string | number;
   unit?: string | null;
+}
+
+interface LaundryPaymentSheetState {
+  visible: boolean;
+  bookingId: string | null;
+  provider?: MobilePaymentGatewayProvider | null;
+  status: MobilePaymentGatewayStatus;
+  message: string;
+  providerTransactionId?: string | null;
+  checkoutPayload?: MobilePaymentCheckoutPayload | null;
+  clientSecret?: string | null;
 }
 
 export default function CustomerLaundryBookingScreen() {
@@ -22,6 +43,14 @@ export default function CustomerLaundryBookingScreen() {
   const [pickupTimeSlot, setPickupTimeSlot] = useState('10:00 AM - 12:00 PM');
   const [deliveryDate, setDeliveryDate] = useState('');
   const [specialInstructions, setSpecialInstructions] = useState('');
+  const [pickupAddress, setPickupAddress] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<'cod' | 'online'>('cod');
+  const [paymentSheet, setPaymentSheet] = useState<LaundryPaymentSheetState>({
+    visible: false,
+    bookingId: null,
+    status: 'initiating',
+    message: '',
+  });
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -62,6 +91,82 @@ export default function CustomerLaundryBookingScreen() {
     [selectedItems],
   );
 
+  const initiateOnlinePayment = useCallback(async (bookingId: string) => {
+    setPaymentSheet({
+      visible: true,
+      bookingId,
+      status: 'initiating',
+      message: 'Initiating online payment with gateway...',
+    });
+    try {
+      const payRes = await mobileCustomerApi.request<{
+        status?: string;
+        provider?: MobilePaymentGatewayProvider | null;
+        providerTransactionId?: string | null;
+        checkoutPayload?: MobilePaymentCheckoutPayload | null;
+        clientSecret?: string | null;
+      }>(`/laundry/bookings/${encodeURIComponent(bookingId)}/payment/initiate`, {
+        method: 'POST',
+      });
+      const captured = payRes.status === 'captured';
+      setPaymentSheet({
+        visible: true,
+        bookingId,
+        provider: payRes.provider ?? (captured ? 'mock' : 'razorpay'),
+        status: captured ? 'success' : 'pending',
+        message: captured
+          ? 'Payment confirmed! Your laundry booking is placed.'
+          : `Payment status is "${payRes.status ?? 'pending'}". Complete checkout or check status below.`,
+        providerTransactionId: payRes.providerTransactionId ?? null,
+        checkoutPayload: payRes.checkoutPayload ?? null,
+        clientSecret: payRes.clientSecret ?? null,
+      });
+    } catch (payErr) {
+      setPaymentSheet({
+        visible: true,
+        bookingId,
+        status: 'failed',
+        message:
+          payErr instanceof Error
+            ? payErr.message
+            : 'Payment initiation failed. Please retry or pay from your booking.',
+      });
+    }
+  }, []);
+
+  const checkOnlinePaymentStatus = useCallback(async (bookingId: string): Promise<boolean> => {
+    const detail = await mobileCustomerApi.request<{
+      status?: string;
+      paymentStatus?: string;
+      booking?: { status?: string; paymentStatus?: string };
+    }>(`/laundry/bookings/${encodeURIComponent(bookingId)}`);
+    const paymentStatus = detail.paymentStatus ?? detail.booking?.paymentStatus;
+    const bookingStatus = detail.status ?? detail.booking?.status;
+    if (paymentStatus === 'captured') {
+      setPaymentSheet((prev) => ({
+        ...prev,
+        status: 'success',
+        message: 'Payment confirmed! Your laundry booking is placed.',
+      }));
+      return true;
+    }
+    if (paymentStatus === 'failed' || bookingStatus === 'cancelled') {
+      setPaymentSheet((prev) => ({
+        ...prev,
+        status: 'failed',
+        message: 'Payment failed or was cancelled. Please retry.',
+      }));
+    }
+    return false;
+  }, []);
+
+  const closePaymentSheet = () => {
+    if (paymentSheet.status === 'initiating') return;
+    const targetId = paymentSheet.bookingId;
+    setPaymentSheet((prev) => ({ ...prev, visible: false }));
+    router.replace((targetId ? `/laundry/bookings/${targetId}` : '/laundry') as never);
+  };
+
   const handleBook = async () => {
     if (!storeId || selectedItems.length === 0) {
       showToast({
@@ -80,19 +185,35 @@ export default function CustomerLaundryBookingScreen() {
       return;
     }
 
+    if (pickupAddress.trim().length < 5) {
+      showToast({
+        title: 'Pickup address required',
+        description: 'Enter the address where the laundry should be picked up.',
+        tone: 'warning',
+      });
+      return;
+    }
+
     setSubmitting(true);
     try {
-      await mobileCustomerApi.request('/laundry/bookings', {
+      const created = await mobileCustomerApi.request<{ id?: string }>('/laundry/bookings', {
         method: 'POST',
         body: JSON.stringify({
           storeId,
           items: selectedItems.map(({ serviceId, quantity }) => ({ serviceId, quantity })),
           pickupDate: pickupDate.trim(),
-          pickupTimeSlot: pickupTimeSlot.trim(),
-          deliveryDate: deliveryDate.trim() || undefined,
-          specialInstructions: specialInstructions.trim() || undefined,
+          pickupSlot: pickupTimeSlot.trim(),
+          deliveryDate: deliveryDate.trim() || pickupDate.trim(),
+          deliverySlot: pickupTimeSlot.trim(),
+          pickupAddress: pickupAddress.trim(),
+          instructions: specialInstructions.trim() || undefined,
+          paymentMethod,
         }),
       });
+      if (paymentMethod === 'online' && created?.id) {
+        await initiateOnlinePayment(created.id);
+        return;
+      }
       showToast({
         title: 'Laundry booking placed',
         description: 'Track your booking status on the Laundry screen.',
@@ -200,10 +321,23 @@ export default function CustomerLaundryBookingScreen() {
           value={deliveryDate}
           onChangeText={setDeliveryDate}
         />
+        <Input placeholder="Pickup Address" value={pickupAddress} onChangeText={setPickupAddress} />
         <Input
           placeholder="Special Instructions (Optional)"
           value={specialInstructions}
           onChangeText={setSpecialInstructions}
+        />
+      </View>
+
+      <View className="gap-1.5">
+        <Text className="text-xs font-semibold text-muted">Payment Method</Text>
+        <SegmentedControl
+          value={paymentMethod}
+          onChange={(v) => setPaymentMethod(v as 'cod' | 'online')}
+          options={[
+            { value: 'cod', label: 'Cash (COD)' },
+            { value: 'online', label: 'Online' },
+          ]}
         />
       </View>
 
@@ -219,6 +353,37 @@ export default function CustomerLaundryBookingScreen() {
       >
         <Button.Label>{submitting ? 'Placing Booking...' : 'Confirm Laundry Pickup'}</Button.Label>
       </Button>
+
+      <PaymentGatewaySheet
+        visible={paymentSheet.visible}
+        title="Laundry Payment"
+        provider={paymentSheet.provider}
+        status={paymentSheet.status}
+        message={paymentSheet.message}
+        providerTransactionId={paymentSheet.providerTransactionId}
+        checkoutPayload={paymentSheet.checkoutPayload}
+        clientSecret={paymentSheet.clientSecret}
+        onOpenCheckout={async (url) => {
+          await WebBrowser.openBrowserAsync(url);
+        }}
+        onCheckStatus={
+          paymentSheet.bookingId
+            ? () => checkOnlinePaymentStatus(paymentSheet.bookingId!)
+            : undefined
+        }
+        onRetry={
+          paymentSheet.bookingId
+            ? () => {
+                void initiateOnlinePayment(paymentSheet.bookingId!);
+              }
+            : undefined
+        }
+        primaryActionLabel={
+          paymentSheet.status === 'success' ? 'View Booking' : 'Continue to Booking'
+        }
+        onPrimaryAction={closePaymentSheet}
+        onClose={closePaymentSheet}
+      />
     </ScrollView>
   );
 }
