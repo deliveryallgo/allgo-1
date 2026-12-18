@@ -117,6 +117,17 @@ export class LaundryController {
     return this.laundryService.cancelBooking(identity, bookingId);
   }
 
+  @Post('bookings/:bookingId/payment/initiate')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  initiateBookingPayment(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+  ) {
+    return this.laundryService.initiateBookingPayment(identity, bookingId);
+  }
+
   @Post('bookings/:bookingId/rate')
   @UseGuards(AuthGuard)
   @ApiBearerAuth()

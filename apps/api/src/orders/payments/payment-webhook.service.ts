@@ -17,6 +17,7 @@ import {
   deliveryJobs,
   eq,
   getDb,
+  laundryBookings,
   ne,
   orderBundles,
   orderPayments,
@@ -53,7 +54,11 @@ export class PaymentWebhookService {
     signature: string | undefined,
     req: { rawBody?: Buffer },
 
-    body: z.infer<typeof paymentWebhookSchema> & { rideTripId?: string; currency?: string },
+    body: z.infer<typeof paymentWebhookSchema> & {
+      rideTripId?: string;
+      laundryBookingId?: string;
+      currency?: string;
+    },
   ) {
     const env = getServerEnv();
     const secret =
@@ -80,8 +85,11 @@ export class PaymentWebhookService {
     if (provider !== env.PAYMENT_PROVIDER) {
       throw new BadRequestException(`Unsupported payment provider: ${provider}`);
     }
-    if (Boolean(body.orderId) === Boolean(body.rideTripId)) {
-      throw new BadRequestException('Webhook must reference exactly one order or ride trip');
+    const targetCount = [body.orderId, body.rideTripId, body.laundryBookingId].filter(Boolean).length;
+    if (targetCount !== 1) {
+      throw new BadRequestException(
+        'Webhook must reference exactly one order, ride trip, or laundry booking',
+      );
     }
 
     const db = getDb();
@@ -201,6 +209,99 @@ export class PaymentWebhookService {
             .update(ridePayments)
             .set({ status: body.status })
             .where(eq(ridePayments.id, ridePayment.id));
+        }
+      }
+
+      if (body.laundryBookingId) {
+        await lockEntityInTx(tx, `laundry_payment:${body.laundryBookingId}`);
+        const [booking] = await tx
+          .select()
+          .from(laundryBookings)
+          .where(eq(laundryBookings.id, body.laundryBookingId))
+          .limit(1);
+        if (!booking) {
+          throw new NotFoundException('Laundry booking not found');
+        }
+        if (booking.paymentMethod !== 'online') {
+          throw new BadRequestException(
+            'Online payment webhook is only valid for online laundry bookings',
+          );
+        }
+
+        const expectedAmount = toMoneyString(
+          Number.parseFloat(booking.adjustedTotalAmount ?? booking.totalAmount),
+        );
+        if (body.status === 'refunded') {
+          const parsedAmount = body.amount ?? 0;
+          if (
+            parsedAmount <= 0 ||
+            parsedAmount > Number.parseFloat(expectedAmount) ||
+            (body.currency && body.currency.toUpperCase() !== 'INR')
+          ) {
+            throw new BadRequestException(
+              'Webhook refund amount or currency is invalid for laundry booking',
+            );
+          }
+        } else if (
+          body.amount === undefined ||
+          toMoneyString(body.amount) !== expectedAmount ||
+          (body.currency && body.currency.toUpperCase() !== 'INR')
+        ) {
+          throw new BadRequestException(
+            'Webhook amount or currency does not match laundry booking total',
+          );
+        }
+
+        if (body.status === 'captured') {
+          if (booking.paymentStatus === 'captured' || booking.paymentStatus === 'refunded') {
+            return { received: true, deduplicated: true };
+          }
+          const [captured] = await tx
+            .update(laundryBookings)
+            .set({ paymentStatus: 'captured', updatedAt: new Date() })
+            .where(
+              and(
+                eq(laundryBookings.id, booking.id),
+                ne(laundryBookings.paymentStatus, 'captured'),
+                ne(laundryBookings.paymentStatus, 'refunded'),
+              ),
+            )
+            .returning();
+          if (!captured) {
+            throw new BadRequestException('Laundry booking payment status changed concurrently');
+          }
+        } else if (body.status === 'failed') {
+          if (booking.paymentStatus === 'captured' || booking.paymentStatus === 'refunded') {
+            return { received: true, deduplicated: true };
+          }
+          await tx
+            .update(laundryBookings)
+            .set({ paymentStatus: 'failed', updatedAt: new Date() })
+            .where(
+              and(
+                eq(laundryBookings.id, booking.id),
+                ne(laundryBookings.paymentStatus, 'captured'),
+                ne(laundryBookings.paymentStatus, 'refunded'),
+              ),
+            );
+        } else if (body.status === 'refunded') {
+          if (booking.paymentStatus !== 'captured') {
+            throw new BadRequestException(
+              'Cannot refund a laundry booking payment that was not captured',
+            );
+          }
+          await tx
+            .update(laundryBookings)
+            .set({ paymentStatus: 'refunded', updatedAt: new Date() })
+            .where(eq(laundryBookings.id, booking.id));
+        } else if (
+          booking.paymentStatus !== 'captured' &&
+          booking.paymentStatus !== 'refunded'
+        ) {
+          await tx
+            .update(laundryBookings)
+            .set({ paymentStatus: body.status, updatedAt: new Date() })
+            .where(eq(laundryBookings.id, booking.id));
         }
       }
 

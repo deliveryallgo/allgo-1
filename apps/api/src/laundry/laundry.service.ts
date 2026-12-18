@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ForbiddenException,
@@ -17,18 +18,23 @@ import {
   laundryBookings,
   laundryServices,
   mobilityPartnerProfiles,
+  ne,
   or,
+  partnerEarnings,
   partnerServiceCapabilities,
+  pricingRules,
   storeLocations,
   stores,
 } from '@org/database';
+import { getServerEnv } from '@org/env';
+import { createMockOrProviderPaymentIntent } from '@org/payments';
 import {
   assertCustomerOwnership,
   assertMerchantAccess,
   assertPartnerOwnership,
 } from '@org/permissions';
 import type { AuthenticatedIdentity } from '@org/types';
-import { toMoneyString } from '@org/utils';
+import { formatPaiseAsInr, toMoneyString } from '@org/utils';
 import {
   createLaundryBookingSchema,
   createLaundryServiceSchema,
@@ -39,10 +45,14 @@ import {
 } from '@org/validation';
 import { z } from 'zod';
 import { EventBusService } from '../events/event-bus.interface';
+import { WalletService } from '../wallet/wallet.service';
 
 @Injectable()
 export class LaundryService {
-  constructor(@Optional() private readonly eventBus?: EventBusService) {}
+  constructor(
+    @Optional() private readonly eventBus?: EventBusService,
+    @Optional() private readonly walletService?: WalletService,
+  ) {}
 
   private publishLaundryEvent(
     booking: typeof laundryBookings.$inferSelect,
@@ -239,14 +249,34 @@ export class LaundryService {
       };
     });
 
+    if (body.paymentMethod === 'wallet' && !this.walletService) {
+      throw new BadRequestException('Wallet service unavailable');
+    }
+
     const deliveryFee = 30;
     const total = subtotal + deliveryFee;
 
     return db
       .transaction(async (tx) => {
+        const bookingId = randomUUID();
+        if (body.paymentMethod === 'wallet') {
+          await this.walletService!.debitUser(
+            {
+              userId: identity.userId,
+              amountPaise: Math.round(total * 100),
+              idempotencyKey: `laundry-booking:${bookingId}`,
+              description: `Laundry booking`,
+              referenceType: 'laundry_booking',
+              referenceId: bookingId,
+            },
+            tx,
+          );
+        }
+
         const [booking] = await tx
           .insert(laundryBookings)
           .values({
+            id: bookingId,
             customerId,
             storeId: body.storeId,
             status: 'booking_placed',
@@ -266,7 +296,7 @@ export class LaundryService {
             deliveryFee: toMoneyString(deliveryFee),
             totalAmount: toMoneyString(total),
             paymentMethod: body.paymentMethod,
-            paymentStatus: body.paymentMethod === 'cod' ? 'pending' : 'captured',
+            paymentStatus: body.paymentMethod === 'wallet' ? 'captured' : 'pending',
           })
           .returning();
 
@@ -375,6 +405,65 @@ export class LaundryService {
       merchantAccountId: store?.merchantAccountId ?? null,
     });
     return updated;
+  }
+
+  async initiateBookingPayment(identity: AuthenticatedIdentity, bookingId: string) {
+    const db = getDb();
+    const [booking] = await db
+      .select()
+      .from(laundryBookings)
+      .where(eq(laundryBookings.id, bookingId))
+      .limit(1);
+    if (!booking) {
+      throw new NotFoundException('Laundry booking not found');
+    }
+    assertCustomerOwnership(identity, booking.customerId);
+    if (booking.paymentMethod !== 'online') {
+      throw new BadRequestException('Online payment initiation is only valid for online bookings');
+    }
+    if (booking.paymentStatus === 'captured') {
+      throw new BadRequestException('Booking payment is already captured');
+    }
+    if (['cancelled', 'rejected'].includes(booking.status)) {
+      throw new BadRequestException('Cannot pay for a cancelled or rejected booking');
+    }
+
+    const amount = Number(booking.adjustedTotalAmount ?? booking.totalAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new BadRequestException('Invalid booking payment amount');
+    }
+
+    const env = getServerEnv();
+    const intent = await createMockOrProviderPaymentIntent(env.PAYMENT_PROVIDER, {
+      referenceId: booking.id,
+      amount,
+      currency: 'INR',
+      idempotencyKey: `laundry-pay:${booking.id}`,
+      customerUserId: identity.userId,
+      metadata: {
+        laundryBookingId: booking.id,
+        customerId: booking.customerId,
+        type: 'laundry',
+      },
+    });
+
+    if (intent.provider === 'mock' && env.NODE_ENV !== 'production') {
+      await db
+        .update(laundryBookings)
+        .set({ paymentStatus: 'captured', updatedAt: new Date() })
+        .where(and(eq(laundryBookings.id, booking.id), ne(laundryBookings.paymentStatus, 'captured')));
+      return {
+        ...intent,
+        bookingId: booking.id,
+        status: 'captured' as const,
+      };
+    }
+
+    return {
+      ...intent,
+      bookingId: booking.id,
+      status: 'pending' as const,
+    };
   }
 
   async rateBooking(
@@ -678,35 +767,109 @@ export class LaundryService {
     if (!identity.mobilityPartner) {
       throw new BadRequestException('Partner profile required');
     }
+    if (leg !== 'pickup' && leg !== 'delivery') {
+      throw new BadRequestException('Invalid driver leg');
+    }
     const db = getDb();
-    const [booking] = await db
-      .select()
-      .from(laundryBookings)
-      .where(eq(laundryBookings.id, bookingId))
-      .limit(1);
-    if (!booking) {
-      throw new NotFoundException('Laundry booking not found');
-    }
-    const partnerId = leg === 'pickup' ? booking.pickupPartnerId : booking.deliveryPartnerId;
-    if (!partnerId) {
-      throw new BadRequestException('No driver assigned to this leg');
-    }
-    assertPartnerOwnership(identity, partnerId);
 
-    const nextStatus = leg === 'pickup' ? 'picked_up' : 'delivered';
-    const [updated] = await db
-      .update(laundryBookings)
-      .set({ status: nextStatus, updatedAt: new Date() })
-      .where(eq(laundryBookings.id, booking.id))
-      .returning();
+    const { updated, previousStatus, partnerId } = await db.transaction(async (tx) => {
+      const [booking] = await tx
+        .select()
+        .from(laundryBookings)
+        .where(eq(laundryBookings.id, bookingId))
+        .limit(1);
+      if (!booking) {
+        throw new NotFoundException('Laundry booking not found');
+      }
+      const assignedPartnerId =
+        leg === 'pickup' ? booking.pickupPartnerId : booking.deliveryPartnerId;
+      if (!assignedPartnerId) {
+        throw new BadRequestException('No driver assigned to this leg');
+      }
+      assertPartnerOwnership(identity, assignedPartnerId);
+
+      const expectedStatus = leg === 'pickup' ? 'pickup_assigned' : 'out_for_delivery';
+      const nextStatus = leg === 'pickup' ? 'picked_up' : 'delivered';
+
+      const [updatedRow] = await tx
+        .update(laundryBookings)
+        .set({ status: nextStatus, updatedAt: new Date() })
+        .where(
+          and(
+            eq(laundryBookings.id, booking.id),
+            eq(laundryBookings.status, expectedStatus),
+            leg === 'pickup'
+              ? eq(laundryBookings.pickupPartnerId, assignedPartnerId)
+              : eq(laundryBookings.deliveryPartnerId, assignedPartnerId),
+          ),
+        )
+        .returning();
+
+      if (!updatedRow) {
+        throw new BadRequestException(
+          `Laundry ${leg} leg cannot be completed from status "${booking.status}"`,
+        );
+      }
+
+      const [specificRule] = await tx
+        .select()
+        .from(pricingRules)
+        .where(and(eq(pricingRules.serviceType, 'laundry'), eq(pricingRules.isActive, true)))
+        .limit(1);
+      const [activeRule] = specificRule
+        ? [specificRule]
+        : await tx
+            .select()
+            .from(pricingRules)
+            .where(and(eq(pricingRules.serviceType, 'default'), eq(pricingRules.isActive, true)))
+            .limit(1);
+
+      const partnerPayoutBps = Math.min(10000, Math.max(0, activeRule?.partnerPayoutBps ?? 8000));
+      const grossRupees = Math.max(15, Number(booking.deliveryFee || 30));
+      const grossPaise = Math.round(grossRupees * 100);
+      const netPaise = Math.round((grossPaise * partnerPayoutBps) / 10000);
+      const commissionPaise = grossPaise - netPaise;
+
+      const sourceType = leg === 'pickup' ? 'laundry_pickup' : 'laundry_delivery';
+      const [existingEarning] = await tx
+        .select({ id: partnerEarnings.id })
+        .from(partnerEarnings)
+        .where(
+          and(
+            eq(partnerEarnings.partnerId, assignedPartnerId),
+            eq(partnerEarnings.sourceType, sourceType),
+            eq(partnerEarnings.sourceId, booking.id),
+          ),
+        )
+        .limit(1);
+
+      if (!existingEarning) {
+        await tx.insert(partnerEarnings).values({
+          partnerId: assignedPartnerId,
+          sourceType,
+          sourceId: booking.id,
+          grossAmount: formatPaiseAsInr(grossPaise),
+          platformCommission: formatPaiseAsInr(commissionPaise),
+          netAmount: formatPaiseAsInr(netPaise),
+          currency: 'INR',
+        });
+      }
+
+      return {
+        updated: updatedRow,
+        previousStatus: booking.status,
+        partnerId: assignedPartnerId,
+      };
+    });
+
     const [store] = await db
       .select({ merchantAccountId: stores.merchantAccountId })
       .from(stores)
-      .where(eq(stores.id, booking.storeId))
+      .where(eq(stores.id, updated.storeId))
       .limit(1);
     this.publishLaundryEvent(updated, {
       eventType: 'laundry.driver_leg_completed',
-      previousStatus: booking.status,
+      previousStatus,
       merchantAccountId: store?.merchantAccountId ?? null,
       payload: { leg, partnerId },
     });
