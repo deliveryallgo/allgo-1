@@ -53,7 +53,9 @@ export function AdminLaundryClient({
   const [shops, setShops] = useState<AdminLaundryShopRow[] | null>(initialShops);
   const [bookings, setBookings] = useState<AdminLaundryBookingRow[] | null>(initialBookings);
   const [orders, setOrders] = useState<AdminOrderRow[]>(initialOrders ?? []);
-  const [safetyEvents, setSafetyEvents] = useState<AdminSafetyEventRow[]>(initialSafetyEvents ?? []);
+  const [safetyEvents, setSafetyEvents] = useState<AdminSafetyEventRow[]>(
+    initialSafetyEvents ?? [],
+  );
   const [view, setView] = useState<'bookings' | 'overdue' | 'shops'>(
     initialFilter === 'overdue' ? 'overdue' : 'bookings',
   );
@@ -61,7 +63,9 @@ export function AdminLaundryClient({
 
   const refreshAll = useCallback(async () => {
     const [s, b, o, se] = await Promise.all([
-      adminApi.get<AdminLaundryShopRow[]>('/laundry/shops').catch(() => [] as AdminLaundryShopRow[]),
+      adminApi
+        .get<AdminLaundryShopRow[]>('/laundry/shops')
+        .catch(() => [] as AdminLaundryShopRow[]),
       adminApi
         .get<AdminLaundryBookingRow[]>('/laundry/admin/bookings')
         .catch(() => [] as AdminLaundryBookingRow[]),
@@ -98,7 +102,11 @@ export function AdminLaundryClient({
     baseUrl: API_BASE,
     appId: APP_IDS.ADMIN,
     onEvent: (event) => {
-      if (event.entityType === 'laundry' || event.entityType === 'order' || event.entityType === 'ride') {
+      if (
+        event.entityType === 'laundry' ||
+        event.entityType === 'order' ||
+        event.entityType === 'ride'
+      ) {
         void refreshAll();
       }
     },
@@ -230,7 +238,7 @@ export function AdminLaundryClient({
         id: 'payment',
         header: 'Payment',
         cell: (b) => (
-          <span className="text-xs capitalize text-muted">
+          <span className="text-xs text-muted capitalize">
             {[b.paymentMethod, b.paymentStatus].filter(Boolean).join(' · ') || '—'}
           </span>
         ),
@@ -288,7 +296,8 @@ export function AdminLaundryClient({
             </Chip>
           </div>
           <p className="text-xs text-muted">
-            Triage overdue laundry pickup/return legs alongside unassigned orders and open SOS alerts.
+            Triage overdue laundry pickup/return legs alongside unassigned orders and open SOS
+            alerts.
           </p>
         </div>
 
@@ -355,7 +364,7 @@ export function AdminLaundryClient({
         {exceptionsQueueCard}
         <AdminDataTable
           title="Laundry Shops"
-          description="Active MERVHAT laundry partners."
+          description="Active AllGo laundry partners."
           items={filteredShops}
           getRowKey={(s) => s.id}
           columns={shopColumns}

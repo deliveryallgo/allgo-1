@@ -44,12 +44,14 @@ function setupJob(recipientPhone: string | null) {
   mockDb.select.mockReturnValue({
     from: () => ({
       where: () => ({
-        limit: async () => [{
-          id: 'job-1',
-          partnerId: 'partner-1',
-          status: DELIVERY_JOB_STATUSES.ARRIVED_AT_CUSTOMER,
-          recipientPhone,
-        }],
+        limit: async () => [
+          {
+            id: 'job-1',
+            partnerId: 'partner-1',
+            status: DELIVERY_JOB_STATUSES.ARRIVED_AT_CUSTOMER,
+            recipientPhone,
+          },
+        ],
       }),
     }),
   });

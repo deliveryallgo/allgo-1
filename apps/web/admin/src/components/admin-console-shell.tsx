@@ -117,7 +117,7 @@ export function AdminConsoleShell({
   const router = useRouter();
 
   const meta = ROUTE_META.find((entry) => entry.match(pathname)) ?? {
-    title: 'MERVHAT Admin',
+    title: 'AllGo Admin',
     description: 'Centralized platform administration.',
   };
 
@@ -129,7 +129,7 @@ export function AdminConsoleShell({
 
   return (
     <AdminSidebarShell
-      appName="MERVHAT Admin"
+      appName="AllGo Admin"
       brandSubtitle="Platform Console"
       badgeText={identity.platformStaff?.role || 'staff'}
       userName={identity.name}

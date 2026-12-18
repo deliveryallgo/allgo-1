@@ -139,7 +139,10 @@ export function ParcelPorterPanel() {
       });
       setEstimate(res);
     } catch (err) {
-      appToast.danger('Estimate failed', err instanceof Error ? err.message : 'Unable to calculate fare');
+      appToast.danger(
+        'Estimate failed',
+        err instanceof Error ? err.message : 'Unable to calculate fare',
+      );
     } finally {
       setEstimating(false);
     }
@@ -176,10 +179,13 @@ export function ParcelPorterPanel() {
       idempotencyKeyRef.current = null;
       setEstimate(null);
       setPackageDescription('');
-      appToast.success('Parcel booked', 'Searching for the nearest MERVHAT courier partner.');
+      appToast.success('Parcel booked', 'Searching for the nearest AllGo courier partner.');
       await loadParcels();
     } catch (err) {
-      appToast.danger('Booking failed', err instanceof Error ? err.message : 'Unable to book parcel');
+      appToast.danger(
+        'Booking failed',
+        err instanceof Error ? err.message : 'Unable to book parcel',
+      );
     } finally {
       setSubmitting(false);
     }
@@ -207,7 +213,7 @@ export function ParcelPorterPanel() {
         <Card.Content className="space-y-5">
           <div className="grid gap-4 lg:grid-cols-2">
             <div className="space-y-2 rounded-2xl border border-border bg-background/50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-success">
+              <p className="text-xs font-semibold tracking-wide text-success uppercase">
                 1. Pickup Location
               </p>
               <LocationPicker
@@ -224,7 +230,7 @@ export function ParcelPorterPanel() {
             </div>
 
             <div className="space-y-2 rounded-2xl border border-border bg-background/50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-danger">
+              <p className="text-xs font-semibold tracking-wide text-danger uppercase">
                 2. Dropoff Location
               </p>
               <LocationPicker
@@ -246,7 +252,7 @@ export function ParcelPorterPanel() {
           ) : null}
 
           <div className="space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+            <p className="text-xs font-semibold tracking-wide text-muted uppercase">
               3. Choose Vehicle &amp; Package Tier
             </p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -309,7 +315,7 @@ export function ParcelPorterPanel() {
               options={[
                 { value: 'online', label: 'Online / UPI' },
                 { value: 'cod', label: 'Cash on Delivery' },
-                { value: 'wallet', label: 'MERVHAT Wallet' },
+                { value: 'wallet', label: 'AllGo Wallet' },
               ]}
             />
           </div>
@@ -318,7 +324,8 @@ export function ParcelPorterPanel() {
             {estimate ? (
               <div className="space-y-0.5">
                 <p className="text-xs text-muted">
-                  Distance: {estimate.distanceKm.toFixed(1)} km · ETA ~{estimate.estimatedMinutes} min
+                  Distance: {estimate.distanceKm.toFixed(1)} km · ETA ~{estimate.estimatedMinutes}{' '}
+                  min
                 </p>
                 <p className="text-lg font-bold text-foreground">
                   Estimated Courier Fare: {formatCurrency(estimate.fee)}
@@ -343,7 +350,9 @@ export function ParcelPorterPanel() {
                 variant="primary"
                 isLoading={submitting}
                 loadingText="Booking courier..."
-                isDisabled={!pickupPoint || !dropoffPoint || !recipientName.trim() || !recipientPhone.trim()}
+                isDisabled={
+                  !pickupPoint || !dropoffPoint || !recipientName.trim() || !recipientPhone.trim()
+                }
                 onPress={() => void handleBookParcel()}
               >
                 Book Parcel Pickup

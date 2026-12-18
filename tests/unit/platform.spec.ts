@@ -389,7 +389,9 @@ describe('Environment, CORS, Payments & Validation', () => {
         ...baseProdEnv,
         SMS_PROVIDER: 'twilio',
       }),
-    ).toThrow(/TWILIO_ACCOUNT_SID.*TWILIO_AUTH_TOKEN.*TWILIO_FROM_NUMBER|required when SMS_PROVIDER=twilio/i);
+    ).toThrow(
+      /TWILIO_ACCOUNT_SID.*TWILIO_AUTH_TOKEN.*TWILIO_FROM_NUMBER|required when SMS_PROVIDER=twilio/i,
+    );
   });
 
   it('fails explicitly for unsupported stripe/razorpay providers without fabricating captures', async () => {

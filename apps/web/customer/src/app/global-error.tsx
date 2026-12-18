@@ -15,7 +15,7 @@ export default function GlobalError({
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent text-xs font-bold text-accent-foreground">
               MV
             </span>
-            <span className="text-lg font-semibold tracking-tight">MERVHAT</span>
+            <span className="text-lg font-semibold tracking-tight">AllGo</span>
           </div>
           <div className="w-full rounded-2xl border border-border bg-surface p-6 shadow-surface">
             <span className="inline-flex rounded-full bg-danger/10 px-2.5 py-0.5 text-xs font-medium text-danger">

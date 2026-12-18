@@ -34,17 +34,16 @@ export default function MerchantAccountScreen() {
 
   const primaryMerchant = identity?.merchantMemberships[0];
   const displayName =
-    (primaryMerchant as { businessName?: string; merchantName?: string } | undefined)?.businessName || identity?.name || 'Merchant';
+    (primaryMerchant as { businessName?: string; merchantName?: string } | undefined)
+      ?.businessName ||
+    identity?.name ||
+    'Merchant';
   const phone = identity?.phoneNumber || '';
   const verificationStatus = primaryMerchant?.verificationStatus ?? 'pending';
 
   return (
     <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4">
-      <ProfileHeader
-        name={displayName}
-        phone={phone}
-        verificationStatus={verificationStatus}
-      />
+      <ProfileHeader name={displayName} phone={phone} verificationStatus={verificationStatus} />
 
       <Card className="rounded-3xl border border-border bg-surface p-4">
         <View className="flex-row items-center justify-between gap-3">
@@ -146,7 +145,7 @@ export default function MerchantAccountScreen() {
       />
 
       <Text className="pb-4 text-center text-xs text-muted">
-        MERVHAT Merchant · Version {Constants.expoConfig?.version ?? '1.0.0'}
+        AllGo Merchant · Version {Constants.expoConfig?.version ?? '1.0.0'}
       </Text>
     </ScrollView>
   );

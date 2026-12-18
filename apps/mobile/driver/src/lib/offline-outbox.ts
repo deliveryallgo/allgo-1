@@ -229,14 +229,18 @@ async function removeOutboxMutation(id: string): Promise<void> {
   await db.runAsync('DELETE FROM offline_outbox WHERE id = ?', id);
 }
 
-async function markOutboxAttemptFailure(id: string, attempts: number, lastError: string): Promise<void> {
+async function markOutboxAttemptFailure(
+  id: string,
+  attempts: number,
+  lastError: string,
+): Promise<void> {
   const db = await getSqliteDatabase();
   if (!db) {
-    saveWebFallbackQueue(
-      memoryFallbackQueue.map((item) =>
-        item.id === id ? { ...item, attempts, lastError } : item,
-      ),
-    );
+    const updatedQueue: OutboxMutation[] = [];
+    for (const item of memoryFallbackQueue) {
+      updatedQueue.push(item.id === id ? { ...item, attempts, lastError } : item);
+    }
+    saveWebFallbackQueue(updatedQueue);
     return;
   }
   await db.runAsync(
@@ -277,8 +281,7 @@ export async function executeOrQueueMutation<T = unknown>(
 ): Promise<ExecuteMutationResult<T>> {
   const method = options.method ?? 'POST';
   const idempotencyKey = options.idempotencyKey ?? generateIdempotencyKey();
-  const serializedBody =
-    options.body !== undefined ? JSON.stringify(options.body) : undefined;
+  const serializedBody = options.body !== undefined ? JSON.stringify(options.body) : undefined;
 
   try {
     const data = await mobileDriverApi.request<T>(options.path, {
@@ -347,7 +350,11 @@ export async function flushOutbox(): Promise<FlushOutboxResult> {
     let flushed = 0;
     let dropped = 0;
 
-    for (const item of pending) {
+    const processNext = async (index: number): Promise<void> => {
+      const item = pending[index];
+      if (!item) {
+        return;
+      }
       try {
         await mobileDriverApi.request(item.path, {
           method: item.method,
@@ -363,13 +370,17 @@ export async function flushOutbox(): Promise<FlushOutboxResult> {
           // Permanent 4xx state/validation rejection: discard so subsequent queued transitions aren't blocked.
           await removeOutboxMutation(item.id);
           dropped += 1;
-          continue;
+          await processNext(index + 1);
+          return;
         }
         const message = err instanceof Error ? err.message : 'Replay failed';
         await markOutboxAttemptFailure(item.id, item.attempts + 1, message);
-        break;
+        return;
       }
-    }
+      await processNext(index + 1);
+    };
+
+    await processNext(0);
 
     const remainingList = await listPendingOutboxMutations();
     const result: FlushOutboxResult = {
@@ -390,6 +401,10 @@ export async function flushOutbox(): Promise<FlushOutboxResult> {
   return activeFlushPromise;
 }
 
+function handleWindowOnline(): void {
+  void flushOutbox();
+}
+
 export function startOutboxSync(): () => void {
   if (syncStopFn) {
     return syncStopFn;
@@ -400,6 +415,7 @@ export function startOutboxSync(): () => void {
     if (items.length > 0) {
       void flushOutbox();
     }
+    return undefined;
   });
 
   let networkSub: { remove(): void } | null = null;
@@ -419,9 +435,6 @@ export function startOutboxSync(): () => void {
     }
   });
 
-  const handleWindowOnline = () => {
-    void flushOutbox();
-  };
   const browserWindow = (
     globalThis as typeof globalThis & {
       window?: {
@@ -467,6 +480,7 @@ export function useOfflineOutboxStatus(): OfflineOutboxSnapshot & {
       if (items.length !== snapshot.pendingCount) {
         notifyListeners({ pendingCount: items.length });
       }
+      return undefined;
     });
     return unsub;
   }, []);

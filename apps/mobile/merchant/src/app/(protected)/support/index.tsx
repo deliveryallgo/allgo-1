@@ -110,8 +110,17 @@ export default function MerchantSupportScreen() {
         <>
           <View className="gap-3 rounded-3xl border border-border bg-surface p-4">
             <Text className="text-base font-bold text-foreground">Raise an issue</Text>
-            <Input value={subject} onChangeText={setSubject} placeholder="What do you need help with?" />
-            <Input value={message} onChangeText={setMessage} placeholder="Describe the issue" multiline />
+            <Input
+              value={subject}
+              onChangeText={setSubject}
+              placeholder="What do you need help with?"
+            />
+            <Input
+              value={message}
+              onChangeText={setMessage}
+              placeholder="Describe the issue"
+              multiline
+            />
             {ticketError ? <Text className="text-sm text-danger">{ticketError}</Text> : null}
             <Button
               isDisabled={creating || subject.trim().length < 3 || !message.trim()}
@@ -119,16 +128,21 @@ export default function MerchantSupportScreen() {
                 setCreating(true);
                 setTicketError(null);
                 try {
-                  const ticket = await mobileMerchantApi.request<SupportTicket>('/support/tickets', {
-                    method: 'POST',
-                    body: JSON.stringify({ subject: subject.trim(), message: message.trim() }),
-                  });
+                  const ticket = await mobileMerchantApi.request<SupportTicket>(
+                    '/support/tickets',
+                    {
+                      method: 'POST',
+                      body: JSON.stringify({ subject: subject.trim(), message: message.trim() }),
+                    },
+                  );
                   setSubject('');
                   setMessage('');
                   setTickets((current) => [ticket, ...current]);
                   router.push(`/support/tickets/${ticket.id}` as never);
                 } catch (err) {
-                  setTicketError(err instanceof Error ? err.message : 'Unable to create support ticket');
+                  setTicketError(
+                    err instanceof Error ? err.message : 'Unable to create support ticket',
+                  );
                 } finally {
                   setCreating(false);
                 }
@@ -184,7 +198,7 @@ export default function MerchantSupportScreen() {
             ) : (
               <ListRow
                 title="+91 6383364683"
-                subtitle="MERVHAT Merchant Support"
+                subtitle="AllGo Merchant Support"
                 onPress={() => void Linking.openURL('tel:+916383364683')}
               />
             )}

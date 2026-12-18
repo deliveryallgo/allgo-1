@@ -101,16 +101,20 @@ describe('Security Medium/Low Fixes (M7, M8, L4, L5)', () => {
         NODE_ENV: 'production',
       }),
     }));
-    const { PaymentWebhookService: ProdWebhookService } = await import(
-      '../../apps/api/src/orders/payments/payment-webhook.service'
-    );
+    const { PaymentWebhookService: ProdWebhookService } =
+      await import('../../apps/api/src/orders/payments/payment-webhook.service');
     const service = new ProdWebhookService();
 
     await expect(
-      service.handleWebhook('stripe', 't=1,v1=abc', {}, {
-        providerTransactionId: 'tx_1',
-        status: 'captured',
-      }),
+      service.handleWebhook(
+        'stripe',
+        't=1,v1=abc',
+        {},
+        {
+          providerTransactionId: 'tx_1',
+          status: 'captured',
+        },
+      ),
     ).rejects.toThrow(BadRequestException);
   });
 

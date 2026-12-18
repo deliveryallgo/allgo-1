@@ -8,11 +8,7 @@ function maskPhone(phone: string): string {
 }
 
 export type NotificationDeliveryStatus =
-  | 'queued'
-  | 'accepted'
-  | 'delivered'
-  | 'failed'
-  | 'unsupported';
+  'queued' | 'accepted' | 'delivered' | 'failed' | 'unsupported';
 
 export interface NotificationDeliveryResult {
   channel: NotificationChannel;

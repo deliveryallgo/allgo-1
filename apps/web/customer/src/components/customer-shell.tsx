@@ -77,7 +77,7 @@ export function CustomerShell({
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background text-muted">
-        <AppSpinner label="Loading MERVHAT Customer..." />
+        <AppSpinner label="Loading AllGo Customer..." />
       </div>
     );
   }
@@ -95,7 +95,7 @@ export function CustomerShell({
 
   return (
     <AppShell
-      appName="MERVHAT"
+      appName="AllGo"
       badgeText="Customer"
       userLabel={identity.customerProfile?.displayName ?? identity.name}
       navItems={CUSTOMER_NAV_ITEMS}
@@ -115,7 +115,7 @@ export function CustomerShell({
     >
       {typeof children === 'function' ? children(identity) : children}
       <footer className="mt-8 border-t border-border pt-4 text-center text-xs text-muted">
-        MERVHAT Customer Support:{' '}
+        AllGo Customer Support:{' '}
         <a href="tel:+916383364683" className="font-medium text-foreground underline">
           +91 6383364683
         </a>

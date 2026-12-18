@@ -45,75 +45,94 @@ export function useLiveEvents({
     let retryDelayMs = 2000;
     const streamUrl = `${baseUrl.replace(/\/+$/, '')}/api/events/stream`;
 
-    const connect = async () => {
-      while (!disposed && !controller.signal.aborted) {
-        try {
-          const response = await fetch(streamUrl, {
-            method: 'GET',
-            headers: {
-              Accept: 'text/event-stream',
-              'x-app-id': appId,
-            },
-            credentials: 'include',
-            signal: controller.signal,
-          });
+    const scheduleReconnect = () => {
+      if (disposed || controller.signal.aborted) {
+        return;
+      }
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        void connectOnce();
+      }, retryDelayMs);
+      retryDelayMs = Math.min(30_000, retryDelayMs * 2);
+    };
 
-          if (!response.ok || !response.body) {
-            throw new Error(`Stream unavailable (${response.status})`);
-          }
+    const connectOnce = async () => {
+      if (disposed || controller.signal.aborted) {
+        return;
+      }
+      try {
+        const response = await fetch(streamUrl, {
+          method: 'GET',
+          headers: {
+            Accept: 'text/event-stream',
+            'x-app-id': appId,
+          },
+          credentials: 'include',
+          signal: controller.signal,
+        });
 
-          retryDelayMs = 2000;
-          const reader = response.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = '';
+        if (!response.ok || !response.body) {
+          throw new Error(`Stream unavailable (${response.status})`);
+        }
 
-          while (!disposed && !controller.signal.aborted) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const blocks = buffer.split(/\r?\n\r?\n/);
-            buffer = blocks.pop() ?? '';
+        retryDelayMs = 2000;
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
 
-            for (const block of blocks) {
-              let eventName = 'message';
-              const dataLines: string[] = [];
-              for (const line of block.split(/\r?\n/)) {
-                if (line.startsWith('event:')) {
-                  eventName = line.slice(6).trim();
-                } else if (line.startsWith('data:')) {
-                  dataLines.push(line.slice(5).trim());
-                }
-              }
-              if (eventName === 'ping' || eventName === 'events.connected' || dataLines.length === 0) {
-                continue;
-              }
-              try {
-                const parsed = JSON.parse(dataLines.join('\n')) as Partial<LiveStatusEvent>;
-                if (parsed.entityType && parsed.entityId && parsed.eventType) {
-                  onEventRef.current(parsed as LiveStatusEvent);
-                }
-              } catch {
-                // Ignore malformed SSE payloads
-              }
-            }
-          }
-        } catch {
+        const readNext = async (): Promise<void> => {
           if (disposed || controller.signal.aborted) {
             return;
           }
-        }
+          const { value, done } = await reader.read();
+          if (done) {
+            return;
+          }
+          buffer += decoder.decode(value, { stream: true });
+          const blocks = buffer.split(/\r?\n\r?\n/);
+          buffer = blocks.pop() ?? '';
 
+          for (const block of blocks) {
+            let eventName = 'message';
+            const dataLines: string[] = [];
+            for (const line of block.split(/\r?\n/)) {
+              if (line.startsWith('event:')) {
+                eventName = line.slice(6).trim();
+              } else if (line.startsWith('data:')) {
+                dataLines.push(line.slice(5).trim());
+              }
+            }
+            if (
+              eventName === 'ping' ||
+              eventName === 'events.connected' ||
+              dataLines.length === 0
+            ) {
+              continue;
+            }
+            try {
+              const parsed = JSON.parse(dataLines.join('\n')) as Partial<LiveStatusEvent>;
+              if (parsed.entityType && parsed.entityId && parsed.eventType) {
+                onEventRef.current(parsed as LiveStatusEvent);
+              }
+            } catch {
+              // Ignore malformed SSE payloads
+            }
+          }
+
+          await readNext();
+        };
+
+        await readNext();
+      } catch {
         if (disposed || controller.signal.aborted) {
           return;
         }
-        await new Promise<void>((resolve) => {
-          reconnectTimer = setTimeout(resolve, retryDelayMs);
-        });
-        retryDelayMs = Math.min(30_000, retryDelayMs * 2);
       }
+
+      scheduleReconnect();
     };
 
-    void connect();
+    void connectOnce();
 
     return () => {
       disposed = true;

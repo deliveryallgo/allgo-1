@@ -7,8 +7,16 @@ type RidePaymentMethod = 'cash' | 'online' | 'wallet';
 
 const OPTIONS: Array<{ value: RidePaymentMethod; label: string; description: string }> = [
   { value: 'cash', label: 'Cash', description: 'Pay cash directly to the driver after the ride' },
-  { value: 'online', label: 'Online (UPI / Card)', description: 'Pay digitally via Razorpay / UPI' },
-  { value: 'wallet', label: 'MERVHAT Wallet', description: 'Instant payment from your wallet balance' },
+  {
+    value: 'online',
+    label: 'Online (UPI / Card)',
+    description: 'Pay digitally via Razorpay / UPI',
+  },
+  {
+    value: 'wallet',
+    label: 'AllGo Wallet',
+    description: 'Instant payment from your wallet balance',
+  },
 ];
 
 export default function RidePaymentScreen() {
@@ -19,7 +27,7 @@ export default function RidePaymentScreen() {
   const [selected, setSelected] = useState<RidePaymentMethod>(initial);
 
   return (
-    <View className="flex-1 bg-background p-4 gap-4">
+    <View className="flex-1 gap-4 bg-background p-4">
       <View className="gap-1">
         <Text className="text-2xl font-bold text-foreground">Ride Payment</Text>
         <Text className="text-sm text-muted">Choose how you want to pay</Text>

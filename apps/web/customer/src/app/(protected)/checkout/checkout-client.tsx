@@ -146,7 +146,10 @@ export default function CheckoutClient() {
       }
       await loadCheckoutState();
     } catch (err) {
-      appToast.danger('Update failed', err instanceof Error ? err.message : 'Unable to update item');
+      appToast.danger(
+        'Update failed',
+        err instanceof Error ? err.message : 'Unable to update item',
+      );
     }
   };
 
@@ -185,7 +188,10 @@ export default function CheckoutClient() {
       }
 
       if (carts.length > 3) {
-        appToast.warning('Max 3 stores', 'Clear extra store carts so at most 3 stores are bundled.');
+        appToast.warning(
+          'Max 3 stores',
+          'Clear extra store carts so at most 3 stores are bundled.',
+        );
         return;
       }
 
@@ -213,7 +219,10 @@ export default function CheckoutClient() {
       appToast.success('Order Placed', `Order ${created.orderNumber} confirmed.`);
       router.push(`/orders/${created.id}`);
     } catch (err) {
-      appToast.danger('Checkout failed', err instanceof Error ? err.message : 'Unable to place order');
+      appToast.danger(
+        'Checkout failed',
+        err instanceof Error ? err.message : 'Unable to place order',
+      );
     } finally {
       setPlacing(false);
     }
@@ -228,7 +237,8 @@ export default function CheckoutClient() {
           <div>
             <h1 className="text-2xl font-bold text-foreground">Checkout</h1>
             <p className="text-xs text-muted">
-              Review your cart, confirm delivery address, and place single or multi-store bundle orders.
+              Review your cart, confirm delivery address, and place single or multi-store bundle
+              orders.
             </p>
           </div>
           <Button size="sm" variant="outline" onPress={() => router.push('/dashboard')}>
@@ -267,7 +277,9 @@ export default function CheckoutClient() {
                   <Card.Header>
                     <div className="flex w-full items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <Card.Title className="text-base font-semibold">{cart.storeName}</Card.Title>
+                        <Card.Title className="text-base font-semibold">
+                          {cart.storeName}
+                        </Card.Title>
                         <Chip size="sm" variant="soft" color="default">
                           {cart.itemCount} item(s)
                         </Chip>
@@ -349,7 +361,7 @@ export default function CheckoutClient() {
                     options={[
                       { value: 'online', label: 'Online (UPI / Card / NetBanking)' },
                       { value: 'cod', label: 'Cash on Delivery (COD)' },
-                      { value: 'wallet', label: 'MERVHAT Wallet' },
+                      { value: 'wallet', label: 'AllGo Wallet' },
                     ]}
                   />
 
@@ -398,9 +410,7 @@ export default function CheckoutClient() {
                     isDisabled={!selectedAddressId || carts.length > 3}
                     onPress={() => void handlePlaceOrder()}
                   >
-                    {isBundle
-                      ? `Place ${carts.length}-Store Combo Bundle`
-                      : 'Place Order'}
+                    {isBundle ? `Place ${carts.length}-Store Combo Bundle` : 'Place Order'}
                   </AppButton>
                 </Card.Content>
               </Card>

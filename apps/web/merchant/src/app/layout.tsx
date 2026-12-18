@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { WebRootLayout } from '@org/ui-web/next';
 
 export const metadata = {
-  title: 'MERVHAT Merchant Studio',
+  title: 'AllGo Merchant Studio',
   description: 'Manage brands, stores, restaurants, home kitchens, catalog, and orders.',
 };
 

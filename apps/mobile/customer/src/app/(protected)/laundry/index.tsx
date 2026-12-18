@@ -79,7 +79,7 @@ export default function CustomerLaundryHomeScreen() {
         />
       }
     >
-      <BrandHeader subtitle="MERVHAT LAUNDRY • WASH, IRON & DRY CLEAN" />
+      <BrandHeader subtitle="ALLGO LAUNDRY • WASH, IRON & DRY CLEAN" />
 
       {error ? (
         <View className="items-center gap-3 rounded-3xl border border-border bg-surface p-6">
@@ -95,7 +95,7 @@ export default function CustomerLaundryHomeScreen() {
         {shops.length === 0 ? (
           <AppEmptyState
             title="No laundry shops available"
-            description="Check back soon as MERVHAT laundry partners onboard in your area."
+            description="Check back soon as AllGo laundry partners onboard in your area."
           />
         ) : (
           <View className="gap-3">

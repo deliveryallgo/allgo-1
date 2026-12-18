@@ -44,9 +44,11 @@ describe('available delivery offer privacy', () => {
       query.from = vi.fn().mockReturnValue(query);
       query.where = vi.fn().mockReturnValue(query);
       query.orderBy = vi.fn().mockReturnValue(query);
-      query.limit = vi.fn().mockResolvedValue(
-        index === 0 ? [{ status: 'active' }] : index === 1 ? [{ id: 'cap-1' }] : [sensitiveJob],
-      );
+      query.limit = vi
+        .fn()
+        .mockResolvedValue(
+          index === 0 ? [{ status: 'active' }] : index === 1 ? [{ id: 'cap-1' }] : [sensitiveJob],
+        );
       if (index === 2) query.where = vi.fn().mockResolvedValue([]);
       return query;
     });

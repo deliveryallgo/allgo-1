@@ -23,7 +23,9 @@ export const partnerOnboardingSchema = z.object({
     registrationNumber: z.string().trim().min(4).max(30),
     color: z.string().trim().max(30).optional(),
   }),
-  documents: z.array(uploadPartnerDocumentSchema).min(1, 'At least one verification document is required'),
+  documents: z
+    .array(uploadPartnerDocumentSchema)
+    .min(1, 'At least one verification document is required'),
 });
 
 export const partnerAvailabilitySchema = z.object({

@@ -110,8 +110,17 @@ export default function CustomerSupportScreen() {
         <>
           <View className="gap-3 rounded-3xl border border-border bg-surface p-4">
             <Text className="text-base font-bold text-foreground">Raise an issue</Text>
-            <Input value={subject} onChangeText={setSubject} placeholder="What do you need help with?" />
-            <Input value={message} onChangeText={setMessage} placeholder="Describe the issue" multiline />
+            <Input
+              value={subject}
+              onChangeText={setSubject}
+              placeholder="What do you need help with?"
+            />
+            <Input
+              value={message}
+              onChangeText={setMessage}
+              placeholder="Describe the issue"
+              multiline
+            />
             {ticketError ? <Text className="text-sm text-danger">{ticketError}</Text> : null}
             <Button
               isDisabled={creating || subject.trim().length < 3 || !message.trim()}
@@ -119,16 +128,21 @@ export default function CustomerSupportScreen() {
                 setCreating(true);
                 setTicketError(null);
                 try {
-                  const ticket = await mobileCustomerApi.request<SupportTicket>('/support/tickets', {
-                    method: 'POST',
-                    body: JSON.stringify({ subject: subject.trim(), message: message.trim() }),
-                  });
+                  const ticket = await mobileCustomerApi.request<SupportTicket>(
+                    '/support/tickets',
+                    {
+                      method: 'POST',
+                      body: JSON.stringify({ subject: subject.trim(), message: message.trim() }),
+                    },
+                  );
                   setSubject('');
                   setMessage('');
                   setTickets((current) => [ticket, ...current]);
                   router.push(`/support/tickets/${ticket.id}` as never);
                 } catch (err) {
-                  setTicketError(err instanceof Error ? err.message : 'Unable to create support ticket');
+                  setTicketError(
+                    err instanceof Error ? err.message : 'Unable to create support ticket',
+                  );
                 } finally {
                   setCreating(false);
                 }
@@ -139,14 +153,18 @@ export default function CustomerSupportScreen() {
           </View>
           <View className="gap-2">
             <Text className="text-base font-bold text-foreground">Your support requests</Text>
-            {tickets.length ? tickets.map((ticket) => (
-              <ListRow
-                key={ticket.id}
-                title={ticket.subject}
-                subtitle={ticket.status.replaceAll('_', ' ')}
-                onPress={() => router.push(`/support/tickets/${ticket.id}` as never)}
-              />
-            )) : <Text className="text-sm text-muted">No support requests yet.</Text>}
+            {tickets.length ? (
+              tickets.map((ticket) => (
+                <ListRow
+                  key={ticket.id}
+                  title={ticket.subject}
+                  subtitle={ticket.status.replaceAll('_', ' ')}
+                  onPress={() => router.push(`/support/tickets/${ticket.id}` as never)}
+                />
+              ))
+            ) : (
+              <Text className="text-sm text-muted">No support requests yet.</Text>
+            )}
           </View>
           <View className="gap-1 rounded-3xl border border-border bg-surface p-4">
             <Text
@@ -159,7 +177,7 @@ export default function CustomerSupportScreen() {
             ) : null}
           </View>
           <View className="gap-2 rounded-3xl border border-border bg-surface p-4">
-            <Text className="text-base font-bold text-foreground">Contact MERVHAT Support</Text>
+            <Text className="text-base font-bold text-foreground">Contact AllGo Support</Text>
             {data.config.chatUrl ? (
               <ListRow
                 title="Chat with support"
@@ -173,9 +191,11 @@ export default function CustomerSupportScreen() {
             ) : null}
             <ListRow
               title={data.config.phone || '+91 6383364683'}
-              subtitle="Call MERVHAT support"
+              subtitle="Call AllGo support"
               onPress={() =>
-                void Linking.openURL(`tel:${(data.config.phone || '+916383364683').replace(/\s+/g, '')}`)
+                void Linking.openURL(
+                  `tel:${(data.config.phone || '+916383364683').replace(/\s+/g, '')}`,
+                )
               }
             />
             {data.config.email ? (

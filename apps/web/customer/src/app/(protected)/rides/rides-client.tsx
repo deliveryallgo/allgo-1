@@ -143,7 +143,10 @@ export default function RidesClient() {
       setEstimates(res);
       if (res[0]) setSelectedCategoryId(res[0].categoryId);
     } catch (err) {
-      appToast.danger('Estimate failed', err instanceof Error ? err.message : 'Unable to estimate fare');
+      appToast.danger(
+        'Estimate failed',
+        err instanceof Error ? err.message : 'Unable to estimate fare',
+      );
     } finally {
       setEstimating(false);
     }
@@ -240,7 +243,7 @@ export default function RidesClient() {
                     options={[
                       { value: 'cash', label: 'Cash' },
                       { value: 'online', label: 'Online / UPI' },
-                      { value: 'wallet', label: 'MERVHAT Wallet' },
+                      { value: 'wallet', label: 'AllGo Wallet' },
                     ]}
                   />
                   <AppButton
@@ -270,7 +273,9 @@ export default function RidesClient() {
 
             <Card className="rounded-2xl border border-border bg-surface p-2">
               <Card.Header>
-                <Card.Title className="text-base font-semibold">Your Active &amp; Recent Rides</Card.Title>
+                <Card.Title className="text-base font-semibold">
+                  Your Active &amp; Recent Rides
+                </Card.Title>
               </Card.Header>
               <Card.Content className="space-y-3">
                 {loading ? (
@@ -301,7 +306,13 @@ export default function RidesClient() {
                                 </span>
                                 <Chip
                                   size="sm"
-                                  color={r.status === 'completed' ? 'success' : isActive ? 'accent' : 'default'}
+                                  color={
+                                    r.status === 'completed'
+                                      ? 'success'
+                                      : isActive
+                                        ? 'accent'
+                                        : 'default'
+                                  }
                                   variant="soft"
                                 >
                                   {r.status.replace(/_/g, ' ').toUpperCase()}
@@ -328,7 +339,7 @@ export default function RidesClient() {
                                 </p>
                               ) : null}
                             </div>
-                            <p className="text-sm font-semibold tabular-nums text-foreground">
+                            <p className="text-sm font-semibold text-foreground tabular-nums">
                               {formatCurrency(Number(fare), r.currency || 'INR')}
                             </p>
                           </div>
@@ -356,11 +367,17 @@ export default function RidesClient() {
                                 variant="danger"
                                 onPress={async () => {
                                   try {
-                                    await customerApi.post(`/rides/trips/${r.tripId}/safety-event`, {
-                                      eventType: 'sos',
-                                      notes: 'Customer triggered SOS from Rides page',
-                                    });
-                                    appToast.danger('SOS Alert Sent', 'Safety team has been alerted.');
+                                    await customerApi.post(
+                                      `/rides/trips/${r.tripId}/safety-event`,
+                                      {
+                                        eventType: 'sos',
+                                        notes: 'Customer triggered SOS from Rides page',
+                                      },
+                                    );
+                                    appToast.danger(
+                                      'SOS Alert Sent',
+                                      'Safety team has been alerted.',
+                                    );
                                   } catch (err) {
                                     appToast.danger(
                                       'SOS failed',

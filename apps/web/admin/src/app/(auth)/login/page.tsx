@@ -20,7 +20,7 @@ function AdminLoginContent() {
       router.replace('/forbidden');
       return;
     }
-    appToast.success('Signed in', 'Welcome to MERVHAT Admin');
+    appToast.success('Signed in', 'Welcome to AllGo Admin');
     router.replace(safeNext);
   }
 

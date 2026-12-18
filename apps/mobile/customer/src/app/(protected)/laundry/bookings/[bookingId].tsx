@@ -1,14 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Image,
-  Linking,
-  RefreshControl,
-  ScrollView,
-  Text,
-  View,
-} from 'react-native';
+import { Alert, Image, Linking, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { Button, Card, PressableFeedback } from 'heroui-native';
 import {
@@ -166,11 +157,7 @@ export default function LaundryBookingTrackingScreen() {
     void loadBooking();
   }, [loadBooking]);
 
-  useLivePolling(
-    loadBooking,
-    6000,
-    Boolean(booking && !TERMINAL_STATUSES.has(booking.status)),
-  );
+  useLivePolling(loadBooking, 6000, Boolean(booking && !TERMINAL_STATUSES.has(booking.status)));
 
   const handleCancelBooking = () => {
     if (!booking) return;
@@ -255,13 +242,13 @@ export default function LaundryBookingTrackingScreen() {
   const statusIdx = booking
     ? STATUS_SEQUENCE.indexOf(booking.status as (typeof STATUS_SEQUENCE)[number])
     : -1;
-  const isCancelledOrRejected =
-    booking?.status === 'cancelled' || booking?.status === 'rejected';
+  const isCancelledOrRejected = booking?.status === 'cancelled' || booking?.status === 'rejected';
 
-  const pickupLegActive = statusIdx >= STATUS_SEQUENCE.indexOf('pickup_assigned') && statusIdx < STATUS_SEQUENCE.indexOf('processing');
+  const pickupLegActive =
+    statusIdx >= STATUS_SEQUENCE.indexOf('pickup_assigned') &&
+    statusIdx < STATUS_SEQUENCE.indexOf('processing');
   const pickupLegDone = statusIdx >= STATUS_SEQUENCE.indexOf('picked_up');
-  const hubProcessingActive =
-    booking?.status === 'processing' || booking?.status === 'picked_up';
+  const hubProcessingActive = booking?.status === 'processing' || booking?.status === 'picked_up';
   const hubProcessingDone = statusIdx >= STATUS_SEQUENCE.indexOf('ready');
   const deliveryLegActive = booking?.status === 'out_for_delivery';
   const deliveryLegDone = booking?.status === 'delivered';
@@ -341,7 +328,8 @@ export default function LaundryBookingTrackingScreen() {
             {isCancelledOrRejected ? (
               <View className="rounded-2xl border border-danger/30 bg-danger/10 p-3">
                 <Text className="text-xs font-semibold text-danger">
-                  This booking was {booking.status === 'rejected' ? 'declined by the laundry hub' : 'cancelled'}.
+                  This booking was{' '}
+                  {booking.status === 'rejected' ? 'declined by the laundry hub' : 'cancelled'}.
                 </Text>
               </View>
             ) : null}
@@ -349,9 +337,7 @@ export default function LaundryBookingTrackingScreen() {
             {/* Leg 1: Pickup Driver */}
             <View className="gap-1 rounded-2xl border border-border bg-background p-3">
               <View className="flex-row items-center justify-between gap-2">
-                <Text className="text-xs font-bold text-foreground">
-                  Leg 1 · Pickup Driver
-                </Text>
+                <Text className="text-xs font-bold text-foreground">Leg 1 · Pickup Driver</Text>
                 <AppBadge
                   label={
                     pickupLegDone
@@ -362,7 +348,7 @@ export default function LaundryBookingTrackingScreen() {
                           ? 'Awaiting Driver'
                           : booking.status === 'booking_placed'
                             ? 'Awaiting Hub'
-                            : STATUS_LABELS[booking.status] ?? booking.status
+                            : (STATUS_LABELS[booking.status] ?? booking.status)
                   }
                   tone={pickupLegDone ? 'success' : pickupLegActive ? 'info' : 'warning'}
                 />
@@ -386,9 +372,7 @@ export default function LaundryBookingTrackingScreen() {
             {/* Hub Processing Stage */}
             <View className="gap-2 rounded-2xl border border-border bg-background p-3">
               <View className="flex-row items-center justify-between gap-2">
-                <Text className="text-xs font-bold text-foreground">
-                  Hub Processing Stage
-                </Text>
+                <Text className="text-xs font-bold text-foreground">Hub Processing Stage</Text>
                 <AppBadge
                   label={
                     hubProcessingDone
@@ -420,11 +404,7 @@ export default function LaundryBookingTrackingScreen() {
                     >
                       <Text
                         className={`text-xs font-semibold ${
-                          completed
-                            ? 'text-success'
-                            : current
-                              ? 'text-accent'
-                              : 'text-muted'
+                          completed ? 'text-success' : current ? 'text-accent' : 'text-muted'
                         }`}
                       >
                         {stage.label}
@@ -438,9 +418,7 @@ export default function LaundryBookingTrackingScreen() {
             {/* Leg 2: Delivery Driver */}
             <View className="gap-1 rounded-2xl border border-border bg-background p-3">
               <View className="flex-row items-center justify-between gap-2">
-                <Text className="text-xs font-bold text-foreground">
-                  Leg 2 · Delivery Driver
-                </Text>
+                <Text className="text-xs font-bold text-foreground">Leg 2 · Delivery Driver</Text>
                 <AppBadge
                   label={
                     deliveryLegDone
@@ -473,9 +451,7 @@ export default function LaundryBookingTrackingScreen() {
 
           {/* Weight, Garment Tag & Price Adjustment Details */}
           <Card className="gap-2.5 rounded-3xl border border-border bg-surface p-4">
-            <Text className="text-sm font-bold text-foreground">
-              Intake &amp; Billing Summary
-            </Text>
+            <Text className="text-sm font-bold text-foreground">Intake &amp; Billing Summary</Text>
 
             <View className="flex-row items-center justify-between">
               <Text className="text-xs text-muted">Garment Tag Code</Text>
@@ -511,8 +487,7 @@ export default function LaundryBookingTrackingScreen() {
               <Text className="text-xs font-semibold text-muted">Estimated Total</Text>
               <Text
                 className={`text-sm font-bold tabular-nums ${
-                  booking.adjustedTotalAmount !== null &&
-                  booking.adjustedTotalAmount !== undefined
+                  booking.adjustedTotalAmount !== null && booking.adjustedTotalAmount !== undefined
                     ? 'text-muted line-through'
                     : 'text-accent'
                 }`}
@@ -523,9 +498,7 @@ export default function LaundryBookingTrackingScreen() {
 
             {booking.adjustedTotalAmount !== null && booking.adjustedTotalAmount !== undefined ? (
               <View className="flex-row items-center justify-between rounded-2xl border border-accent/30 bg-accent/10 px-3 py-2">
-                <Text className="text-xs font-bold text-accent">
-                  Adjusted Final Total
-                </Text>
+                <Text className="text-xs font-bold text-accent">Adjusted Final Total</Text>
                 <Text className="text-base font-extrabold text-accent tabular-nums">
                   {formatMoney(booking.adjustedTotalAmount)}
                 </Text>
@@ -555,11 +528,7 @@ export default function LaundryBookingTrackingScreen() {
                       onPress={() => void Linking.openURL(uri).catch(() => undefined)}
                       className="overflow-hidden rounded-2xl border border-border bg-background"
                     >
-                      <Image
-                        source={{ uri }}
-                        className="h-28 w-28"
-                        resizeMode="cover"
-                      />
+                      <Image source={{ uri }} className="h-28 w-28" resizeMode="cover" />
                     </PressableFeedback>
                   ))}
                 </View>
@@ -610,9 +579,7 @@ export default function LaundryBookingTrackingScreen() {
               </Card>
             ) : (
               <View className="gap-2">
-                <Text className="text-base font-bold text-foreground">
-                  Rate Laundry Experience
-                </Text>
+                <Text className="text-base font-bold text-foreground">Rate Laundry Experience</Text>
                 {ratingError ? (
                   <Text className="text-xs font-medium text-danger">{ratingError}</Text>
                 ) : null}

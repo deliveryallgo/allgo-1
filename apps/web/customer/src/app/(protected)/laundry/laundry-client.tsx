@@ -207,7 +207,10 @@ export default function LaundryClient() {
       setInstructions('');
       router.push(`/laundry/${created.id}`);
     } catch (err) {
-      appToast.danger('Booking failed', err instanceof Error ? err.message : 'Unable to book laundry');
+      appToast.danger(
+        'Booking failed',
+        err instanceof Error ? err.message : 'Unable to book laundry',
+      );
     } finally {
       setSubmitting(false);
     }
@@ -219,7 +222,8 @@ export default function LaundryClient() {
         <div>
           <h1 className="text-2xl font-bold text-foreground">Laundry &amp; Dry Clean</h1>
           <p className="text-xs text-muted">
-            Schedule doorstep pickup, hub weighing &amp; tagging, wash/iron tracking, and return delivery.
+            Schedule doorstep pickup, hub weighing &amp; tagging, wash/iron tracking, and return
+            delivery.
           </p>
         </div>
 
@@ -262,13 +266,21 @@ export default function LaundryClient() {
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-sm font-semibold text-foreground">{shop.name}</span>
-                              <Chip size="sm" variant="soft" color={shop.isOpen ? 'success' : 'default'}>
+                              <span className="text-sm font-semibold text-foreground">
+                                {shop.name}
+                              </span>
+                              <Chip
+                                size="sm"
+                                variant="soft"
+                                color={shop.isOpen ? 'success' : 'default'}
+                              >
                                 {shop.isOpen ? 'Open' : 'Closed'}
                               </Chip>
                             </div>
                             {shop.description ? (
-                              <p className="mt-1 line-clamp-2 text-xs text-muted">{shop.description}</p>
+                              <p className="mt-1 line-clamp-2 text-xs text-muted">
+                                {shop.description}
+                              </p>
                             ) : null}
                           </button>
                         );
@@ -280,7 +292,9 @@ export default function LaundryClient() {
 
               <Card className="rounded-2xl border border-border bg-surface p-2">
                 <Card.Header>
-                  <Card.Title className="text-base font-semibold">2. Select Garment Services</Card.Title>
+                  <Card.Title className="text-base font-semibold">
+                    2. Select Garment Services
+                  </Card.Title>
                 </Card.Header>
                 <Card.Content>
                   {loadingServices ? (
@@ -295,16 +309,24 @@ export default function LaundryClient() {
                       {services.map((svc) => {
                         const qty = quantities[svc.id] ?? 0;
                         return (
-                          <div key={svc.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                          <div
+                            key={svc.id}
+                            className="flex flex-wrap items-center justify-between gap-3 py-3"
+                          >
                             <div className="space-y-0.5">
                               <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-sm font-semibold text-foreground">{svc.name}</span>
+                                <span className="text-sm font-semibold text-foreground">
+                                  {svc.name}
+                                </span>
                                 <Chip size="sm" variant="soft" color="default">
-                                  <span className="capitalize">{svc.category.replace(/_/g, ' ')}</span>
+                                  <span className="capitalize">
+                                    {svc.category.replace(/_/g, ' ')}
+                                  </span>
                                 </Chip>
                               </div>
                               <p className="text-xs text-muted">
-                                {formatCurrency(svc.price, 'INR')} / {svc.unitType} · ~{svc.estimatedHours}h turnaround
+                                {formatCurrency(svc.price, 'INR')} / {svc.unitType} · ~
+                                {svc.estimatedHours}h turnaround
                               </p>
                             </div>
                             <div className="flex items-center gap-2">
@@ -349,7 +371,9 @@ export default function LaundryClient() {
             <div className="space-y-4 lg:col-span-5">
               <Card className="rounded-2xl border border-border bg-surface p-2">
                 <Card.Header>
-                  <Card.Title className="text-base font-semibold">3. Pickup &amp; Delivery Schedule</Card.Title>
+                  <Card.Title className="text-base font-semibold">
+                    3. Pickup &amp; Delivery Schedule
+                  </Card.Title>
                 </Card.Header>
                 <Card.Content className="space-y-3">
                   <div className="grid gap-3 sm:grid-cols-2">
@@ -403,7 +427,7 @@ export default function LaundryClient() {
                     onChange={(v) => setPaymentMethod(v as 'cod' | 'wallet' | 'online')}
                     options={[
                       { value: 'cod', label: 'Cash on Delivery' },
-                      { value: 'wallet', label: 'MERVHAT Wallet' },
+                      { value: 'wallet', label: 'AllGo Wallet' },
                       { value: 'online', label: 'Online / UPI' },
                     ]}
                   />
@@ -448,7 +472,10 @@ export default function LaundryClient() {
                   ) : (
                     <div className="divide-y divide-separator">
                       {bookings.map((b) => (
-                        <div key={b.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                        <div
+                          key={b.id}
+                          className="flex flex-wrap items-center justify-between gap-2 py-2.5"
+                        >
                           <div className="space-y-0.5">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="font-mono text-xs font-semibold text-foreground">
@@ -475,7 +502,10 @@ export default function LaundryClient() {
                           </div>
                           <div className="flex items-center gap-2">
                             <span className="text-xs font-semibold tabular-nums">
-                              {formatCurrency(Number(b.adjustedTotalAmount ?? b.totalAmount), 'INR')}
+                              {formatCurrency(
+                                Number(b.adjustedTotalAmount ?? b.totalAmount),
+                                'INR',
+                              )}
                             </span>
                             <Button
                               size="sm"

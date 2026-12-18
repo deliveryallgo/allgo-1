@@ -39,7 +39,7 @@ function CustomerLoginContent() {
       </Card.Content>
       <AuthFooter>
         <span>
-          New to MERVHAT?{' '}
+          New to AllGo?{' '}
           <Link href="/signup" render={renderNextLink('/signup')} className="text-xs font-medium">
             Create an account
           </Link>

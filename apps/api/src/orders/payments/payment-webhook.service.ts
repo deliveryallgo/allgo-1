@@ -143,7 +143,10 @@ export class PaymentWebhookService {
           if (ridePayment.status !== PAYMENT_STATUSES.CAPTURED) {
             const [captured] = await tx
               .update(ridePayments)
-              .set({ status: PAYMENT_STATUSES.CAPTURED, providerTransactionId: body.providerTransactionId })
+              .set({
+                status: PAYMENT_STATUSES.CAPTURED,
+                providerTransactionId: body.providerTransactionId,
+              })
               .where(
                 and(
                   eq(ridePayments.id, ridePayment.id),
@@ -166,7 +169,10 @@ export class PaymentWebhookService {
                 .select({ id: partnerEarnings.id })
                 .from(partnerEarnings)
                 .where(
-                  and(eq(partnerEarnings.sourceType, 'ride'), eq(partnerEarnings.sourceId, trip.id)),
+                  and(
+                    eq(partnerEarnings.sourceType, 'ride'),
+                    eq(partnerEarnings.sourceId, trip.id),
+                  ),
                 )
                 .limit(1);
               if (fare && !earning) {

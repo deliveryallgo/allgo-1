@@ -98,10 +98,7 @@ function parseRespMessages(buffer: Buffer): { messages: string[][]; rest: Buffer
 }
 
 @Injectable()
-export class RedisEventBusService
-  extends EventBusService
-  implements OnModuleInit, OnModuleDestroy
-{
+export class RedisEventBusService extends EventBusService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RedisEventBusService.name);
   private readonly subject = new Subject<DomainStatusEvent>();
   private readonly pendingPublishes: string[] = [];

@@ -179,11 +179,13 @@ export function normalizeProviderWebhookPayload(
     const notes = entity['notes'] as Record<string, unknown> | undefined;
     const rawOrderId = typeof notes?.['orderId'] === 'string' ? notes['orderId'] : undefined;
     const orderId = rawOrderId && UUID_REGEX.test(rawOrderId) ? rawOrderId : undefined;
-    const rawRideTripId = typeof notes?.['rideTripId'] === 'string' ? notes['rideTripId'] : undefined;
+    const rawRideTripId =
+      typeof notes?.['rideTripId'] === 'string' ? notes['rideTripId'] : undefined;
     const rideTripId = rawRideTripId && UUID_REGEX.test(rawRideTripId) ? rawRideTripId : undefined;
     const amountPaise = typeof entity['amount'] === 'number' ? entity['amount'] : undefined;
     const amount = amountPaise !== undefined ? roundMoney(amountPaise / 100) : undefined;
-    const currency = typeof entity['currency'] === 'string' ? entity['currency'].toUpperCase() : undefined;
+    const currency =
+      typeof entity['currency'] === 'string' ? entity['currency'].toUpperCase() : undefined;
 
     let status: NormalizedWebhookPayload['status'] = 'pending';
     if (event === 'payment.captured' || event === 'order.paid') status = 'captured';
@@ -224,7 +226,8 @@ export function normalizeProviderWebhookPayload(
             ? dataObj['amount']
             : undefined;
     const amount = rawAmount !== undefined ? roundMoney(rawAmount / 100) : undefined;
-    const currency = typeof dataObj['currency'] === 'string' ? dataObj['currency'].toUpperCase() : undefined;
+    const currency =
+      typeof dataObj['currency'] === 'string' ? dataObj['currency'].toUpperCase() : undefined;
 
     let status: NormalizedWebhookPayload['status'] = 'pending';
     if (event === 'payment_intent.succeeded') status = 'captured';

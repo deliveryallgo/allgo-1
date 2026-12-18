@@ -2,7 +2,14 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Card, Chip } from '@heroui/react';
-import { AppButton, AppInput, AppSelect, MultiCheckoutBanner, appToast, inferBundleOrderType } from '@org/ui-web';
+import {
+  AppButton,
+  AppInput,
+  AppSelect,
+  MultiCheckoutBanner,
+  appToast,
+  inferBundleOrderType,
+} from '@org/ui-web';
 import { formatCurrency } from '@org/utils';
 import { customerApi } from '../../../lib/auth';
 
@@ -46,7 +53,6 @@ interface AddressOption {
   city: string;
 }
 
-
 export function SmartBundlePanel({
   nearbyStores,
   addresses,
@@ -78,7 +84,10 @@ export function SmartBundlePanel({
       const list = await customerApi.get<StoreCartGroup[]>('/cart/mine');
       setCarts(Array.isArray(list) ? list : []);
     } catch (err) {
-      appToast.danger('Cart sync failed', err instanceof Error ? err.message : 'Unable to load bundle carts');
+      appToast.danger(
+        'Cart sync failed',
+        err instanceof Error ? err.message : 'Unable to load bundle carts',
+      );
     } finally {
       setLoadingCarts(false);
     }
@@ -95,7 +104,10 @@ export function SmartBundlePanel({
       const items = await customerApi.get<CatalogItemRow[]>(`/catalog/stores/${store.id}/items`);
       setStoreItems(Array.isArray(items) ? items : []);
     } catch (err) {
-      appToast.danger('Menu unavailable', err instanceof Error ? err.message : 'Unable to load store items');
+      appToast.danger(
+        'Menu unavailable',
+        err instanceof Error ? err.message : 'Unable to load store items',
+      );
       setStoreItems([]);
     } finally {
       setLoadingItems(false);
@@ -124,7 +136,10 @@ export function SmartBundlePanel({
       await customerApi.delete(`/cart/${storeId}`);
       await loadCarts();
     } catch (err) {
-      appToast.danger('Remove failed', err instanceof Error ? err.message : 'Unable to clear store cart');
+      appToast.danger(
+        'Remove failed',
+        err instanceof Error ? err.message : 'Unable to clear store cart',
+      );
     }
   };
 
@@ -133,12 +148,18 @@ export function SmartBundlePanel({
 
   const handleCheckoutBundle = async () => {
     if (!bundleEligible) {
-      appToast.warning('Add 2–3 stores', 'Add items from at least 2 different stores (up to 3) to unlock a single delivery fee.');
+      appToast.warning(
+        'Add 2–3 stores',
+        'Add items from at least 2 different stores (up to 3) to unlock a single delivery fee.',
+      );
       return;
     }
     const addressId = selectedAddressId || addresses[0]?.id;
     if (!addressId) {
-      appToast.warning('Delivery address required', 'Save a delivery address first in the Addresses tab.');
+      appToast.warning(
+        'Delivery address required',
+        'Save a delivery address first in the Addresses tab.',
+      );
       return;
     }
 
@@ -160,12 +181,18 @@ export function SmartBundlePanel({
         idempotencyKey: `bundle-web-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
       });
 
-      appToast.success('Combo Bundle Placed!', 'One MERVHAT partner will pick up from all stores in a single route.');
+      appToast.success(
+        'Combo Bundle Placed!',
+        'One AllGo partner will pick up from all stores in a single route.',
+      );
       setNotes('');
       await loadCarts();
       await onBundleCreated();
     } catch (err) {
-      appToast.danger('Bundle checkout failed', err instanceof Error ? err.message : 'Unable to place bundle order');
+      appToast.danger(
+        'Bundle checkout failed',
+        err instanceof Error ? err.message : 'Unable to place bundle order',
+      );
     } finally {
       setSubmitting(false);
     }
@@ -179,7 +206,7 @@ export function SmartBundlePanel({
           <div className="flex flex-col justify-center gap-3 p-6 md:col-span-7">
             <div className="flex flex-wrap items-center gap-2">
               <Chip size="sm" color="accent" variant="soft">
-                MERVHAT Innovation
+                AllGo Innovation
               </Chip>
               <Chip size="sm" color="success" variant="soft">
                 1 Partner · 1 Delivery Fee
@@ -190,14 +217,15 @@ export function SmartBundlePanel({
             </h2>
             <p className="text-sm text-muted">
               Combine dinner from your favorite restaurant with fresh groceries or home-cooked meals
-              from 2–3 nearby stores. One MERVHAT partner completes the multi-stop pickup in a single trip.
+              from 2–3 nearby stores. One AllGo partner completes the multi-stop pickup in a single
+              trip.
             </p>
             <MultiCheckoutBanner storeCount={carts.length} />
           </div>
           <div className="relative min-h-[180px] md:col-span-5">
             <img
               src="/images/innovation-bundle-ride.jpg"
-              alt="MERVHAT Food and Grocery Smart Bundle"
+              alt="AllGo Food and Grocery Smart Bundle"
               className="h-full w-full object-cover"
             />
           </div>
@@ -216,7 +244,9 @@ export function SmartBundlePanel({
             </Card.Header>
             <Card.Content className="space-y-3">
               {nearbyStores.length === 0 ? (
-                <p className="text-sm text-muted">No nearby stores found for your current location.</p>
+                <p className="text-sm text-muted">
+                  No nearby stores found for your current location.
+                </p>
               ) : (
                 <div className="grid gap-2.5 sm:grid-cols-2">
                   {nearbyStores.slice(0, 12).map((store) => {
@@ -234,14 +264,16 @@ export function SmartBundlePanel({
                         }`}
                       >
                         <div className="flex w-full items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-foreground">{store.name}</span>
+                          <span className="text-sm font-semibold text-foreground">
+                            {store.name}
+                          </span>
                           {inBundle ? (
                             <Chip size="sm" color="success" variant="soft">
                               {inBundle.itemCount} in cart
                             </Chip>
                           ) : null}
                         </div>
-                        <span className="text-xs capitalize text-muted">
+                        <span className="text-xs text-muted capitalize">
                           {store.businessType.replace(/_/g, ' ')} · {store.distanceKm.toFixed(1)} km
                         </span>
                       </button>
@@ -308,7 +340,8 @@ export function SmartBundlePanel({
                 <p className="text-sm text-muted">Syncing active carts...</p>
               ) : carts.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-border p-4 text-center text-sm text-muted">
-                  Your bundle cart is empty. Pick a restaurant and a grocery store on the left to start.
+                  Your bundle cart is empty. Pick a restaurant and a grocery store on the left to
+                  start.
                 </p>
               ) : (
                 <div className="space-y-3">
@@ -367,7 +400,7 @@ export function SmartBundlePanel({
                   options={[
                     { value: 'online', label: 'Online (UPI / Card)' },
                     { value: 'cod', label: 'Cash on Delivery' },
-                    { value: 'wallet', label: 'MERVHAT Wallet' },
+                    { value: 'wallet', label: 'AllGo Wallet' },
                   ]}
                 />
 

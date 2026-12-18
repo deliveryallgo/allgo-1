@@ -92,14 +92,16 @@ function getErrorStatus(err: unknown): number | undefined {
   return undefined;
 }
 
+function formatTimeOnly(date: Date): string {
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
 function formatWindowRange(start?: string | null, end?: string | null): string | null {
   if (!start || !end) return null;
   const s = new Date(start);
   const e = new Date(end);
   if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return null;
-  const fmt = (d: Date) =>
-    d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  return `${fmt(s)} – ${fmt(e)}`;
+  return `${formatTimeOnly(s)} – ${formatTimeOnly(e)}`;
 }
 
 export default function DriverLaundryLegDetailScreen() {
@@ -149,7 +151,9 @@ export default function DriverLaundryLegDetailScreen() {
         setBooking(detail);
         if (detail.items && detail.items.length > 0) {
           const totalQty = detail.items.reduce((sum, row) => sum + (row.quantity || 0), 0);
-          setBagCountText((prev) => (prev === '1' && totalQty > 0 ? String(Math.max(1, Math.ceil(totalQty / 5))) : prev));
+          setBagCountText((prev) =>
+            prev === '1' && totalQty > 0 ? String(Math.max(1, Math.ceil(totalQty / 5))) : prev,
+          );
         }
       } catch (err) {
         const statusCode = getErrorStatus(err);
@@ -294,10 +298,9 @@ export default function DriverLaundryLegDetailScreen() {
     if (!bookingId) return;
     setSubmitting(true);
     try {
-      await mobileDriverApi.request(
-        `/laundry/bookings/${bookingId}/driver/${resolvedLeg}/accept`,
-        { method: 'POST' },
-      );
+      await mobileDriverApi.request(`/laundry/bookings/${bookingId}/driver/${resolvedLeg}/accept`, {
+        method: 'POST',
+      });
       await trackLaundryLeg({
         bookingId,
         leg: resolvedLeg,
@@ -439,7 +442,8 @@ export default function DriverLaundryLegDetailScreen() {
 
   const storeLat = Number(storeMeta?.storeLatitude ?? 0);
   const storeLng = Number(storeMeta?.storeLongitude ?? 0);
-  const hasStoreCoords = Number.isFinite(storeLat) && Number.isFinite(storeLng) && (storeLat !== 0 || storeLng !== 0);
+  const hasStoreCoords =
+    Number.isFinite(storeLat) && Number.isFinite(storeLng) && (storeLat !== 0 || storeLng !== 0);
 
   const windowRange =
     resolvedLeg === 'pickup'
@@ -520,7 +524,8 @@ export default function DriverLaundryLegDetailScreen() {
           <Text className="text-xs text-muted">Measured Weight: {booking.actualWeightKg} kg</Text>
         ) : null}
         <Text className="text-xs font-bold text-foreground">
-          Order Value: ₹{Number(displayAmount).toFixed(2)} ({booking.paymentMethod?.toUpperCase() ?? 'COD'})
+          Order Value: ₹{Number(displayAmount).toFixed(2)} (
+          {booking.paymentMethod?.toUpperCase() ?? 'COD'})
         </Text>
         {booking.instructions ? (
           <Text className="text-xs text-muted">Instructions: {booking.instructions}</Text>

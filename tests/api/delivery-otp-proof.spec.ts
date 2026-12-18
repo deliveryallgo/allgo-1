@@ -63,13 +63,13 @@ function makeVerificationTx(
       const call = selectCall++;
       const chain: Record<string, unknown> = {};
       chain.from = vi.fn().mockReturnValue(chain);
-      chain.where = vi.fn().mockImplementation(() =>
-        call === 0 ? chain : Promise.resolve(failedAttempts),
-      );
+      chain.where = vi
+        .fn()
+        .mockImplementation(() => (call === 0 ? chain : Promise.resolve(failedAttempts)));
       chain.orderBy = vi.fn().mockReturnValue(chain);
-      chain.limit = vi.fn().mockResolvedValue([
-        { id: 'otp-event-1', deliveryJobId: 'job-1', note },
-      ]);
+      chain.limit = vi
+        .fn()
+        .mockResolvedValue([{ id: 'otp-event-1', deliveryJobId: 'job-1', note }]);
       return chain;
     }),
     insert: vi.fn(() => ({
@@ -140,12 +140,14 @@ describe('Delivery OTP & Proof of Delivery', () => {
         where: () => ({
           limit: async () =>
             selectIdx++ === 0
-              ? [{
-                  id: 'job-1',
-                  partnerId: 'partner-1',
-                  orderId: 'order-1',
-                  status: DELIVERY_JOB_STATUSES.ARRIVED_AT_CUSTOMER,
-                }]
+              ? [
+                  {
+                    id: 'job-1',
+                    partnerId: 'partner-1',
+                    orderId: 'order-1',
+                    status: DELIVERY_JOB_STATUSES.ARRIVED_AT_CUSTOMER,
+                  },
+                ]
               : [], // no ride capability
         }),
       }),
@@ -155,11 +157,7 @@ describe('Delivery OTP & Proof of Delivery', () => {
     let transactionIndex = 0;
     mockDb.transaction.mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) => {
       if (transactionIndex++ === 0) {
-        const verifyTx = makeVerificationTx(
-          JSON.stringify({ hash, expiresAt }),
-          [],
-          txInserts,
-        );
+        const verifyTx = makeVerificationTx(JSON.stringify({ hash, expiresAt }), [], txInserts);
         return cb(verifyTx);
       }
       const tx = {
@@ -218,7 +216,9 @@ describe('Delivery OTP & Proof of Delivery', () => {
 
     const failedInserts: Array<Record<string, unknown>> = [];
     const verifyTx = makeVerificationTx(JSON.stringify({ hash, expiresAt }), [], failedInserts);
-    mockDb.transaction.mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) => cb(verifyTx));
+    mockDb.transaction.mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) =>
+      cb(verifyTx),
+    );
 
     await expect(
       service.completeDeliveryJob(makePartnerIdentity(), 'job-1', {
@@ -292,10 +292,12 @@ describe('Delivery OTP & Proof of Delivery', () => {
     }));
 
     mockDb.transaction.mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) =>
-      cb(makeVerificationTx(
-        JSON.stringify({ hash, expiresAt }),
-        Array.from({ length: 5 }, (_, i) => ({ id: `fail-${i}` })),
-      )),
+      cb(
+        makeVerificationTx(
+          JSON.stringify({ hash, expiresAt }),
+          Array.from({ length: 5 }, (_, i) => ({ id: `fail-${i}` })),
+        ),
+      ),
     );
 
     await expect(
@@ -343,9 +345,9 @@ describe('Delivery OTP & Proof of Delivery', () => {
       }),
     }));
 
-    await expect(
-      service.completeDeliveryJob(makePartnerIdentity(), 'job-1', {}),
-    ).rejects.toThrow('Delivery proof photo or recipient name is required');
+    await expect(service.completeDeliveryJob(makePartnerIdentity(), 'job-1', {})).rejects.toThrow(
+      'Delivery proof photo or recipient name is required',
+    );
   });
 
   it('rejects duplicate completion when job is already delivered', async () => {

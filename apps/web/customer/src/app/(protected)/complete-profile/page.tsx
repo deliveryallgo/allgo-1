@@ -70,7 +70,9 @@ export default function CustomerCompleteProfilePage() {
                 postalCode: values.postalCode,
               });
               if (!resolved) {
-                throw new Error('Could not resolve coordinates for your address. Use Current GPS or enter a valid city.');
+                throw new Error(
+                  'Could not resolve coordinates for your address. Use Current GPS or enter a valid city.',
+                );
               }
               latitude = resolved.latitude;
               longitude = resolved.longitude;
@@ -88,7 +90,7 @@ export default function CustomerCompleteProfilePage() {
                 longitude,
               },
             });
-            appToast.success('Profile saved', 'Welcome to MERVHAT!');
+            appToast.success('Profile saved', 'Welcome to AllGo!');
             router.replace('/dashboard');
           }}
         />

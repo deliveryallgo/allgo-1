@@ -16,11 +16,7 @@ export interface MerchantStreamEvent {
   payload: Record<string, unknown>;
 }
 
-export type StreamConnectionStatus =
-  | 'disconnected'
-  | 'connecting'
-  | 'connected'
-  | 'reconnecting';
+export type StreamConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
 
 export interface SubscribeEventsStreamOptions {
   entityTypes?: readonly MerchantStreamEntityType[];
@@ -85,6 +81,11 @@ export function subscribeMerchantEventsStream(options: SubscribeEventsStreamOpti
   let attempt = 0;
   let hasConnectedOnce = false;
   let activeXhr: XMLHttpRequest | null = null;
+  let activeXhrListeners: {
+    onProgress: () => void;
+    onReadyStateChange: () => void;
+    onError: () => void;
+  } | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
   let appState: AppStateStatus | string = AppState.currentState ?? 'active';
@@ -115,11 +116,14 @@ export function subscribeMerchantEventsStream(options: SubscribeEventsStreamOpti
     }
     if (activeXhr) {
       const xhr = activeXhr;
+      const listeners = activeXhrListeners;
       activeXhr = null;
-      xhr.onreadystatechange = null;
-      xhr.onprogress = null;
-      xhr.onerror = null;
-      xhr.onabort = null;
+      activeXhrListeners = null;
+      if (listeners) {
+        xhr.removeEventListener('progress', listeners.onProgress);
+        xhr.removeEventListener('readystatechange', listeners.onReadyStateChange);
+        xhr.removeEventListener('error', listeners.onError);
+      }
       try {
         xhr.abort();
       } catch {
@@ -136,8 +140,7 @@ export function subscribeMerchantEventsStream(options: SubscribeEventsStreamOpti
     clearTimers();
     setStatus('reconnecting');
     const delay =
-      Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** attempt) +
-      Math.floor(Math.random() * 500);
+      Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** attempt) + Math.floor(Math.random() * 500);
     attempt = Math.min(attempt + 1, 6);
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
@@ -240,8 +243,10 @@ export function subscribeMerchantEventsStream(options: SubscribeEventsStreamOpti
       xhr.setRequestHeader('Cookie', cookie);
     }
 
-    xhr.onprogress = handleIncomingText;
-    xhr.onreadystatechange = () => {
+    const onProgress = () => {
+      handleIncomingText();
+    };
+    const onReadyStateChange = () => {
       if (closed || activeXhr !== xhr) {
         return;
       }
@@ -270,9 +275,10 @@ export function subscribeMerchantEventsStream(options: SubscribeEventsStreamOpti
         scheduleReconnect();
       }
     };
-    xhr.onerror = () => {
-      scheduleReconnect();
-    };
+    activeXhrListeners = { onProgress, onReadyStateChange, onError: scheduleReconnect };
+    xhr.addEventListener('progress', onProgress);
+    xhr.addEventListener('readystatechange', onReadyStateChange);
+    xhr.addEventListener('error', scheduleReconnect);
 
     resetWatchdog();
     try {

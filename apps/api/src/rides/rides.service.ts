@@ -1237,8 +1237,7 @@ export class RidesService {
       .limit(500);
 
     const trackedDistanceKm = calculateTrackedDistanceKm(locationPoints);
-    const actualDistanceKm =
-      trackedDistanceKm > 0 ? trackedDistanceKm : reqRow.estimatedDistanceKm;
+    const actualDistanceKm = trackedDistanceKm > 0 ? trackedDistanceKm : reqRow.estimatedDistanceKm;
 
     const actualDurationMin = trip.startedAt
       ? Math.max(1, Math.round((Date.now() - trip.startedAt.getTime()) / 60000))

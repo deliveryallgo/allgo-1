@@ -90,13 +90,17 @@ export default function DriverSupportScreen() {
         />
       }
     >
-      <Text className="text-xl font-bold text-foreground">MERVHAT Help & Support</Text>
+      <Text className="text-xl font-bold text-foreground">AllGo Help & Support</Text>
       <View className="flex-row items-center justify-between rounded-2xl border border-border bg-surface px-4 py-3">
         <View>
           <Text className="text-xs font-medium text-muted">Support Helpline</Text>
           <Text className="text-sm font-semibold text-foreground">+91 6383364683</Text>
         </View>
-        <Button size="sm" variant="secondary" onPress={() => void Linking.openURL('tel:+916383364683')}>
+        <Button
+          size="sm"
+          variant="secondary"
+          onPress={() => void Linking.openURL('tel:+916383364683')}
+        >
           <Button.Label>Call</Button.Label>
         </Button>
       </View>
@@ -124,8 +128,17 @@ export default function DriverSupportScreen() {
         <>
           <View className="gap-3 rounded-3xl border border-border bg-surface p-4">
             <Text className="text-base font-bold text-foreground">Raise an issue</Text>
-            <Input value={subject} onChangeText={setSubject} placeholder="What do you need help with?" />
-            <Input value={message} onChangeText={setMessage} placeholder="Describe the issue" multiline />
+            <Input
+              value={subject}
+              onChangeText={setSubject}
+              placeholder="What do you need help with?"
+            />
+            <Input
+              value={message}
+              onChangeText={setMessage}
+              placeholder="Describe the issue"
+              multiline
+            />
             {ticketError ? <Text className="text-sm text-danger">{ticketError}</Text> : null}
             <Button
               isDisabled={creating || subject.trim().length < 3 || !message.trim()}
@@ -142,7 +155,9 @@ export default function DriverSupportScreen() {
                   setTickets((current) => [ticket, ...current]);
                   router.push(`/support/tickets/${ticket.id}` as never);
                 } catch (err) {
-                  setTicketError(err instanceof Error ? err.message : 'Unable to create support ticket');
+                  setTicketError(
+                    err instanceof Error ? err.message : 'Unable to create support ticket',
+                  );
                 } finally {
                   setCreating(false);
                 }

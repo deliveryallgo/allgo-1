@@ -41,22 +41,20 @@ type ResetPasswordInput = Parameters<
   NonNullable<NonNullable<BetterAuthOptions['emailAndPassword']>['sendResetPassword']>
 >[0];
 type SessionCreateAfterContext = Parameters<
-  NonNullable<NonNullable<
-    NonNullable<NonNullable<BetterAuthOptions['databaseHooks']>['session']>['create']
-  >['after']>
+  NonNullable<
+    NonNullable<
+      NonNullable<NonNullable<BetterAuthOptions['databaseHooks']>['session']>['create']
+    >['after']
+  >
 >[1];
 type SessionDeleteBefore = NonNullable<
   NonNullable<
     NonNullable<NonNullable<BetterAuthOptions['databaseHooks']>['session']>['delete']
   >['before']
 >;
-type JwtPayloadInput = Parameters<
-  NonNullable<NonNullable<JwtOptions['jwt']>['definePayload']>
->[0];
+type JwtPayloadInput = Parameters<NonNullable<NonNullable<JwtOptions['jwt']>['definePayload']>>[0];
 type PhoneOtpInput = Parameters<PhoneNumberOptions['sendOTP']>[0];
-type PhoneValidatorInput = Parameters<
-  NonNullable<PhoneNumberOptions['phoneNumberValidator']>
->[0];
+type PhoneValidatorInput = Parameters<NonNullable<PhoneNumberOptions['phoneNumberValidator']>>[0];
 
 const STRICT_APP_ID_PATHS = new Set([
   '/phone-number/send-otp',
@@ -120,9 +118,9 @@ async function isAuthorizedPlatformAdminEmail(email: string): Promise<boolean> {
   return isAuthorizedPlatformAdminByColumn(user.email, email.trim().toLowerCase());
 }
 
-async function sendPhoneOtp(phoneNumber: string, code: string): Promise<void> {
+async function sendPhoneOtp(recipientPhone: string, code: string): Promise<void> {
   try {
-    await sendOtpSms(phoneNumber, code);
+    await sendOtpSms(recipientPhone, code);
   } catch (error) {
     // Keep provider details in server logs while returning a stable, safe auth error to clients.
     console.error('[Auth] OTP SMS delivery failed', error);
@@ -331,19 +329,12 @@ export function createAuthServer() {
             try {
               const reqHeaders = context?.request?.headers;
               const appId = reqHeaders?.get('x-app-id') || APP_IDS.CUSTOMER;
-              const {
-                installationId,
-                deviceName,
-                deviceType,
-                os,
-                browser,
-                appVersion,
-                userAgent,
-              } = resolveSessionDeviceMetadata(
-                reqHeaders,
-                createdSession.userAgent,
-                createdSession.id,
-              );
+              const { installationId, deviceName, deviceType, os, browser, appVersion, userAgent } =
+                resolveSessionDeviceMetadata(
+                  reqHeaders,
+                  createdSession.userAgent,
+                  createdSession.id,
+                );
               const ipAddress =
                 createdSession.ipAddress || reqHeaders?.get('x-forwarded-for') || null;
 
@@ -441,8 +432,7 @@ export function createAuthServer() {
           await sendPhoneOtp(normalized, code);
         },
         signUpOnVerification: {
-          getTempEmail: (phone: string) =>
-            generatePlaceholderEmail(normalizePhoneNumber(phone)),
+          getTempEmail: (phone: string) => generatePlaceholderEmail(normalizePhoneNumber(phone)),
           getTempName: (phone: string) => normalizePhoneNumber(phone),
         },
       }),
@@ -463,10 +453,7 @@ export function createAuthServer() {
       bearer(),
       jwt({
         jwt: {
-          definePayload: async ({
-            user: authUser,
-            session: authSession,
-          }: JwtPayloadInput) => {
+          definePayload: async ({ user: authUser, session: authSession }: JwtPayloadInput) => {
             const [deviceSession] = await db
               .select({ appId: deviceSessions.appId })
               .from(deviceSessions)

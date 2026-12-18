@@ -81,7 +81,10 @@ export default function MerchantStudioPage() {
   const [city, setCity] = useState('');
   const [stateName, setStateName] = useState('');
   const [postalCode, setPostalCode] = useState('');
-  const [storeCoordinates, setStoreCoordinates] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [storeCoordinates, setStoreCoordinates] = useState<{
+    latitude: number;
+    longitude: number;
+  } | null>(null);
   const [locating, setLocating] = useState(false);
   const [fssai, setFssai] = useState('');
 
@@ -181,7 +184,10 @@ export default function MerchantStudioPage() {
           postalCode,
         });
         if (!geocoded) {
-          appToast.danger('Location required', 'Could not resolve store coordinates. Use Current GPS or verify your address.');
+          appToast.danger(
+            'Location required',
+            'Could not resolve store coordinates. Use Current GPS or verify your address.',
+          );
           return;
         }
         resolved = { latitude: geocoded.latitude, longitude: geocoded.longitude };
@@ -254,7 +260,7 @@ export default function MerchantStudioPage() {
   if (!identity) {
     return (
       <AuthLayout
-        brandName="MERVHAT Merchant Studio"
+        brandName="AllGo Merchant Studio"
         brandBadge="Business"
         asideTitle="Manage brands, branches, home kitchens & orders."
         asideDescription="Sign in with your business phone number via OTP."
@@ -397,7 +403,9 @@ export default function MerchantStudioPage() {
               {storeCoordinates ? (
                 <MapPreview
                   point={storeCoordinates}
-                  label={[storeName || addressLine1, city].filter(Boolean).join(', ') || 'Store Location'}
+                  label={
+                    [storeName || addressLine1, city].filter(Boolean).join(', ') || 'Store Location'
+                  }
                   compact
                 />
               ) : null}
@@ -442,49 +450,49 @@ export default function MerchantStudioPage() {
       {activeNav === 'overview' ? (
         <div className="space-y-5">
           <div className="rounded-2xl border border-border bg-surface p-6 shadow-surface">
-          <h2 className="text-lg font-semibold text-foreground">Your Stores & Branches</h2>
-          <div className="mt-4 divide-y divide-separator">
-            {stores.map((s) => (
-              <div key={s.id} className="flex items-center justify-between py-3">
-                <div>
-                  <p className="text-sm font-medium text-foreground">{s.name}</p>
-                  <p className="text-xs text-muted">
-                    Verification: {s.verificationStatus} · Discoverable:{' '}
-                    {s.isDiscoverable ? 'Yes' : 'Pending Admin Approval'}
-                  </p>
+            <h2 className="text-lg font-semibold text-foreground">Your Stores & Branches</h2>
+            <div className="mt-4 divide-y divide-separator">
+              {stores.map((s) => (
+                <div key={s.id} className="flex items-center justify-between py-3">
+                  <div>
+                    <p className="text-sm font-medium text-foreground">{s.name}</p>
+                    <p className="text-xs text-muted">
+                      Verification: {s.verificationStatus} · Discoverable:{' '}
+                      {s.isDiscoverable ? 'Yes' : 'Pending Admin Approval'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant={s.isOpen ? 'danger-soft' : 'secondary'}
+                      onPress={async () => {
+                        try {
+                          await merchantApi.patch(`/merchants/stores/${s.id}/status`, {
+                            isOpen: !s.isOpen,
+                          });
+                          setStatusMessage(`${s.name} is now ${!s.isOpen ? 'Open' : 'Closed'}.`);
+                          await loadData();
+                        } catch (err) {
+                          appToast.danger(
+                            'Status update failed',
+                            err instanceof Error ? err.message : 'Unable to update store status',
+                          );
+                        }
+                      }}
+                    >
+                      {s.isOpen ? 'Close Store' : 'Open Store'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={selectedStoreId === s.id ? 'primary' : 'outline'}
+                      onPress={() => setSelectedStoreId(s.id)}
+                    >
+                      {selectedStoreId === s.id ? 'Selected' : 'Select'}
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <Button
-                    size="sm"
-                    variant={s.isOpen ? 'danger-soft' : 'secondary'}
-                    onPress={async () => {
-                      try {
-                        await merchantApi.patch(`/merchants/stores/${s.id}/status`, {
-                          isOpen: !s.isOpen,
-                        });
-                        setStatusMessage(`${s.name} is now ${!s.isOpen ? 'Open' : 'Closed'}.`);
-                        await loadData();
-                      } catch (err) {
-                        appToast.danger(
-                          'Status update failed',
-                          err instanceof Error ? err.message : 'Unable to update store status',
-                        );
-                      }
-                    }}
-                  >
-                    {s.isOpen ? 'Close Store' : 'Open Store'}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={selectedStoreId === s.id ? 'primary' : 'outline'}
-                    onPress={() => setSelectedStoreId(s.id)}
-                  >
-                    {selectedStoreId === s.id ? 'Selected' : 'Select'}
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
           </div>
           <MerchantBranchPanel
             merchantAccountId={activeMembership.merchantAccountId}
@@ -543,13 +551,17 @@ export default function MerchantStudioPage() {
                 <p className="py-4 text-sm text-muted">No catalog items for this store yet.</p>
               ) : (
                 catalogItems.map((item) => (
-                  <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-3"
+                  >
                     <div>
                       <p className="text-sm font-medium text-foreground">
                         {item.name} · {formatCurrency(item.basePrice, item.currency)}
                       </p>
                       <p className="text-xs text-muted">
-                        Stock: {item.quantityOnHand ?? 0} · {item.isAvailable ? 'Available' : 'Unavailable'}
+                        Stock: {item.quantityOnHand ?? 0} ·{' '}
+                        {item.isAvailable ? 'Available' : 'Unavailable'}
                       </p>
                     </div>
                     <div className="flex gap-2">
@@ -563,7 +575,10 @@ export default function MerchantStudioPage() {
                             });
                             await loadStoreData(selectedStoreId);
                           } catch (err) {
-                            appToast.danger('Update failed', err instanceof Error ? err.message : 'Error');
+                            appToast.danger(
+                              'Update failed',
+                              err instanceof Error ? err.message : 'Error',
+                            );
                           }
                         }}
                       >
@@ -578,7 +593,10 @@ export default function MerchantStudioPage() {
                             setStatusMessage(`Removed ${item.name}`);
                             await loadStoreData(selectedStoreId);
                           } catch (err) {
-                            appToast.danger('Delete failed', err instanceof Error ? err.message : 'Error');
+                            appToast.danger(
+                              'Delete failed',
+                              err instanceof Error ? err.message : 'Error',
+                            );
                           }
                         }}
                       >
@@ -709,7 +727,7 @@ export default function MerchantStudioPage() {
         />
       ) : null}
       <footer className="mt-8 border-t border-border pt-4 text-center text-xs text-muted">
-        MERVHAT Merchant Support:{' '}
+        AllGo Merchant Support:{' '}
         <a href="tel:+916383364683" className="font-medium text-foreground underline">
           +91 6383364683
         </a>

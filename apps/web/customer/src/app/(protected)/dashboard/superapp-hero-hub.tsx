@@ -57,7 +57,7 @@ const SERVICE_TILES: Array<{
     id: 'bundle',
     title: 'Food + Grocery',
     subtitle: '1 Rider · 1 Delivery Fee',
-    badge: 'MERVHAT Innovation',
+    badge: 'AllGo Innovation',
     accentClass: 'from-emerald-500/20 to-cyan-500/10 border-emerald-500/40',
   },
   {
@@ -82,14 +82,14 @@ export function SuperAppHeroHub({
       <div className="relative overflow-hidden rounded-3xl border border-border bg-surface shadow-surface">
         <img
           src="/images/hero-superapp.jpg"
-          alt="MERVHAT unified food, grocery, parcel, and ride super-app"
+          alt="AllGo unified food, grocery, parcel, and ride super-app"
           className="h-56 w-full object-cover sm:h-64"
         />
         <div className="absolute inset-0 bg-gradient-to-r from-black/85 via-black/60 to-black/20" />
         <div className="absolute inset-0 flex flex-col justify-between p-5 sm:p-7">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[11px] font-semibold tracking-wide text-white backdrop-blur-md">
-              MERVHAT UNIFIED SUPER-APP
+              ALLGO UNIFIED SUPER-APP
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/20 px-3 py-1 text-[11px] font-semibold text-emerald-200 backdrop-blur-md">
               {nearbyCount} Active Stores Nearby
@@ -153,14 +153,14 @@ export function SuperAppHeroHub({
         <div className="overflow-hidden rounded-2xl md:col-span-5">
           <img
             src="/images/innovation-bundle-ride.jpg"
-            alt="MERVHAT Food + Grocery Bundle and Delivery + Ride Handoff"
+            alt="AllGo Food + Grocery Bundle and Delivery + Ride Handoff"
             className="h-44 w-full object-cover transition-transform duration-300 hover:scale-105"
           />
         </div>
         <div className="space-y-3 md:col-span-7">
           <div className="flex flex-wrap items-center gap-2">
             <Chip size="sm" color="success" variant="soft">
-              MERVHAT Signature Innovation
+              AllGo Signature Innovation
             </Chip>
             <Chip size="sm" color="accent" variant="soft">
               Save up to 40% on Fees

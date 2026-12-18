@@ -623,14 +623,14 @@ describe('Refund cap inside transaction (POST orders/:orderId/refund)', () => {
       insert: (table: unknown) => ({
         values: (vals: Record<string, unknown>) => {
           if (table === database.refunds) {
-              priorRefunds.push({
-                id: 'ref-2',
-                orderId: 'ord-1',
-                amount: String(vals.amount),
-                status: String(vals.status),
-                reason: vals.reason,
-                processedByUserId: vals.processedByUserId,
-              });
+            priorRefunds.push({
+              id: 'ref-2',
+              orderId: 'ord-1',
+              amount: String(vals.amount),
+              status: String(vals.status),
+              reason: vals.reason,
+              processedByUserId: vals.processedByUserId,
+            });
           }
           if (table === database.paymentTransactions) {
             insertedTransactions.push(vals);
@@ -6294,18 +6294,20 @@ describe('OrdersController wallet checkout, honest refunds, and platform/store c
               limit: async () =>
                 table === database.stores
                   ? [{ brandId: null }]
-                  : [{
-                      id: 'ord-wal-merchant-cancel',
-                      orderNumber: 'ORD-WMC-1',
-                      customerId: 'cust-1',
-                      merchantAccountId: 'merch-1',
-                      storeId: 'store-1',
-                      bundleId: null,
-                      status: 'confirmed',
-                      paymentMethod: 'wallet',
-                      paymentStatus: 'captured',
-                      totalAmount: '80.00',
-                    }],
+                  : [
+                      {
+                        id: 'ord-wal-merchant-cancel',
+                        orderNumber: 'ORD-WMC-1',
+                        customerId: 'cust-1',
+                        merchantAccountId: 'merch-1',
+                        storeId: 'store-1',
+                        bundleId: null,
+                        status: 'confirmed',
+                        paymentMethod: 'wallet',
+                        paymentStatus: 'captured',
+                        totalAmount: '80.00',
+                      },
+                    ],
             }),
           }),
         }),

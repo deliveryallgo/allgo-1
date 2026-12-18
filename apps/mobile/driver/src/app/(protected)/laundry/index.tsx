@@ -110,6 +110,7 @@ export default function DriverLaundryDispatchScreen() {
           }),
         );
 
+        const untrackPromises: Promise<void>[] = [];
         for (let i = 0; i < checks.length; i += 1) {
           const outcome = checks[i];
           const trackedItem = tracked[i];
@@ -133,9 +134,12 @@ export default function DriverLaundryDispatchScreen() {
                 garmentTagCode: booking.garmentTagCode,
               });
             } else {
-              await untrackLaundryLeg(item.bookingId, item.leg);
+              untrackPromises.push(untrackLaundryLeg(item.bookingId, item.leg));
             }
           }
+        }
+        if (untrackPromises.length > 0) {
+          await Promise.all(untrackPromises);
         }
       }
 
@@ -341,9 +345,7 @@ export default function DriverLaundryDispatchScreen() {
                 ) : null}
                 <Button
                   className="rounded-full"
-                  onPress={() =>
-                    router.push(`/laundry/${item.bookingId}?leg=${item.leg}` as never)
-                  }
+                  onPress={() => router.push(`/laundry/${item.bookingId}?leg=${item.leg}` as never)}
                 >
                   <Button.Label>Open Leg Details</Button.Label>
                 </Button>
@@ -366,10 +368,7 @@ export default function DriverLaundryDispatchScreen() {
               const key = `${item.id}:${item.leg}`;
               const amount = item.adjustedTotalAmount ?? item.totalAmount;
               return (
-                <Card
-                  key={key}
-                  className="gap-2.5 rounded-3xl border border-border bg-surface p-4"
-                >
+                <Card key={key} className="gap-2.5 rounded-3xl border border-border bg-surface p-4">
                   <View className="flex-row items-center justify-between gap-2">
                     <View className="flex-row items-center gap-2">
                       <Ionicons
@@ -406,9 +405,7 @@ export default function DriverLaundryDispatchScreen() {
                       size="sm"
                       variant="secondary"
                       className="rounded-full"
-                      onPress={() =>
-                        router.push(`/laundry/${item.id}?leg=${item.leg}` as never)
-                      }
+                      onPress={() => router.push(`/laundry/${item.id}?leg=${item.leg}` as never)}
                     >
                       <Button.Label>Inspect</Button.Label>
                     </Button>

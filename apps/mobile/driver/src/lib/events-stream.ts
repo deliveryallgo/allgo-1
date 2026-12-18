@@ -223,7 +223,9 @@ class DriverEventsStreamClient {
       typeof (globalThis as { document?: unknown }).document !== 'undefined';
 
     const [cookie, deviceId] = await Promise.all([
-      !isBrowserRuntime ? mobileDriverAuthClient.getCookie().catch(() => null) : Promise.resolve(null),
+      !isBrowserRuntime
+        ? mobileDriverAuthClient.getCookie().catch(() => null)
+        : Promise.resolve(null),
       mobileDriverAuthClient.getDeviceIdAsync().catch(() => mobileDriverAuthClient.getDeviceId()),
     ]);
 
@@ -270,9 +272,14 @@ class DriverEventsStreamClient {
           this.setState('connected');
           this.backoffMs = INITIAL_BACKOFF_MS;
 
-          while (!aborted && this.running) {
+          const readNext = async (): Promise<void> => {
+            if (aborted || !this.running) {
+              return;
+            }
             const { value, done } = await reader.read();
-            if (done) break;
+            if (done) {
+              return;
+            }
             if (value) {
               buffer += decoder.decode(value, { stream: true });
               const { frames, remainder } = parseSseChunks(buffer);
@@ -281,7 +288,10 @@ class DriverEventsStreamClient {
                 this.handleFrame(frame);
               }
             }
-          }
+            await readNext();
+          };
+
+          await readNext();
           if (!aborted && this.running) {
             this.scheduleReconnect(false);
           }
@@ -302,11 +312,7 @@ class DriverEventsStreamClient {
     this.openXhrStream(url, headers, isBrowserRuntime);
   }
 
-  private openXhrStream(
-    url: string,
-    headers: Record<string, string>,
-    withCredentials: boolean,
-  ) {
+  private openXhrStream(url: string, headers: Record<string, string>, withCredentials: boolean) {
     if (typeof XMLHttpRequest === 'undefined') {
       this.scheduleReconnect(false);
       return;
@@ -347,7 +353,7 @@ class DriverEventsStreamClient {
       }
     };
 
-    xhr.onreadystatechange = () => {
+    xhr.addEventListener('readystatechange', () => {
       if (aborted || !this.running) return;
       if (xhr.readyState === 2) {
         if (xhr.status === 401 || xhr.status === 403) {
@@ -369,13 +375,13 @@ class DriverEventsStreamClient {
           this.scheduleReconnect(unauthorized);
         }
       }
-    };
+    });
 
-    xhr.onerror = () => {
+    xhr.addEventListener('error', () => {
       if (!aborted && this.running) {
         this.scheduleReconnect(false);
       }
-    };
+    });
 
     xhr.send();
   }

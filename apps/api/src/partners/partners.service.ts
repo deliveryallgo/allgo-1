@@ -179,7 +179,8 @@ export class PartnersService {
   async verifyDeliveryOtp(jobId: string, submittedOtp: string): Promise<boolean> {
     const db = getDb();
 
-    type VerificationResult = true | 'missing' | 'expired' | 'attempts_exceeded' | 'invalid' | 'consumed';
+    type VerificationResult =
+      true | 'missing' | 'expired' | 'attempts_exceeded' | 'invalid' | 'consumed';
     const runVerification = async (tx: typeof db): Promise<VerificationResult> => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`delivery-otp:${jobId}`}))`);
       const issuedEvents = await tx
@@ -492,7 +493,10 @@ export class PartnersService {
     if (body.activeJobId && !body.activeJobType) {
       throw new BadRequestException('Active job type is required with active job ID');
     }
-    if (body.speedKmh !== undefined && (body.speedKmh < 0 || body.speedKmh > MAX_LOCATION_SPEED_KMH)) {
+    if (
+      body.speedKmh !== undefined &&
+      (body.speedKmh < 0 || body.speedKmh > MAX_LOCATION_SPEED_KMH)
+    ) {
       throw new BadRequestException('Reported location speed is invalid');
     }
     const db = getDb();
@@ -525,26 +529,27 @@ export class PartnersService {
         .select({ status: deliveryJobs.status })
         .from(deliveryJobs)
         .where(
-          and(eq(deliveryJobs.id, body.activeJobId), eq(deliveryJobs.partnerId, identity.mobilityPartner.id)),
+          and(
+            eq(deliveryJobs.id, body.activeJobId),
+            eq(deliveryJobs.partnerId, identity.mobilityPartner.id),
+          ),
         )
         .limit(1);
-      if (
-        !job ||
-        !ACTIVE_DELIVERY_STATUSES.has(job.status)
-      ) {
+      if (!job || !ACTIVE_DELIVERY_STATUSES.has(job.status)) {
         throw new ForbiddenException('Active delivery does not belong to this partner');
       }
     } else if (body.activeJobId && body.activeJobType === 'ride') {
       const [trip] = await db
         .select({ status: rideTrips.status })
         .from(rideTrips)
-        .where(and(eq(rideTrips.id, body.activeJobId), eq(rideTrips.partnerId, identity.mobilityPartner.id)))
+        .where(
+          and(
+            eq(rideTrips.id, body.activeJobId),
+            eq(rideTrips.partnerId, identity.mobilityPartner.id),
+          ),
+        )
         .limit(1);
-      if (
-        !trip ||
-        trip.status === RIDE_STATUSES.COMPLETED ||
-        trip.status.startsWith('cancelled')
-      ) {
+      if (!trip || trip.status === RIDE_STATUSES.COMPLETED || trip.status.startsWith('cancelled')) {
         throw new ForbiddenException('Active ride does not belong to this partner');
       }
     }

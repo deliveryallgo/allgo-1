@@ -48,7 +48,7 @@ interface ActiveLaundryBooking {
 }
 
 function getStorageKey(partnerId: string): string {
-  return `mervhat_driver_laundry_legs_${partnerId}`;
+  return `allgo_driver_laundry_legs_${partnerId}`;
 }
 
 export function DriverLaundryPanel({ partnerId }: { partnerId: string }) {
@@ -155,12 +155,13 @@ export function DriverLaundryPanel({ partnerId }: { partnerId: string }) {
         const next = stored.filter((s) => !(s.bookingId === item.id && s.leg === item.leg));
         window.localStorage.setItem(getStorageKey(partnerId), JSON.stringify(next));
       }
-      appToast.success(
-        `${item.leg === 'pickup' ? 'Pickup' : 'Delivery'} leg completed!`,
-      );
+      appToast.success(`${item.leg === 'pickup' ? 'Pickup' : 'Delivery'} leg completed!`);
       await loadLegs();
     } catch (err) {
-      appToast.danger('Complete failed', err instanceof Error ? err.message : 'Unable to complete leg');
+      appToast.danger(
+        'Complete failed',
+        err instanceof Error ? err.message : 'Unable to complete leg',
+      );
     } finally {
       setBusyKey(null);
     }
@@ -177,7 +178,10 @@ export function DriverLaundryPanel({ partnerId }: { partnerId: string }) {
           </Card.Header>
           <Card.Content className="divide-y divide-separator">
             {activeLegs.map((item) => (
-              <div key={`${item.id}-${item.leg}`} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+              <div
+                key={`${item.id}-${item.leg}`}
+                className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+              >
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-xs font-semibold text-foreground">
@@ -247,7 +251,10 @@ export function DriverLaundryPanel({ partnerId }: { partnerId: string }) {
                   item.storeLongitude !== null &&
                   (item.storeLatitude !== 0 || item.storeLongitude !== 0);
                 return (
-                  <div key={`${item.id}-${item.leg}`} className="space-y-3 py-4 first:pt-0 last:pb-0">
+                  <div
+                    key={`${item.id}-${item.leg}`}
+                    className="space-y-3 py-4 first:pt-0 last:pb-0"
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
@@ -268,16 +275,17 @@ export function DriverLaundryPanel({ partnerId }: { partnerId: string }) {
                           ) : null}
                         </div>
                         <p className="text-sm font-medium text-foreground">{item.storeName}</p>
-                        <p className="text-xs text-muted">
-                          Customer Address: {item.pickupAddress}
-                        </p>
+                        <p className="text-xs text-muted">Customer Address: {item.pickupAddress}</p>
                         <p className="text-xs text-muted">
                           {item.leg === 'pickup'
                             ? `Pickup Window: ${item.pickupDate} (${item.pickupSlot})`
                             : `Return Window: ${item.deliveryDate} (${item.deliverySlot})`}
                           {' · '}
                           Order Total:{' '}
-                          {formatCurrency(Number(item.adjustedTotalAmount ?? item.totalAmount), 'INR')}
+                          {formatCurrency(
+                            Number(item.adjustedTotalAmount ?? item.totalAmount),
+                            'INR',
+                          )}
                         </p>
                       </div>
                       <Button

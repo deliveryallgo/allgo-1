@@ -347,7 +347,7 @@ export default function CustomerPage({ initialTab }: { initialTab?: string }) {
           longitude: coords.longitude,
         },
       });
-      setStatusMessage('Welcome to MERVHAT!');
+      setStatusMessage('Welcome to AllGo!');
       await loadData();
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Failed to complete onboarding');
@@ -464,7 +464,7 @@ export default function CustomerPage({ initialTab }: { initialTab?: string }) {
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background text-muted">
-        Loading MERVHAT Customer...
+        Loading AllGo Customer...
       </div>
     );
   }
@@ -483,7 +483,7 @@ export default function CustomerPage({ initialTab }: { initialTab?: string }) {
   if (!identity) {
     return (
       <AuthLayout
-        brandName="MERVHAT"
+        brandName="AllGo"
         brandBadge="Customer"
         asideTitle="Discover local stores, food, home chefs & rides."
         asideDescription="Sign in with your phone number using a fast one-time verification code."
@@ -491,7 +491,7 @@ export default function CustomerPage({ initialTab }: { initialTab?: string }) {
         <AuthCard>
           <AuthHeader
             badge="Phone OTP"
-            title="Sign in to MERVHAT"
+            title="Sign in to AllGo"
             subtitle="Enter your phone number to receive a 6-digit verification code."
           />
           <Card.Content>
@@ -508,7 +508,7 @@ export default function CustomerPage({ initialTab }: { initialTab?: string }) {
           </Card.Content>
           <AuthFooter>
             <span>
-              New to MERVHAT?{' '}
+              New to AllGo?{' '}
               <Link
                 href="/signup"
                 render={renderNextLink('/signup')}
@@ -599,7 +599,7 @@ export default function CustomerPage({ initialTab }: { initialTab?: string }) {
 
   return (
     <AppShell
-      appName="MERVHAT"
+      appName="AllGo"
       badgeText="Customer"
       userLabel={identity.customerProfile.displayName}
       navItems={NAV_ITEMS}
@@ -1317,7 +1317,7 @@ export default function CustomerPage({ initialTab }: { initialTab?: string }) {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <p className="text-xs font-semibold text-foreground">
-                      MERVHAT Innovation: Add a 3-Minute Ride Pit-Stop (₹0 Delivery Fee)
+                      AllGo Innovation: Add a 3-Minute Ride Pit-Stop (₹0 Delivery Fee)
                     </p>
                     <p className="text-[11px] text-muted">
                       Pick a nearby store or cafe along your route so your order is ready when your
@@ -1444,7 +1444,7 @@ export default function CustomerPage({ initialTab }: { initialTab?: string }) {
         />
       ) : null}
       <footer className="mt-8 border-t border-border pt-4 text-center text-xs text-muted">
-        MERVHAT Customer Support:{' '}
+        AllGo Customer Support:{' '}
         <a href="tel:+916383364683" className="font-medium text-foreground underline">
           +91 6383364683
         </a>

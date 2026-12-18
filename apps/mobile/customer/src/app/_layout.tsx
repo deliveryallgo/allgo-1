@@ -60,8 +60,7 @@ function CustomerNavigator() {
         return;
       }
       const rawData = response.notification.request.content.data as
-        | Record<string, unknown>
-        | undefined;
+        Record<string, unknown> | undefined;
       const target = resolveNotificationDeepLink(rawData);
       if (!target) return;
 
@@ -88,6 +87,7 @@ function CustomerNavigator() {
           if (active && response) {
             handleNotificationResponse(response);
           }
+          return undefined;
         })
         .catch(() => undefined);
     }

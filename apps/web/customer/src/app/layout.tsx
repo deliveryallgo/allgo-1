@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { WebRootLayout } from '@org/ui-web/next';
 
 export const metadata = {
-  title: 'MERVHAT | Shop, Food, Home Chefs & Rides',
+  title: 'AllGo | Shop, Food, Home Chefs & Rides',
   description:
     'Discover nearby stores, brands, home chefs, order food & groceries, and book rides.',
 };

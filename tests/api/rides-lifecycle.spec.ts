@@ -1,8 +1,5 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import {
-  PAYMENT_STATUSES,
-  RIDE_STATUSES,
-} from '@org/constants';
+import { PAYMENT_STATUSES, RIDE_STATUSES } from '@org/constants';
 import { rideCategories } from '@org/database';
 import type { AuthenticatedIdentity } from '@org/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';

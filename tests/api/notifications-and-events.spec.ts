@@ -223,7 +223,9 @@ describe('EventsService & RedisEventBusService', () => {
       merchantMemberships: [],
     } as unknown as AuthenticatedIdentity;
 
-    const collectedPromise = firstValueFrom(eventsService.streamForIdentity(identity).pipe(take(2), toArray()));
+    const collectedPromise = firstValueFrom(
+      eventsService.streamForIdentity(identity).pipe(take(2), toArray()),
+    );
 
     bus.publish({
       id: 'evt-100',
@@ -245,7 +247,13 @@ describe('EventsService & RedisEventBusService', () => {
 
   it('publishes and receives events through RedisEventBusService over RESP2', async () => {
     let subSocket: net.Socket | null = null;
+    const sockets = new Set<net.Socket>();
     const server = net.createServer((socket) => {
+      sockets.add(socket);
+      socket.on('error', () => undefined);
+      socket.on('close', () => {
+        sockets.delete(socket);
+      });
       let buf = '';
       socket.on('data', (chunk) => {
         buf += chunk.toString('utf8');
@@ -273,25 +281,30 @@ describe('EventsService & RedisEventBusService', () => {
     const redisBus = new RedisEventBusService(`redis://127.0.0.1:${address.port}`);
     redisBus.onModuleInit();
 
-    const received = firstValueFrom(redisBus.stream().pipe(take(1)));
+    try {
+      const received = firstValueFrom(redisBus.stream().pipe(take(1)));
 
-    // Give sockets a moment to connect and subscribe
-    await new Promise((r) => setTimeout(r, 50));
-    redisBus.publish({
-      id: 'redis-evt-1',
-      entityType: 'parcel',
-      entityId: 'pcl-1',
-      eventType: 'parcel.dispatched',
-      status: 'in_transit',
-      audience: { userIds: ['user-1'] },
-    });
+      // Give sockets a moment to connect and subscribe
+      await new Promise((r) => setTimeout(r, 50));
+      redisBus.publish({
+        id: 'redis-evt-1',
+        entityType: 'parcel',
+        entityId: 'pcl-1',
+        eventType: 'parcel.dispatched',
+        status: 'in_transit',
+        audience: { userIds: ['user-1'] },
+      });
 
-    const event = await received;
-    expect(event.id).toBe('redis-evt-1');
-    expect(event.entityType).toBe('parcel');
-    expect(event.status).toBe('in_transit');
-
-    redisBus.onModuleDestroy();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+      const event = await received;
+      expect(event.id).toBe('redis-evt-1');
+      expect(event.entityType).toBe('parcel');
+      expect(event.status).toBe('in_transit');
+    } finally {
+      redisBus.onModuleDestroy();
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

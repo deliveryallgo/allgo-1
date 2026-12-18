@@ -10,11 +10,10 @@ vi.mock('@org/database', async () => {
   return { ...actual, getDb: () => mockDb };
 });
 
-function makeTx(
-  otp: string,
-  options: { failedAttempts?: number; consume?: boolean } = {},
-) {
-  const failedRows = Array.from({ length: options.failedAttempts ?? 0 }, (_, i) => ({ id: `f${i}` }));
+function makeTx(otp: string, options: { failedAttempts?: number; consume?: boolean } = {}) {
+  const failedRows = Array.from({ length: options.failedAttempts ?? 0 }, (_, i) => ({
+    id: `f${i}`,
+  }));
   const issued = {
     id: 'otp-event-1',
     note: JSON.stringify({
@@ -25,7 +24,9 @@ function makeTx(
   const inserts: unknown[] = [];
   const update = vi.fn().mockReturnValue({
     set: () => ({
-      where: () => ({ returning: async () => (options.consume === false ? [] : [{ id: issued.id }]) }),
+      where: () => ({
+        returning: async () => (options.consume === false ? [] : [{ id: issued.id }]),
+      }),
     }),
   });
   let selectCall = 0;
@@ -35,9 +36,9 @@ function makeTx(
       const call = selectCall++;
       const chain: Record<string, unknown> = {};
       chain.from = vi.fn().mockReturnValue(chain);
-      chain.where = vi.fn().mockImplementation(() =>
-        call === 0 ? chain : Promise.resolve(failedRows),
-      );
+      chain.where = vi
+        .fn()
+        .mockImplementation(() => (call === 0 ? chain : Promise.resolve(failedRows)));
       chain.orderBy = vi.fn().mockReturnValue(chain);
       chain.limit = vi.fn().mockImplementation(async () => (call === 0 ? [issued] : failedRows));
       return chain;
@@ -57,9 +58,9 @@ describe('delivery OTP transactional verification', () => {
       callback(tx),
     );
 
-    await expect(new PartnersService({} as never).verifyDeliveryOtp('job-1', '111111')).rejects.toThrow(
-      'Invalid delivery OTP',
-    );
+    await expect(
+      new PartnersService({} as never).verifyDeliveryOtp('job-1', '111111'),
+    ).rejects.toThrow('Invalid delivery OTP');
     expect(inserts).toHaveLength(1);
     expect(inserts[0]).toMatchObject({ status: 'delivery_otp_failed' });
   });
@@ -69,9 +70,9 @@ describe('delivery OTP transactional verification', () => {
     mockDb.transaction.mockImplementationOnce(
       async (callback: (value: unknown) => Promise<unknown>) => callback(valid.tx),
     );
-    await expect(new PartnersService({} as never).verifyDeliveryOtp('job-1', '482910')).resolves.toBe(
-      true,
-    );
+    await expect(
+      new PartnersService({} as never).verifyDeliveryOtp('job-1', '482910'),
+    ).resolves.toBe(true);
     expect(valid.update).toHaveBeenCalledOnce();
 
     const alreadyConsumed = makeTx('482910', { consume: false });

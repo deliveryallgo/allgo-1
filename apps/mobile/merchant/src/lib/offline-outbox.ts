@@ -33,8 +33,7 @@ export interface ExecuteOrQueueInput {
 }
 
 export type ExecuteOrQueueResult<T> =
-  | { queued: false; data: T }
-  | { queued: true; entry: OutboxEntry };
+  { queued: false; data: T } | { queued: true; entry: OutboxEntry };
 
 interface OutboxRow {
   id: string;
@@ -151,10 +150,29 @@ async function isDeviceOnline(): Promise<boolean> {
   }
 }
 
+function sortEntriesByCreatedAt(entries: readonly OutboxEntry[]): OutboxEntry[] {
+  const sorted = [...entries];
+  for (let i = 1; i < sorted.length; i++) {
+    const current = sorted[i];
+    if (!current) continue;
+    let j = i - 1;
+    while (j >= 0) {
+      const prev = sorted[j];
+      if (!prev || prev.createdAt.localeCompare(current.createdAt) <= 0) {
+        break;
+      }
+      sorted[j + 1] = prev;
+      j -= 1;
+    }
+    sorted[j + 1] = current;
+  }
+  return sorted;
+}
+
 export async function listOutboxEntries(): Promise<OutboxEntry[]> {
   const db = await getDatabase();
   if (!db) {
-    return [...memoryFallback].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    return sortEntriesByCreatedAt(memoryFallback);
   }
   const rows = await db.getAllAsync<OutboxRow>(
     'SELECT * FROM outbox_transitions ORDER BY created_at ASC',
@@ -260,9 +278,13 @@ async function updateEntryFailure(
   const updatedAt = new Date().toISOString();
   const db = await getDatabase();
   if (!db) {
-    memoryFallback = memoryFallback.map((item) =>
-      item.id === id ? { ...item, status, attempts, lastError, updatedAt } : item,
-    );
+    const nextFallback: OutboxEntry[] = [];
+    for (const item of memoryFallback) {
+      nextFallback.push(
+        item.id === id ? { ...item, status, attempts, lastError, updatedAt } : item,
+      );
+    }
+    memoryFallback = nextFallback;
     return;
   }
   await db.runAsync(
@@ -290,7 +312,11 @@ export async function replayOutbox(): Promise<number> {
 
     let replayedCount = 0;
 
-    for (const entry of pendingEntries) {
+    const processNext = async (index: number): Promise<void> => {
+      const entry = pendingEntries[index];
+      if (!entry) {
+        return;
+      }
       try {
         await mobileMerchantApi.request(entry.endpoint, {
           method: entry.method,
@@ -306,13 +332,17 @@ export async function replayOutbox(): Promise<number> {
         if (isPermanentClientError(err)) {
           await updateEntryFailure(entry.id, 'failed', entry.attempts + 1, message);
           notifyListeners();
-          continue;
+          await processNext(index + 1);
+          return;
         }
         await updateEntryFailure(entry.id, 'pending', entry.attempts + 1, message);
         notifyListeners();
-        break;
+        return;
       }
-    }
+      await processNext(index + 1);
+    };
+
+    await processNext(0);
 
     if (replayedCount > 0) {
       notifyListeners(replayedCount);

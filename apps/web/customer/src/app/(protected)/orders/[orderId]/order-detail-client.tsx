@@ -154,7 +154,10 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
                             appToast.success('Payment completed');
                             await loadOrder();
                           } catch (err) {
-                            appToast.danger('Payment failed', err instanceof Error ? err.message : 'Error');
+                            appToast.danger(
+                              'Payment failed',
+                              err instanceof Error ? err.message : 'Error',
+                            );
                           } finally {
                             setBusyAction(null);
                           }
@@ -195,7 +198,10 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
                             appToast.info('Order cancelled');
                             await loadOrder();
                           } catch (err) {
-                            appToast.danger('Cancel failed', err instanceof Error ? err.message : 'Error');
+                            appToast.danger(
+                              'Cancel failed',
+                              err instanceof Error ? err.message : 'Error',
+                            );
                           } finally {
                             setBusyAction(null);
                           }
@@ -297,7 +303,7 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
                   <Card.Content className="divide-y divide-separator">
                     {order.timeline.map((entry, idx) => (
                       <div key={`${entry.toStatus}-${idx}`} className="py-2 text-xs">
-                        <p className="font-semibold capitalize text-foreground">
+                        <p className="font-semibold text-foreground capitalize">
                           {entry.toStatus.replace(/_/g, ' ')}
                         </p>
                         <p className="text-muted">
