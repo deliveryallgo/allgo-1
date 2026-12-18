@@ -20,9 +20,11 @@ import { mobileMerchantApi } from '../../../lib/auth';
 interface OrderDetailItem {
   id: string;
   itemName?: string;
+  itemNameSnapshot?: string;
   name?: string;
   quantity: number;
   unitPrice: string | number;
+  selectedModifiers?: Array<{ groupName?: string; optionName: string }>;
 }
 
 interface OrderDetailResponse extends OrderSummary {
@@ -31,6 +33,9 @@ interface OrderDetailResponse extends OrderSummary {
   customerPhone?: string | null;
   deliveryAddress?: string | null;
   notes?: string | null;
+  cutleryRequested?: boolean;
+  estimatedPrepMinutes?: number | null;
+  deliveryInstructions?: string[];
   bundleId?: string | null;
   bundleStopIndex?: number | null;
   bundleTotalStops?: number | null;
@@ -48,6 +53,8 @@ const REJECTION_REASONS = [
   'Unable to fulfill delivery',
 ] as const;
 
+const PREP_TIME_OPTIONS = [15, 25, 40, 60] as const;
+
 export default function MerchantOrderDetailScreen() {
   const { orderId } = useLocalSearchParams<{ orderId: string }>();
   const { showToast } = useToast();
@@ -59,6 +66,8 @@ export default function MerchantOrderDetailScreen() {
   const [rejectSheetVisible, setRejectSheetVisible] = useState(false);
   const [selectedReason, setSelectedReason] = useState<string>(REJECTION_REASONS[0]);
   const [customReason, setCustomReason] = useState('');
+  const [selectedPrepMinutes, setSelectedPrepMinutes] = useState<number>(25);
+  const [kotSheetVisible, setKotSheetVisible] = useState(false);
 
   const loadOrder = useCallback(async () => {
     if (!orderId) return;
@@ -85,9 +94,16 @@ export default function MerchantOrderDetailScreen() {
       if (!order) return;
       setUpdating(true);
       try {
+        const includePrep =
+          nextStatus === ORDER_STATUSES.MERCHANT_ACCEPTED ||
+          nextStatus === ORDER_STATUSES.PREPARING;
         await mobileMerchantApi.request(`/orders/${order.id}/status`, {
           method: 'PATCH',
-          body: JSON.stringify(reason ? { status: nextStatus, reason } : { status: nextStatus }),
+          body: JSON.stringify({
+            status: nextStatus,
+            ...(reason ? { reason } : {}),
+            ...(includePrep ? { estimatedPrepMinutes: selectedPrepMinutes } : {}),
+          }),
         });
         showToast({ title: `Order updated to ${nextStatus}`, tone: 'success' });
         await loadOrder();
@@ -101,7 +117,7 @@ export default function MerchantOrderDetailScreen() {
         setUpdating(false);
       }
     },
-    [loadOrder, order, showToast],
+    [loadOrder, order, selectedPrepMinutes, showToast],
   );
 
   const handleTransition = useCallback(
@@ -153,10 +169,7 @@ export default function MerchantOrderDetailScreen() {
     return (
       <View className="flex-1 items-center justify-center bg-background p-4">
         <Stack.Screen options={{ title: 'Order Details' }} />
-        <AppEmptyState
-          title="Could not load order"
-          description={loadError ?? 'Order not found.'}
-        />
+        <AppEmptyState title="Could not load order" description={loadError ?? 'Order not found.'} />
         <Button size="sm" className="mt-3" onPress={() => void loadOrder()}>
           <Button.Label>Try again</Button.Label>
         </Button>
@@ -209,12 +222,39 @@ export default function MerchantOrderDetailScreen() {
               ) : null}
             </View>
             <Text className="text-xs text-muted">
-              Bundle Ref: {order.bundle?.bundleNumber ? `#${order.bundle.bundleNumber}` : order.bundleId}
+              Bundle Ref:{' '}
+              {order.bundle?.bundleNumber ? `#${order.bundle.bundleNumber}` : order.bundleId}
               {order.bundle?.status ? ` • ${order.bundle.status.replaceAll('_', ' ')}` : ''}
             </Text>
             <Text className="text-xs text-muted">
-              This order is part of a multi-store OneGo Bundle. Fulfill and mark ready for pickup as usual.
+              This order is part of a multi-store OneGo Bundle. Fulfill and mark ready for pickup as
+              usual.
             </Text>
+          </Card>
+        ) : null}
+
+        {order.status === ORDER_STATUSES.CONFIRMED ||
+        order.status === ORDER_STATUSES.MERCHANT_ACCEPTED ? (
+          <Card variant="secondary" className="gap-2 rounded-3xl border border-border p-4">
+            <Text className="text-xs font-bold tracking-wide text-muted uppercase">
+              Kitchen Prep Time
+            </Text>
+            <View className="flex-row flex-wrap gap-2">
+              {PREP_TIME_OPTIONS.map((mins) => {
+                const selected = selectedPrepMinutes === mins;
+                return (
+                  <Button
+                    key={mins}
+                    size="sm"
+                    variant={selected ? 'primary' : 'secondary'}
+                    className="rounded-full"
+                    onPress={() => setSelectedPrepMinutes(mins)}
+                  >
+                    <Button.Label>{mins} min</Button.Label>
+                  </Button>
+                );
+              })}
+            </View>
           </Card>
         ) : null}
 
@@ -223,6 +263,15 @@ export default function MerchantOrderDetailScreen() {
           isUpdating={updating}
           onTransition={handleTransition}
         />
+
+        <Button
+          size="sm"
+          variant="secondary"
+          className="rounded-full"
+          onPress={() => setKotSheetVisible(true)}
+        >
+          <Button.Label>View KOT (Kitchen Ticket)</Button.Label>
+        </Button>
 
         <OrderStatusTimeline status={order.status} />
 
@@ -330,6 +379,64 @@ export default function MerchantOrderDetailScreen() {
               <Button.Label>Confirm Reject</Button.Label>
             </Button>
           </View>
+        </View>
+      </BottomSheet>
+
+      <BottomSheet
+        visible={kotSheetVisible}
+        title={`KOT • #${order.orderNumber}`}
+        onClose={() => setKotSheetVisible(false)}
+      >
+        <View className="gap-3">
+          <View className="flex-row items-center justify-between rounded-2xl border border-border bg-surface p-3">
+            <View className="gap-0.5">
+              <Text className="text-xs font-bold text-foreground">
+                Placed: {new Date(order.createdAt).toLocaleTimeString()}
+              </Text>
+              <Text className="text-xs text-muted">
+                Est. Prep: {order.estimatedPrepMinutes ?? selectedPrepMinutes} min
+              </Text>
+            </View>
+            {order.cutleryRequested === false ? (
+              <View className="rounded-full bg-success/15 px-3 py-1">
+                <Text className="text-xs font-extrabold text-success">NO CUTLERY</Text>
+              </View>
+            ) : null}
+          </View>
+
+          <View className="gap-2 rounded-2xl border border-border bg-surface p-3.5">
+            <Text className="text-xs font-bold text-muted uppercase">Kitchen Items</Text>
+            {(order.items ?? []).map((item) => {
+              const title = item.itemNameSnapshot ?? item.itemName ?? item.name ?? 'Item';
+              const mods = Array.isArray(item.selectedModifiers) ? item.selectedModifiers : [];
+              return (
+                <View
+                  key={item.id}
+                  className="gap-0.5 border-b border-border/60 pb-2 last:border-b-0 last:pb-0"
+                >
+                  <Text className="text-sm font-extrabold text-foreground">
+                    {item.quantity} × {title}
+                  </Text>
+                  {mods.length > 0 ? (
+                    <Text className="text-xs text-muted">
+                      + {mods.map((m) => m.optionName).join(', ')}
+                    </Text>
+                  ) : null}
+                </View>
+              );
+            })}
+          </View>
+
+          {order.notes ? (
+            <View className="gap-1 rounded-2xl border border-warning/30 bg-warning/10 p-3">
+              <Text className="text-xs font-bold text-warning">Cooking / Special Notes</Text>
+              <Text className="text-xs text-foreground">{order.notes}</Text>
+            </View>
+          ) : null}
+
+          <Button className="rounded-full" onPress={() => setKotSheetVisible(false)}>
+            <Button.Label>Done</Button.Label>
+          </Button>
         </View>
       </BottomSheet>
     </>

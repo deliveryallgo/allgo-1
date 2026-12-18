@@ -35,6 +35,7 @@ interface ProductDetail {
   pricePaise?: number | null;
   compareAtPrice?: string | number | null;
   isAvailable?: boolean;
+  snoozedUntil?: string | null;
   isCombo?: boolean;
   comboItems?: ComboItemInput[];
   images?: ProductImage[];
@@ -127,7 +128,43 @@ export default function MerchantProductDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [snoozing, setSnoozing] = useState(false);
   const [addingVariant, setAddingVariant] = useState(false);
+
+  const handleSnooze = async (duration: '2h' | 'today' | 'permanent' | 'resume') => {
+    if (!productId) return;
+    setSnoozing(true);
+    try {
+      const updated = await mobileMerchantApi.request<ProductDetail>(
+        `/catalog/items/${productId}/snooze`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ duration }),
+        },
+      );
+      setIsAvailable(updated.isAvailable ?? duration !== 'permanent');
+      setItem((prev) => (prev ? { ...prev, ...updated } : updated));
+      showToast({
+        title:
+          duration === 'resume'
+            ? 'Item resumed and available'
+            : duration === '2h'
+              ? 'Item snoozed for 2 hours'
+              : duration === 'today'
+                ? 'Item snoozed until tomorrow'
+                : 'Item marked out of stock',
+        tone: 'success',
+      });
+    } catch (err) {
+      showToast({
+        title: 'Snooze update failed',
+        description: err instanceof Error ? err.message : 'Unable to snooze item',
+        tone: 'danger',
+      });
+    } finally {
+      setSnoozing(false);
+    }
+  };
   const [imageUrl, setImageUrl] = useState('');
   const [imageAltText, setImageAltText] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
@@ -594,6 +631,43 @@ export default function MerchantProductDetailScreen() {
               onSelectedChange={setIsAvailable}
               accessibilityLabel="Toggle product availability"
             />
+          </View>
+          <View className="gap-1.5 rounded-2xl border border-border bg-background/60 p-3">
+            <Text className="text-xs font-semibold text-muted">
+              Quick Out-of-Stock Snooze
+              {item?.snoozedUntil
+                ? ` · Active until ${new Date(item.snoozedUntil).toLocaleTimeString()}`
+                : ''}
+            </Text>
+            <View className="flex-row flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                className="rounded-full"
+                isDisabled={snoozing}
+                onPress={() => void handleSnooze('2h')}
+              >
+                <Button.Label>Snooze 2h</Button.Label>
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="rounded-full"
+                isDisabled={snoozing}
+                onPress={() => void handleSnooze('today')}
+              >
+                <Button.Label>Until Tomorrow</Button.Label>
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="rounded-full"
+                isDisabled={snoozing}
+                onPress={() => void handleSnooze('resume')}
+              >
+                <Button.Label>Resume</Button.Label>
+              </Button>
+            </View>
           </View>
           <View className="flex-row gap-2">
             <Button

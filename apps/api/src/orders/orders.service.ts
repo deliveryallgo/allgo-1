@@ -454,6 +454,7 @@ const transitionOrderSchema = z.object({
     ORDER_STATUSES.CANCELLED,
   ]),
   reason: z.string().max(300).optional(),
+  estimatedPrepMinutes: z.number().int().min(5).max(180).optional(),
 });
 
 const quoteOrderSchema = z.object({
@@ -3324,7 +3325,15 @@ export class OrdersService {
 
         const [updated] = await tx
           .update(orders)
-          .set({ status: body.status })
+          .set({
+            status: body.status,
+            ...(body.estimatedPrepMinutes !== undefined
+              ? { estimatedPrepMinutes: body.estimatedPrepMinutes }
+              : {}),
+            ...(body.status === ORDER_STATUSES.CANCELLED
+              ? { rejectionReason: body.reason ?? 'Cancelled by merchant' }
+              : {}),
+          })
           .where(and(eq(orders.id, order.id), eq(orders.status, order.status)))
           .returning();
 

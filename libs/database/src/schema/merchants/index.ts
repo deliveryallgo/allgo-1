@@ -97,6 +97,7 @@ export const stores = pgTable(
     verificationStatus: text('verification_status').notNull().default('pending'),
     serviceRadiusKm: doublePrecision('service_radius_km').notNull().default(5),
     preparationTimeMinutes: integer('preparation_time_minutes').notNull().default(25),
+    busyDelayMinutes: integer('busy_delay_minutes').notNull().default(0),
     cuisines: jsonb('cuisines').$type<string[]>().notNull().default([]),
     costForTwo: integer('cost_for_two'),
     isPureVeg: boolean('is_pure_veg').notNull().default(false),

@@ -141,6 +141,13 @@
       "when": 1797239110000,
       "tag": "0019_food_ratings_favorites_and_invoice",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797239111000,
+      "tag": "0020_merchant_food_ops",
+      "breakpoints": true
     }
   ]
 }

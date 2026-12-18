@@ -533,7 +533,12 @@ export class MerchantsService {
   async toggleStoreStatus(
     identity: AuthenticatedIdentity,
     storeId: string,
-    body: { isOpen: boolean },
+    body: {
+      isOpen?: boolean;
+      busyDelayMinutes?: number;
+      preparationTimeMinutes?: number;
+      packagingFee?: number;
+    },
   ) {
     const db = getDb();
     const [store] = await db.select().from(stores).where(eq(stores.id, storeId)).limit(1);
@@ -545,13 +550,26 @@ export class MerchantsService {
       brandId: store.brandId,
     });
 
-    if (body.isOpen && store.verificationStatus !== 'approved') {
+    if (body.isOpen === true && store.verificationStatus !== 'approved') {
       throw new ForbiddenException('Store must be approved by admin before opening for orders');
+    }
+
+    const updates: Partial<typeof stores.$inferInsert> = {
+      ...(body.isOpen !== undefined ? { isOpen: body.isOpen } : {}),
+      ...(body.busyDelayMinutes !== undefined ? { busyDelayMinutes: body.busyDelayMinutes } : {}),
+      ...(body.preparationTimeMinutes !== undefined
+        ? { preparationTimeMinutes: body.preparationTimeMinutes }
+        : {}),
+      ...(body.packagingFee !== undefined ? { packagingFee: body.packagingFee.toFixed(2) } : {}),
+    };
+
+    if (Object.keys(updates).length === 0) {
+      return store;
     }
 
     const [updated] = await db
       .update(stores)
-      .set({ isOpen: body.isOpen })
+      .set(updates)
       .where(eq(stores.id, storeId))
       .returning();
 
@@ -559,9 +577,16 @@ export class MerchantsService {
       userId: identity.userId,
       appId: APP_IDS.MERCHANT,
       eventType: 'store.status_changed',
-      title: updated.isOpen ? 'Store Opened' : 'Store Closed',
-      body: `${updated.name} is now ${updated.isOpen ? 'open' : 'closed'} for orders.`,
-      payload: { storeId: updated.id, isOpen: updated.isOpen },
+      title: updated.isOpen ? 'Store Updated' : 'Store Closed',
+      body:
+        body.busyDelayMinutes !== undefined && body.busyDelayMinutes > 0
+          ? `${updated.name} kitchen busy mode active (+${body.busyDelayMinutes} min).`
+          : `${updated.name} is now ${updated.isOpen ? 'open' : 'closed'} for orders.`,
+      payload: {
+        storeId: updated.id,
+        isOpen: updated.isOpen,
+        busyDelayMinutes: updated.busyDelayMinutes,
+      },
     });
 
     return updated;

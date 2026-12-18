@@ -38,6 +38,7 @@ const transitionOrderSchema = z.object({
     ORDER_STATUSES.CANCELLED,
   ]),
   reason: z.string().max(300).optional(),
+  estimatedPrepMinutes: z.number().int().min(5).max(180).optional(),
 });
 
 const quoteOrderSchema = z.object({

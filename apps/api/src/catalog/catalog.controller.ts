@@ -109,6 +109,21 @@ export class CatalogController {
     return this.service.updateItem(identity, itemId, body);
   }
 
+  @Patch('items/:itemId/snooze')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async snoozeItem(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
+    @Body(
+      new ZodValidationPipe(z.object({ duration: z.enum(['2h', 'today', 'permanent', 'resume']) })),
+    )
+    body: { duration: '2h' | 'today' | 'permanent' | 'resume' },
+  ) {
+    return this.service.snoozeItem(identity, itemId, body);
+  }
+
   @Delete('items/:itemId')
   @UseGuards(AuthGuard)
   @ApiBearerAuth()

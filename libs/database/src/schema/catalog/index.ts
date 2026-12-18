@@ -56,6 +56,7 @@ export const catalogItems = pgTable(
     currency: text('currency').notNull().default('INR'),
     sku: text('sku'),
     isAvailable: boolean('is_available').notNull().default(true),
+    snoozedUntil: timestamp('snoozed_until'),
     isFeatured: boolean('is_featured').notNull().default(false),
     isCombo: boolean('is_combo').notNull().default(false),
     comboItems: jsonb('combo_items').$type<ComboItemEntry[]>().notNull().default([]),

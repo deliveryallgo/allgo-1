@@ -140,8 +140,22 @@ export class MerchantsController {
   async toggleStoreStatus(
     @CurrentIdentity() identity: AuthenticatedIdentity,
     @Param('storeId', ParseUUIDPipe) storeId: string,
-    @Body(new ZodValidationPipe(z.object({ isOpen: z.boolean() })))
-    body: { isOpen: boolean },
+    @Body(
+      new ZodValidationPipe(
+        z.object({
+          isOpen: z.boolean().optional(),
+          busyDelayMinutes: z.number().int().min(0).max(120).optional(),
+          preparationTimeMinutes: z.number().int().min(5).max(180).optional(),
+          packagingFee: z.number().min(0).max(500).optional(),
+        }),
+      ),
+    )
+    body: {
+      isOpen?: boolean;
+      busyDelayMinutes?: number;
+      preparationTimeMinutes?: number;
+      packagingFee?: number;
+    },
   ) {
     return this.service.toggleStoreStatus(identity, storeId, body);
   }

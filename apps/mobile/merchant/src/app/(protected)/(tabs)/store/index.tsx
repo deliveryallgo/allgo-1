@@ -23,6 +23,7 @@ interface MerchantStoreRecord {
   postalCode?: string;
   isActive?: boolean;
   isOpen?: boolean;
+  busyDelayMinutes?: number;
 }
 
 interface MerchantAccountRecord {
@@ -159,10 +160,12 @@ export default function MerchantStoreScreen() {
       {account ? (
         <Card className="rounded-3xl border border-border bg-surface p-4">
           <View className="gap-1">
-            <Text className="text-xs font-semibold uppercase tracking-wide text-muted">
+            <Text className="text-xs font-semibold tracking-wide text-muted uppercase">
               Business Account
             </Text>
-            <Text className="text-base font-bold text-foreground">{account.businessName || account.merchantName || 'Merchant Account'}</Text>
+            <Text className="text-base font-bold text-foreground">
+              {account.businessName || account.merchantName || 'Merchant Account'}
+            </Text>
           </View>
         </Card>
       ) : null}
@@ -200,7 +203,11 @@ export default function MerchantStoreScreen() {
                     if (loc.postalCode && !branchPostal) setBranchPostal(loc.postalCode);
                     showToast({ title: 'Branch GPS captured', tone: 'success' });
                   } else {
-                    showToast({ title: 'GPS unavailable', description: 'Enter address to geocode.', tone: 'warning' });
+                    showToast({
+                      title: 'GPS unavailable',
+                      description: 'Enter address to geocode.',
+                      tone: 'warning',
+                    });
                   }
                 }}
               >
@@ -208,7 +215,11 @@ export default function MerchantStoreScreen() {
               </Button>
             </View>
             <Input value={branchName} onChangeText={setBranchName} placeholder="Branch name" />
-            <Input value={branchAddress} onChangeText={setBranchAddress} placeholder="Street address" />
+            <Input
+              value={branchAddress}
+              onChangeText={setBranchAddress}
+              placeholder="Street address"
+            />
             <View className="flex-row gap-2">
               <View className="flex-1">
                 <Input value={branchCity} onChangeText={setBranchCity} placeholder="City" />
@@ -219,13 +230,27 @@ export default function MerchantStoreScreen() {
             </View>
             <View className="flex-row gap-2">
               <View className="flex-1">
-                <Input value={branchPostal} onChangeText={setBranchPostal} placeholder="Postal code" />
+                <Input
+                  value={branchPostal}
+                  onChangeText={setBranchPostal}
+                  placeholder="Postal code"
+                />
               </View>
               <View className="flex-1">
-                <Input value={branchRadius} onChangeText={setBranchRadius} keyboardType="numeric" placeholder="Radius (km)" />
+                <Input
+                  value={branchRadius}
+                  onChangeText={setBranchRadius}
+                  keyboardType="numeric"
+                  placeholder="Radius (km)"
+                />
               </View>
               <View className="flex-1">
-                <Input value={branchPrepMins} onChangeText={setBranchPrepMins} keyboardType="numeric" placeholder="Prep (min)" />
+                <Input
+                  value={branchPrepMins}
+                  onChangeText={setBranchPrepMins}
+                  keyboardType="numeric"
+                  placeholder="Prep (min)"
+                />
               </View>
             </View>
             <Button
@@ -237,7 +262,9 @@ export default function MerchantStoreScreen() {
                   let lat = branchLat;
                   let lng = branchLng;
                   if (lat === null || lng === null) {
-                    const fullAddr = [branchAddress, branchCity, branchState, branchPostal].filter(Boolean).join(', ');
+                    const fullAddr = [branchAddress, branchCity, branchState, branchPostal]
+                      .filter(Boolean)
+                      .join(', ');
                     const geo = await geocodeAddress(fullAddr);
                     if (geo) {
                       lat = geo.latitude;
@@ -311,13 +338,14 @@ export default function MerchantStoreScreen() {
                 <View className="flex-1 gap-1.5">
                   <Text className="text-base font-bold text-foreground">{store.name}</Text>
                   {store.businessType ? (
-                    <Text className="text-xs font-semibold uppercase text-accent">
+                    <Text className="text-xs font-semibold text-accent uppercase">
                       {store.businessType.replace(/_/g, ' ')}
                     </Text>
                   ) : null}
                   <Text className="text-xs text-muted">
-                    {[store.addressLine1, store.city, store.postalCode].filter(Boolean).join(', ') ||
-                      'Address not set'}
+                    {[store.addressLine1, store.city, store.postalCode]
+                      .filter(Boolean)
+                      .join(', ') || 'Address not set'}
                   </Text>
                 </View>
                 <View className="items-end gap-1">
@@ -342,7 +370,8 @@ export default function MerchantStoreScreen() {
                         );
                         showToast({
                           title: 'Status update failed',
-                          description: err instanceof Error ? err.message : 'Unable to update store',
+                          description:
+                            err instanceof Error ? err.message : 'Unable to update store',
                           tone: 'danger',
                         });
                       }
@@ -351,6 +380,56 @@ export default function MerchantStoreScreen() {
                   <Text className="text-[11px] font-semibold text-muted">
                     {isOpen ? 'Open' : 'Closed'}
                   </Text>
+                </View>
+              </View>
+              <View className="mt-3 gap-1.5 border-t border-border/60 pt-3">
+                <Text className="text-xs font-semibold text-muted">
+                  Kitchen Busy Mode (Extra Prep Delay)
+                </Text>
+                <View className="flex-row flex-wrap gap-1.5">
+                  {[0, 15, 30, 45].map((mins) => {
+                    const active = (store.busyDelayMinutes ?? 0) === mins;
+                    return (
+                      <Button
+                        key={mins}
+                        size="sm"
+                        variant={active ? 'primary' : 'secondary'}
+                        className="rounded-full"
+                        onPress={async () => {
+                          setStores((prev) =>
+                            prev.map((s) =>
+                              s.id === store.id ? { ...s, busyDelayMinutes: mins } : s,
+                            ),
+                          );
+                          try {
+                            await mobileMerchantApi.request(
+                              `/merchants/stores/${store.id}/status`,
+                              {
+                                method: 'PATCH',
+                                body: JSON.stringify({ busyDelayMinutes: mins }),
+                              },
+                            );
+                            showToast({
+                              title:
+                                mins === 0
+                                  ? 'Kitchen delay cleared'
+                                  : `Busy delay set to +${mins} min`,
+                              tone: 'success',
+                            });
+                          } catch (err) {
+                            showToast({
+                              title: 'Delay update failed',
+                              description:
+                                err instanceof Error ? err.message : 'Unable to update delay',
+                              tone: 'danger',
+                            });
+                          }
+                        }}
+                      >
+                        <Button.Label>{mins === 0 ? 'Normal' : `+${mins} min`}</Button.Label>
+                      </Button>
+                    );
+                  })}
                 </View>
               </View>
             </Card>

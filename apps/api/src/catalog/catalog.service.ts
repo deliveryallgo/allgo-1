@@ -149,6 +149,7 @@ export class CatalogService {
         ratingAverage: stores.ratingAverage,
         ratingCount: stores.ratingCount,
         preparationTimeMinutes: stores.preparationTimeMinutes,
+        busyDelayMinutes: stores.busyDelayMinutes,
         cuisines: stores.cuisines,
         costForTwo: stores.costForTwo,
         isPureVeg: stores.isPureVeg,
@@ -176,7 +177,7 @@ export class CatalogService {
       fssaiLicenseNumber: store.fssaiLicenseNumber ?? null,
       estimatedDeliveryMinutes:
         typeof store.preparationTimeMinutes === 'number'
-          ? store.preparationTimeMinutes + estimateTravelMinutes(2)
+          ? store.preparationTimeMinutes + (store.busyDelayMinutes ?? 0) + estimateTravelMinutes(2)
           : null,
     };
 
@@ -196,6 +197,7 @@ export class CatalogService {
           compareAtPrice: catalogItems.compareAtPrice,
           currency: catalogItems.currency,
           isAvailable: catalogItems.isAvailable,
+          snoozedUntil: catalogItems.snoozedUntil,
           isFeatured: catalogItems.isFeatured,
           isCombo: catalogItems.isCombo,
           comboItems: catalogItems.comboItems,
@@ -382,7 +384,11 @@ export class CatalogService {
             isWithinMenuWindow(menuItem.availableFrom, menuItem.availableTo, now),
         );
 
+        const isSnoozed = Boolean(
+          item.snoozedUntil && new Date(item.snoozedUntil).getTime() > now.getTime(),
+        );
         return Object.assign({}, item, {
+          snoozedUntil: item.snoozedUntil ?? null,
           isCombo: Boolean(item.isCombo),
           comboItems: Array.isArray(item.comboItems) ? item.comboItems : [],
           isVegetarian: foodDetail ? foodDetail.isVegetarian : null,
@@ -397,7 +403,8 @@ export class CatalogService {
           ratingAverage: item.ratingAverage ?? 0,
           ratingCount: item.ratingCount ?? 0,
           stockAvailable,
-          isAvailable: item.isAvailable && (!hasInventory || (stockAvailable ?? 0) > 0),
+          isAvailable:
+            item.isAvailable && !isSnoozed && (!hasInventory || (stockAvailable ?? 0) > 0),
           variants: itemVariants,
           images: images.filter((image) => image.catalogItemId === item.id),
           sectionName:
@@ -1147,5 +1154,53 @@ export class CatalogService {
 
       return Object.assign({}, group, { options: insertedOptions });
     });
+  }
+
+  async snoozeItem(
+    identity: AuthenticatedIdentity,
+    itemId: string,
+    body: { duration: '2h' | 'today' | 'permanent' | 'resume' },
+  ) {
+    const db = getDb();
+    const [item] = await db
+      .select()
+      .from(catalogItems)
+      .where(and(eq(catalogItems.id, itemId), isNull(catalogItems.deletedAt)))
+      .limit(1);
+    if (!item) {
+      throw new NotFoundException('Catalog item not found');
+    }
+
+    const [store] = await db.select().from(stores).where(eq(stores.id, item.storeId)).limit(1);
+    if (!store) {
+      throw new NotFoundException('Store not found');
+    }
+
+    assertMerchantAccess(identity, store.merchantAccountId, 'catalog:manage', {
+      storeId: store.id,
+      brandId: store.brandId,
+    });
+
+    const now = new Date();
+    let updates: Partial<typeof catalogItems.$inferInsert>;
+    if (body.duration === '2h') {
+      updates = { snoozedUntil: new Date(now.getTime() + 2 * 60 * 60 * 1000) };
+    } else if (body.duration === 'today') {
+      const endOfDay = new Date(now);
+      endOfDay.setHours(23, 59, 59, 999);
+      updates = { snoozedUntil: endOfDay };
+    } else if (body.duration === 'permanent') {
+      updates = { isAvailable: false, snoozedUntil: null };
+    } else {
+      updates = { isAvailable: true, snoozedUntil: null };
+    }
+
+    const [updated] = await db
+      .update(catalogItems)
+      .set(updates)
+      .where(eq(catalogItems.id, itemId))
+      .returning();
+
+    return updated;
   }
 }
