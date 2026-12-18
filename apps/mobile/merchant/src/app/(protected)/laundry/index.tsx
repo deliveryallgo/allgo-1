@@ -41,6 +41,14 @@ interface LaundryBooking {
   deliverySlot?: string | null;
   pickupAddress?: string | null;
   instructions?: string | null;
+  stainNotes?: string | null;
+  carePreference?: string | null;
+  isExpress?: boolean;
+  expressFee?: number | string | null;
+  couponCode?: string | null;
+  discountAmount?: number | string | null;
+  intakeApprovalStatus?: string | null;
+  deltaAmount?: number | string | null;
   totalAmount?: number | string | null;
   actualWeightKg?: number | string | null;
   adjustedTotalAmount?: number | string | null;
@@ -72,6 +80,14 @@ const STAGE_STEPS: Array<{ key: string; label: string }> = [
   { key: 'washing', label: 'Washing' },
   { key: 'ironing', label: 'Ironing' },
   { key: 'ready', label: 'Ready' },
+];
+
+type LaundryCarePreference = 'fold' | 'hang' | 'starch' | 'delicate';
+const CARE_PREFERENCE_OPTIONS: Array<{ value: LaundryCarePreference; label: string }> = [
+  { value: 'fold', label: 'Fold' },
+  { value: 'hang', label: 'Hang' },
+  { value: 'starch', label: 'Starch' },
+  { value: 'delicate', label: 'Delicate' },
 ];
 
 const TERMINAL_BOOKING_STATUSES = new Set(['cancelled', 'rejected', 'delivered']);
@@ -149,14 +165,15 @@ export default function MerchantLaundryScreen() {
   const [intakePhotoInput, setIntakePhotoInput] = useState('');
   const [intakePhotoUrls, setIntakePhotoUrls] = useState<string[]>([]);
   const [intakeStage, setIntakeStage] = useState<LaundryProcessingStage | null>(null);
+  const [intakeStainNotes, setIntakeStainNotes] = useState('');
+  const [intakeCarePreference, setIntakeCarePreference] = useState<LaundryCarePreference>('fold');
   const [submittingIntake, setSubmittingIntake] = useState(false);
 
   const resolveShopId = useCallback(async () => {
     if (shopId) return shopId;
     const me = identity ?? (await refreshIdentity());
     const membership = me?.merchantMemberships[0] as
-      | { storeId?: string; merchantAccountId?: string; merchantId?: string }
-      | undefined;
+      { storeId?: string; merchantAccountId?: string; merchantId?: string } | undefined;
     let sid = membership?.storeId ?? null;
     if (!sid) {
       const accountId = membership?.merchantAccountId ?? membership?.merchantId;
@@ -290,8 +307,15 @@ export default function MerchantLaundryScreen() {
       initialTotal !== undefined && initialTotal !== null ? String(initialTotal) : '',
     );
     setIntakePhotoInput('');
-    setIntakePhotoUrls(Array.isArray(booking.inspectionPhotoUrls) ? booking.inspectionPhotoUrls : []);
+    setIntakePhotoUrls(
+      Array.isArray(booking.inspectionPhotoUrls) ? booking.inspectionPhotoUrls : [],
+    );
     setIntakeStage(booking.processingStage ?? 'washing');
+    setIntakeStainNotes(booking.stainNotes ?? '');
+    const pref = booking.carePreference;
+    setIntakeCarePreference(
+      pref === 'hang' || pref === 'starch' || pref === 'delicate' ? pref : 'fold',
+    );
   };
 
   const handleAddIntakePhotoUrl = () => {
@@ -327,6 +351,8 @@ export default function MerchantLaundryScreen() {
       garmentTagCode?: string;
       inspectionPhotoUrls?: string[];
       processingStage?: LaundryProcessingStage;
+      stainNotes?: string;
+      carePreference?: LaundryCarePreference;
     } = {};
 
     const weightText = intakeWeightKg.trim();
@@ -370,12 +396,23 @@ export default function MerchantLaundryScreen() {
       body.processingStage = intakeStage;
     }
 
+    const trimmedStainNotes = intakeStainNotes.trim();
+    if (trimmedStainNotes) {
+      body.stainNotes = trimmedStainNotes.slice(0, 500);
+    }
+
+    if (intakeCarePreference) {
+      body.carePreference = intakeCarePreference;
+    }
+
     if (
       body.actualWeightKg === undefined &&
       body.adjustedTotalAmount === undefined &&
       body.garmentTagCode === undefined &&
       body.inspectionPhotoUrls === undefined &&
-      body.processingStage === undefined
+      body.processingStage === undefined &&
+      body.stainNotes === undefined &&
+      body.carePreference === undefined
     ) {
       showToast({
         title: 'Intake details required',
@@ -415,6 +452,10 @@ export default function MerchantLaundryScreen() {
                     : {}),
                   ...(body.processingStage !== undefined
                     ? { processingStage: body.processingStage }
+                    : {}),
+                  ...(body.stainNotes !== undefined ? { stainNotes: body.stainNotes } : {}),
+                  ...(body.carePreference !== undefined
+                    ? { carePreference: body.carePreference }
                     : {}),
                   status: item.status === 'picked_up' ? 'processing' : item.status,
                 }
@@ -619,13 +660,20 @@ export default function MerchantLaundryScreen() {
                         ) : null}
                       </View>
                       <View className="items-end gap-1">
-                        <Chip size="sm" variant="soft">
-                          <Chip.Label className="capitalize">
-                            {booking.status.replaceAll('_', ' ')}
-                          </Chip.Label>
-                        </Chip>
+                        <View className="flex-row items-center gap-1.5">
+                          {booking.isExpress ? (
+                            <Chip size="sm" variant="soft" color="warning">
+                              <Chip.Label>Express</Chip.Label>
+                            </Chip>
+                          ) : null}
+                          <Chip size="sm" variant="soft">
+                            <Chip.Label className="capitalize">
+                              {booking.status.replaceAll('_', ' ')}
+                            </Chip.Label>
+                          </Chip>
+                        </View>
                         {booking.processingStage ? (
-                          <Text className="text-[11px] font-semibold uppercase text-muted">
+                          <Text className="text-[11px] font-semibold text-muted uppercase">
                             Stage: {booking.processingStage}
                           </Text>
                         ) : null}
@@ -635,7 +683,8 @@ export default function MerchantLaundryScreen() {
                     <View className="gap-1">
                       {booking.pickupDate || booking.pickupSlot ? (
                         <Text className="text-xs text-muted">
-                          Pickup: {[booking.pickupDate, booking.pickupSlot].filter(Boolean).join(' · ')}
+                          Pickup:{' '}
+                          {[booking.pickupDate, booking.pickupSlot].filter(Boolean).join(' · ')}
                         </Text>
                       ) : null}
                       {booking.deliveryDate || booking.deliverySlot ? (
@@ -652,6 +701,23 @@ export default function MerchantLaundryScreen() {
                       {booking.instructions ? (
                         <Text className="text-xs text-foreground">
                           Notes: {booking.instructions}
+                        </Text>
+                      ) : null}
+                      {booking.carePreference ? (
+                        <Text className="text-xs text-muted capitalize">
+                          Care Preference: {booking.carePreference}
+                        </Text>
+                      ) : null}
+                      {booking.stainNotes ? (
+                        <Text className="text-xs text-foreground">
+                          Stain Notes: {booking.stainNotes}
+                        </Text>
+                      ) : null}
+                      {booking.intakeApprovalStatus &&
+                      booking.intakeApprovalStatus !== 'not_required' ? (
+                        <Text className="text-xs font-semibold text-accent capitalize">
+                          Delta Approval: {booking.intakeApprovalStatus.replaceAll('_', ' ')}
+                          {booking.deltaAmount ? ` (₹${booking.deltaAmount})` : ''}
                         </Text>
                       ) : null}
                     </View>
@@ -848,7 +914,9 @@ export default function MerchantLaundryScreen() {
                         ) : null}
                       </View>
                       <Chip size="sm" variant="soft">
-                        <Chip.Label>{service.isAvailable === false ? 'Paused' : 'Active'}</Chip.Label>
+                        <Chip.Label>
+                          {service.isAvailable === false ? 'Paused' : 'Active'}
+                        </Chip.Label>
                       </Chip>
                     </Card>
                   );
@@ -961,6 +1029,36 @@ export default function MerchantLaundryScreen() {
                 ))}
               </View>
             ) : null}
+          </View>
+
+          <View className="gap-1.5">
+            <Text className="text-xs font-semibold text-muted">Care Preference</Text>
+            <View className="flex-row flex-wrap gap-1.5">
+              {CARE_PREFERENCE_OPTIONS.map((option) => {
+                const selected = intakeCarePreference === option.value;
+                return (
+                  <Chip
+                    key={option.value}
+                    size="sm"
+                    variant={selected ? 'primary' : 'secondary'}
+                    color={selected ? 'accent' : 'default'}
+                    onPress={() => setIntakeCarePreference(option.value)}
+                  >
+                    <Chip.Label>{option.label}</Chip.Label>
+                  </Chip>
+                );
+              })}
+            </View>
+          </View>
+
+          <View className="gap-1">
+            <Text className="text-xs font-semibold text-muted">Stain &amp; Damage Notes</Text>
+            <Input
+              value={intakeStainNotes}
+              onChangeText={setIntakeStainNotes}
+              placeholder="e.g. Collar ink stain, delicate embroidery"
+              accessibilityLabel="Stain and damage notes"
+            />
           </View>
 
           <View className="gap-1.5">

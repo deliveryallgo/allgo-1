@@ -12,10 +12,15 @@ import {
 import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import type { AuthenticatedIdentity } from '@org/types';
 import {
+  completeLaundryDriverLegSchema,
   createLaundryBookingSchema,
+  createLaundryClaimSchema,
   createLaundryServiceSchema,
   intakeLaundryBookingSchema,
   rateLaundryBookingSchema,
+  refundLaundryBookingSchema,
+  rescheduleLaundryBookingSchema,
+  respondLaundryIntakeSchema,
   updateLaundryBookingStatusSchema,
   updateLaundryServiceSchema,
 } from '@org/validation';
@@ -178,6 +183,81 @@ export class LaundryController {
     return this.laundryService.intakeBooking(identity, bookingId, body);
   }
 
+  @Post('bookings/:bookingId/intake-respond')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  respondToIntake(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Body(new ZodValidationPipe(respondLaundryIntakeSchema))
+    body: z.infer<typeof respondLaundryIntakeSchema>,
+  ) {
+    return this.laundryService.respondToIntake(identity, bookingId, body);
+  }
+
+  @Post('bookings/:bookingId/reschedule')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  rescheduleBooking(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Body(new ZodValidationPipe(rescheduleLaundryBookingSchema))
+    body: z.infer<typeof rescheduleLaundryBookingSchema>,
+  ) {
+    return this.laundryService.rescheduleBooking(identity, bookingId, body);
+  }
+
+  @Post('bookings/:bookingId/otp/:leg')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  regenerateHandoverOtp(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Param('leg') leg: 'pickup' | 'delivery',
+  ) {
+    return this.laundryService.regenerateHandoverOtp(identity, bookingId, leg);
+  }
+
+  @Get('bookings/:bookingId/invoice')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  getBookingInvoice(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+  ) {
+    return this.laundryService.getBookingInvoice(identity, bookingId);
+  }
+
+  @Post('bookings/:bookingId/refund')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  refundBooking(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Body(new ZodValidationPipe(refundLaundryBookingSchema))
+    body: z.infer<typeof refundLaundryBookingSchema>,
+  ) {
+    return this.laundryService.refundBooking(identity, bookingId, body);
+  }
+
+  @Post('bookings/:bookingId/claim')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  createClaim(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Body(new ZodValidationPipe(createLaundryClaimSchema))
+    body: z.infer<typeof createLaundryClaimSchema>,
+  ) {
+    return this.laundryService.createClaim(identity, bookingId, body);
+  }
+
   @Get('driver/available')
   @UseGuards(AuthGuard)
   @ApiBearerAuth()
@@ -206,8 +286,10 @@ export class LaundryController {
     @CurrentIdentity() identity: AuthenticatedIdentity,
     @Param('bookingId') bookingId: string,
     @Param('leg') leg: 'pickup' | 'delivery',
+    @Body(new ZodValidationPipe(completeLaundryDriverLegSchema))
+    body?: z.infer<typeof completeLaundryDriverLegSchema>,
   ) {
-    return this.laundryService.completeDriverLeg(identity, bookingId, leg);
+    return this.laundryService.completeDriverLeg(identity, bookingId, leg, body);
   }
 
   @Get('admin/bookings')

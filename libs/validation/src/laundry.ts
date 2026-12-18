@@ -15,6 +15,8 @@ export const LAUNDRY_BOOKING_STATUSES = [
 
 export const LAUNDRY_PROCESSING_STAGES = ['washing', 'ironing', 'ready'] as const;
 
+export const LAUNDRY_CARE_PREFERENCES = ['fold', 'hang', 'starch', 'delicate'] as const;
+
 export const createLaundryServiceSchema = z.object({
   storeId: z.string().uuid(),
   name: z.string().trim().min(2).max(120),
@@ -43,6 +45,10 @@ export const createLaundryBookingSchema = z.object({
   deliveryWindowEnd: z.string().datetime().optional(),
   pickupAddress: z.string().trim().min(5).max(500),
   instructions: z.string().trim().max(500).optional(),
+  stainNotes: z.string().trim().max(500).optional(),
+  carePreference: z.enum(LAUNDRY_CARE_PREFERENCES).optional(),
+  isExpress: z.boolean().optional(),
+  couponCode: z.string().trim().min(1).max(64).optional(),
   paymentMethod: z.enum(['cod', 'wallet', 'online']).default('cod'),
   items: z
     .array(
@@ -71,6 +77,8 @@ export const intakeLaundryBookingSchema = z
     garmentTagCode: z.string().trim().min(1).max(64).optional(),
     inspectionPhotoUrls: z.array(z.string().trim().min(1).max(2048)).max(20).optional(),
     processingStage: z.enum(LAUNDRY_PROCESSING_STAGES).optional(),
+    stainNotes: z.string().trim().max(500).optional(),
+    carePreference: z.enum(LAUNDRY_CARE_PREFERENCES).optional(),
   })
   .refine(
     (data) =>
@@ -78,6 +86,56 @@ export const intakeLaundryBookingSchema = z
       data.adjustedTotalAmount !== undefined ||
       data.garmentTagCode !== undefined ||
       data.inspectionPhotoUrls !== undefined ||
-      data.processingStage !== undefined,
+      data.processingStage !== undefined ||
+      data.stainNotes !== undefined ||
+      data.carePreference !== undefined,
     { message: 'At least one intake field must be provided' },
   );
+
+export const respondLaundryIntakeSchema = z.object({
+  decision: z.enum(['approve', 'reject']),
+  paymentMethod: z.enum(['wallet', 'online', 'cod']).optional(),
+});
+
+export const rescheduleLaundryBookingSchema = z
+  .object({
+    pickupDate: z.string().trim().min(4).max(32).optional(),
+    pickupSlot: z.string().trim().min(2).max(64).optional(),
+    pickupWindowStart: z.string().datetime().optional(),
+    pickupWindowEnd: z.string().datetime().optional(),
+    deliveryDate: z.string().trim().min(4).max(32).optional(),
+    deliverySlot: z.string().trim().min(2).max(64).optional(),
+    deliveryWindowStart: z.string().datetime().optional(),
+    deliveryWindowEnd: z.string().datetime().optional(),
+  })
+  .refine(
+    (data) =>
+      data.pickupDate !== undefined ||
+      data.pickupSlot !== undefined ||
+      data.deliveryDate !== undefined ||
+      data.deliverySlot !== undefined,
+    { message: 'At least one pickup or delivery slot field must be provided' },
+  );
+
+export const completeLaundryDriverLegSchema = z.object({
+  otp: z.string().trim().min(4).max(8).optional(),
+  otpCode: z.string().trim().min(4).max(8).optional(),
+  proofUrl: z.string().trim().min(1).max(2048).optional(),
+  proofPhotoUrl: z.string().trim().min(1).max(2048).optional(),
+  bagCount: z.number().int().min(1).max(100).optional(),
+  recipientName: z.string().trim().min(1).max(120).optional(),
+  notes: z.string().trim().max(500).optional(),
+});
+
+export const refundLaundryBookingSchema = z.object({
+  reason: z.string().trim().min(3).max(500).optional(),
+  amount: z.number().positive().max(1000000).optional(),
+  payoutMethod: z.enum(['wallet', 'original_source']).optional(),
+});
+
+export const createLaundryClaimSchema = z.object({
+  reasons: z.array(z.string().trim().min(1).max(120)).min(1).max(20),
+  itemIds: z.array(z.string().uuid()).max(50).optional(),
+  note: z.string().trim().max(1000).optional(),
+  photoUrls: z.array(z.string().trim().min(1).max(2048)).max(10).optional(),
+});

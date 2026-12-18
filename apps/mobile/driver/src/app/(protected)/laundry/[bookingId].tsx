@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
+  Alert,
   Linking,
   Platform,
   RefreshControl,
@@ -14,13 +14,16 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { Button, Card, Input, PressableFeedback } from 'heroui-native';
 import { Ionicons } from '@expo/vector-icons';
 import {
+  AppBadge,
   AppEmptyState,
   BrandHeader,
   NavigateButton,
+  ProofOfDeliveryForm,
   StatusBadge,
   mobileAppName,
   useLivePolling,
   useToast,
+  type ProofOfDeliveryValues,
 } from '@org/ui-mobile';
 import { mobileDriverApi, mobileDriverAuthClient } from '../../../lib/auth';
 import {
@@ -59,6 +62,11 @@ interface LaundryBookingDetail {
   deliveryWindowEnd?: string | null;
   pickupAddress: string;
   instructions?: string | null;
+  stainNotes?: string | null;
+  carePreference?: string | null;
+  isExpress?: boolean;
+  pickupOtpRequired?: boolean;
+  deliveryOtpRequired?: boolean;
   subtotalAmount: string;
   deliveryFee: string;
   totalAmount: string;
@@ -122,10 +130,8 @@ export default function DriverLaundryLegDetailScreen() {
 
   const [bagCountText, setBagCountText] = useState('1');
   const [bagConfirmed, setBagConfirmed] = useState(false);
-  const [proofPhotoUri, setProofPhotoUri] = useState<string | null>(null);
   const [proofPhotoUrl, setProofPhotoUrl] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
-  const [driverNotes, setDriverNotes] = useState('');
 
   const loadBooking = useCallback(async () => {
     if (!bookingId) {
@@ -224,7 +230,7 @@ export default function DriverLaundryLegDetailScreen() {
     });
   };
 
-  const pickProofPhoto = async (useCamera: boolean) => {
+  const uploadProofAsset = async (useCamera: boolean): Promise<string | null> => {
     const permission = useCamera
       ? await ImagePicker.requestCameraPermissionsAsync()
       : await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -237,7 +243,7 @@ export default function DriverLaundryLegDetailScreen() {
           : 'Allow photo library access to upload a proof photo.',
         tone: 'warning',
       });
-      return;
+      return null;
     }
 
     const result = useCamera
@@ -248,10 +254,9 @@ export default function DriverLaundryLegDetailScreen() {
           quality: 0.85,
         });
 
-    if (result.canceled || !result.assets?.[0]) return;
+    if (result.canceled || !result.assets?.[0]) return null;
 
     const asset = result.assets[0];
-    setProofPhotoUri(asset.uri);
     setUploadingPhoto(true);
 
     try {
@@ -281,18 +286,40 @@ export default function DriverLaundryLegDetailScreen() {
       }
 
       const data = (await response.json()) as { url?: string };
-      setProofPhotoUrl(data.url ?? asset.uri);
+      const uploadedUrl = data.url ?? asset.uri;
+      setProofPhotoUrl(uploadedUrl);
       showToast({ title: 'Laundry photo proof uploaded', tone: 'success' });
+      return uploadedUrl;
     } catch (err) {
       showToast({
         title: 'Photo upload failed',
         description: err instanceof Error ? err.message : 'Please retry uploading photo proof',
         tone: 'danger',
       });
+      return null;
     } finally {
       setUploadingPhoto(false);
     }
   };
+
+  const handlePickPhotoForForm = (): Promise<string | null> =>
+    new Promise((resolve) => {
+      Alert.alert('Upload Handover Photo', 'Choose photo source for garment handover proof', [
+        { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
+        {
+          text: 'Camera',
+          onPress: () => {
+            void uploadProofAsset(true).then(resolve);
+          },
+        },
+        {
+          text: 'Photo Library',
+          onPress: () => {
+            void uploadProofAsset(false).then(resolve);
+          },
+        },
+      ]);
+    });
 
   const handleAcceptLeg = async () => {
     if (!bookingId) return;
@@ -326,8 +353,8 @@ export default function DriverLaundryLegDetailScreen() {
     }
   };
 
-  const handleCompleteLeg = async () => {
-    if (!bookingId) return;
+  const handleCompleteLeg = async (values: ProofOfDeliveryValues) => {
+    if (!bookingId || !booking) return;
     const bagCount = Number.parseInt(bagCountText, 10);
     if (!Number.isFinite(bagCount) || bagCount < 1) {
       showToast({
@@ -345,10 +372,26 @@ export default function DriverLaundryLegDetailScreen() {
       });
       return;
     }
-    if (!proofPhotoUrl) {
+
+    const otpRequired =
+      resolvedLeg === 'pickup'
+        ? Boolean(booking.pickupOtpRequired)
+        : Boolean(booking.deliveryOtpRequired);
+    const trimmedOtp = values.otpCode.trim();
+    if (otpRequired && trimmedOtp.length < 4) {
+      showToast({
+        title: 'Handover OTP required',
+        description: 'Enter the 4-digit OTP shared by the customer.',
+        tone: 'warning',
+      });
+      return;
+    }
+
+    const finalProofUrl = values.photoUri ?? proofPhotoUrl;
+    if (!finalProofUrl) {
       showToast({
         title: 'Photo proof required',
-        description: 'Take or upload a photo of the laundry bags before completing.',
+        description: 'Capture or upload a handover photo before completing.',
         tone: 'warning',
       });
       return;
@@ -365,8 +408,12 @@ export default function DriverLaundryLegDetailScreen() {
         method: 'POST',
         body: {
           bagCount,
-          proofPhotoUrl,
-          notes: driverNotes.trim() || undefined,
+          recipientName: values.recipientName.trim(),
+          otp: trimmedOtp || undefined,
+          otpCode: trimmedOtp || undefined,
+          proofUrl: finalProofUrl,
+          proofPhotoUrl: finalProofUrl,
+          notes: values.notes.trim() || undefined,
         },
       });
 
@@ -382,7 +429,7 @@ export default function DriverLaundryLegDetailScreen() {
       } else {
         showToast({
           title: resolvedLeg === 'pickup' ? 'Pickup completed' : 'Return delivery completed',
-          description: `Verified ${bagCount} bag${bagCount > 1 ? 's' : ''} with photo proof.`,
+          description: `Verified ${bagCount} bag${bagCount > 1 ? 's' : ''} with handover proof.`,
           tone: 'success',
         });
         router.replace('/laundry' as never);
@@ -496,7 +543,10 @@ export default function DriverLaundryLegDetailScreen() {
           <Text className="text-base font-bold text-foreground">
             {resolvedLeg === 'pickup' ? 'Pickup: Customer → Hub' : 'Return: Hub → Customer'}
           </Text>
-          <StatusBadge kind="order" status={booking.status} />
+          <View className="flex-row items-center gap-1.5">
+            {booking.isExpress ? <AppBadge label="Express" tone="warning" /> : null}
+            <StatusBadge kind="order" status={booking.status} />
+          </View>
         </View>
 
         {storeMeta?.storeName ? (
@@ -523,12 +573,20 @@ export default function DriverLaundryLegDetailScreen() {
         {booking.actualWeightKg ? (
           <Text className="text-xs text-muted">Measured Weight: {booking.actualWeightKg} kg</Text>
         ) : null}
+        {booking.carePreference ? (
+          <Text className="text-xs text-muted capitalize">
+            Care Preference: {booking.carePreference}
+          </Text>
+        ) : null}
         <Text className="text-xs font-bold text-foreground">
           Order Value: ₹{Number(displayAmount).toFixed(2)} (
           {booking.paymentMethod?.toUpperCase() ?? 'COD'})
         </Text>
         {booking.instructions ? (
           <Text className="text-xs text-muted">Instructions: {booking.instructions}</Text>
+        ) : null}
+        {booking.stainNotes ? (
+          <Text className="text-xs text-muted">Stain Notes: {booking.stainNotes}</Text>
         ) : null}
       </Card>
 
@@ -573,12 +631,8 @@ export default function DriverLaundryLegDetailScreen() {
       ) : null}
 
       {canComplete && !queuedOffline ? (
-        <Card className="gap-4 rounded-3xl border-2 border-accent/40 bg-surface p-4">
-          <Text className="text-base font-bold text-foreground">
-            {resolvedLeg === 'pickup' ? 'Pickup Handover Verification' : 'Return Delivery Proof'}
-          </Text>
-
-          <View className="gap-2">
+        <View className="gap-3">
+          <Card className="gap-2 rounded-3xl border border-border bg-surface p-4">
             <Text className="text-xs font-semibold text-foreground">Bag Count Confirmation</Text>
             <View className="flex-row items-center gap-3">
               <Button
@@ -631,63 +685,15 @@ export default function DriverLaundryLegDetailScreen() {
                   : 'Confirm Bag Count'}
               </Text>
             </PressableFeedback>
-          </View>
+          </Card>
 
-          <View className="gap-2">
-            <Text className="text-xs font-semibold text-foreground">Photo Proof Upload</Text>
-            {proofPhotoUri ? (
-              <Image
-                source={{ uri: proofPhotoUri }}
-                className="h-44 w-full rounded-2xl bg-background"
-                resizeMode="cover"
-              />
-            ) : null}
-            <View className="flex-row gap-3">
-              <PressableFeedback
-                isDisabled={uploadingPhoto}
-                onPress={() => void pickProofPhoto(true)}
-                className="flex-1 items-center rounded-xl border border-accent bg-accent/10 px-3 py-2.5"
-              >
-                <Text className="text-xs font-semibold text-accent">
-                  {uploadingPhoto ? 'Uploading...' : proofPhotoUri ? 'Retake Photo' : 'Take Photo'}
-                </Text>
-              </PressableFeedback>
-              <PressableFeedback
-                isDisabled={uploadingPhoto}
-                onPress={() => void pickProofPhoto(false)}
-                className="flex-1 items-center rounded-xl border border-border bg-background px-3 py-2.5"
-              >
-                <Text className="text-xs font-semibold text-foreground">
-                  {proofPhotoUri ? 'Choose Another' : 'Choose from Library'}
-                </Text>
-              </PressableFeedback>
-            </View>
-          </View>
-
-          <View className="gap-1">
-            <Text className="text-xs font-medium text-muted">Handover Notes (Optional)</Text>
-            <Input
-              value={driverNotes}
-              onChangeText={setDriverNotes}
-              placeholder="e.g., Left at security desk or handed to customer"
-              className="min-h-11 rounded-xl border border-border bg-background px-3 text-sm text-foreground"
-            />
-          </View>
-
-          <Button
-            className="rounded-full"
-            isDisabled={submitting || uploadingPhoto}
-            onPress={() => void handleCompleteLeg()}
-          >
-            <Button.Label>
-              {submitting
-                ? 'Submitting...'
-                : resolvedLeg === 'pickup'
-                  ? 'Complete Pickup Leg'
-                  : 'Complete Return Delivery'}
-            </Button.Label>
-          </Button>
-        </Card>
+          <ProofOfDeliveryForm
+            mode={resolvedLeg}
+            onPickPhoto={handlePickPhotoForForm}
+            onSubmit={(values) => void handleCompleteLeg(values)}
+            isSubmitting={submitting || uploadingPhoto}
+          />
+        </View>
       ) : null}
     </ScrollView>
   );
