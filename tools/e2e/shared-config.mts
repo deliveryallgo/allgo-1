@@ -4,9 +4,18 @@ import { getReadyUrl, workspaceRoot } from '@nx/devkit';
 
 type WebAppName = 'web-admin' | 'web-customer' | 'web-driver' | 'web-merchant';
 
+const APP_PORTS: Record<WebAppName, number> = {
+  'web-admin': 3100,
+  'web-customer': 3101,
+  'web-merchant': 3102,
+  'web-driver': 3103,
+};
+
 export function createE2EConfig(projectRoot: string, appName: WebAppName) {
   const isCI = Boolean(process.env['CI']);
-  const webServerAddress = getReadyUrl(isCI ? 'http://localhost:3000' : 'http://127.0.0.1:3000');
+  const port = APP_PORTS[appName];
+  const host = isCI ? 'localhost' : '127.0.0.1';
+  const webServerAddress = getReadyUrl(`http://${host}:${port}`);
   const target = isCI ? 'start' : 'dev';
 
   return defineConfig({
@@ -20,11 +29,16 @@ export function createE2EConfig(projectRoot: string, appName: WebAppName) {
       url: webServerAddress,
       reuseExistingServer: true,
       cwd: workspaceRoot,
+      env: {
+        PORT: String(port),
+      },
     },
-    projects: [
-      { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
-      { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
-      { name: 'webkit', use: { ...devices['Desktop Safari'] } },
-    ],
+    projects: isCI
+      ? [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }]
+      : [
+          { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+          { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
+          { name: 'webkit', use: { ...devices['Desktop Safari'] } },
+        ],
   });
 }

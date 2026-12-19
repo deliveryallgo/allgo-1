@@ -14,6 +14,11 @@
         "options": {
           "command": "next dev --port 3100"
         }
+      },
+      "start": {
+        "options": {
+          "command": "next start --port 3100"
+        }
       }
     }
   },
