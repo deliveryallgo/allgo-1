@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
+  useCallback,
+  useEffect,
+  useState } from 'react';
+import {
   Alert,
   Linking,
   Platform,
-  RefreshControl,
   ScrollView,
   Text,
   View,
@@ -20,6 +21,8 @@ import {
   mobileAppName,
   useLivePolling,
   useToast,
+  AppLoader,
+  AppRefreshControl,
 } from '@org/ui-mobile';
 import { mobileDriverApi } from '../../../lib/auth';
 import { executeOrQueueMutation, useOfflineOutboxStatus } from '../../../lib/offline-outbox';
@@ -419,7 +422,7 @@ export default function DriverRidesScreen() {
   if (loading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
+        <AppLoader size="lg" />
       </View>
     );
   }
@@ -434,7 +437,7 @@ export default function DriverRidesScreen() {
       className="flex-1 bg-background"
       contentContainerClassName="gap-4 p-4 pb-10"
       refreshControl={
-        <RefreshControl
+        <AppRefreshControl
           refreshing={refreshing}
           onRefresh={async () => {
             setRefreshing(true);

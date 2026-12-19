@@ -1,8 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useState } from 'react';
+import {
+  Text,
+  View,
+} from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { Button, Input } from 'heroui-native';
-import { AppEmptyState, SkeletonCard } from '@org/ui-mobile';
+import { AppEmptyState, AppKeyboardScrollView, SkeletonCard, AppRefreshControl,
+} from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../../lib/auth';
 
 interface TicketMessage {
@@ -45,11 +52,11 @@ export default function MerchantSupportTicketScreen() {
   }, [load]);
 
   return (
-    <ScrollView
+    <AppKeyboardScrollView
       className="flex-1 bg-background"
       contentContainerClassName="gap-4 p-4 pb-8"
       refreshControl={
-        <RefreshControl
+        <AppRefreshControl
           refreshing={refreshing}
           onRefresh={() => {
             setRefreshing(true);
@@ -122,6 +129,6 @@ export default function MerchantSupportTicketScreen() {
           ) : null}
         </>
       ) : null}
-    </ScrollView>
+    </AppKeyboardScrollView>
   );
 }

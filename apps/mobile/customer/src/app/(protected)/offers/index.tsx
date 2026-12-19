@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Image, RefreshControl, ScrollView, Share, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useState } from 'react';
+import { Image,
+  ScrollView,
+  Share,
+  Text,
+  View,
+} from 'react-native';
 import { router } from 'expo-router';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import { Copy01Icon, Location01Icon, Store01Icon, Tag01Icon } from '@hugeicons/core-free-icons';
@@ -15,6 +23,7 @@ import {
   isValidGeoPoint,
   parseDecimalStringToPaise,
   useToast,
+  AppRefreshControl,
 } from '@org/ui-mobile';
 import { LocationPickerSheet } from '../../../components/location-picker-sheet';
 import { mobileCustomerApi } from '../../../lib/auth';
@@ -221,7 +230,7 @@ export default function OffersScreen() {
         className="flex-1"
         contentContainerClassName="gap-5 p-4 pb-24"
         refreshControl={
-          <RefreshControl
+          <AppRefreshControl
             refreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);

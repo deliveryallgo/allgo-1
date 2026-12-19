@@ -18,7 +18,7 @@ export default function SessionExpiredScreen() {
       brandName={mobileAppName}
       tagline={['Food, Groceries,', 'Home Chefs & Rides']}
     >
-      <Card className="rounded-3xl border border-border bg-surface p-6">
+      <Card className="rounded-3xl border border-border bg-surface p-6 shadow-none">
         <View className="gap-4">
           <View className="gap-1.5">
             <Text className="text-xl font-bold text-foreground">Session Expired</Text>

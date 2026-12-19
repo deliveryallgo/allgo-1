@@ -8,7 +8,7 @@ import { formatCurrency } from '@org/utils';
  */
 export function CartLineItem({ item, onUpdateQuantity, onRemove }: CartLineItemProps) {
   return (
-    <View className="flex-row items-center justify-between gap-3 rounded-3xl border border-border bg-surface p-3.5 shadow-sm">
+    <View className="flex-row items-center justify-between gap-3 rounded-3xl border border-border bg-surface p-3.5 shadow-none">
       <View className="flex-1 gap-0.5">
         <Text className="text-sm font-bold text-foreground" numberOfLines={1}>
           {item.name}

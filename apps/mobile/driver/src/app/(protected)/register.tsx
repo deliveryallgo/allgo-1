@@ -1,6 +1,15 @@
-import { Input, PressableFeedback } from 'heroui-native';
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Image, ScrollView, Text, View } from 'react-native';
+import {
+  Input,
+  PressableFeedback } from 'heroui-native';
+import { useCallback,
+  useEffect,
+  useState } from 'react';
+import {
+  Image,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { resolveIdentityRoute } from '@org/auth/client';
@@ -16,6 +25,7 @@ import {
   WizardShell,
   useToast,
   type VehicleFormValues,
+  AppLoader,
 } from '@org/ui-mobile';
 import { mobileDriverApi, mobileDriverAuthClient } from '../../lib/auth';
 import { useSession } from '../../store/session';
@@ -361,7 +371,7 @@ export default function DriverRegisterScreen() {
   if (isLoading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
+        <AppLoader size="lg" />
       </View>
     );
   }

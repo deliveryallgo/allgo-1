@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Linking, Platform, RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useState } from 'react';
+import {
+  Linking,
+  Platform,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { router } from 'expo-router';
 import { Button, PressableFeedback } from 'heroui-native';
 import {
@@ -11,6 +20,8 @@ import {
   NavigateButton,
   useLivePolling,
   useToast,
+  AppLoader,
+  AppRefreshControl,
 } from '@org/ui-mobile';
 import { mobileDriverApi } from '../../../../lib/auth';
 
@@ -123,7 +134,7 @@ export default function DriverMapScreen() {
   if (loading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
+        <AppLoader size="lg" />
       </View>
     );
   }
@@ -194,7 +205,7 @@ export default function DriverMapScreen() {
       className="flex-1 bg-background"
       contentContainerClassName="gap-4 p-4 pb-8"
       refreshControl={
-        <RefreshControl
+        <AppRefreshControl
           refreshing={refreshing}
           onRefresh={async () => {
             setRefreshing(true);

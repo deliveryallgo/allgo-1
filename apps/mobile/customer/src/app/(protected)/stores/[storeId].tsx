@@ -1,8 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef } from 'react';
 import {
   Alert,
   Image,
-  RefreshControl,
   ScrollView,
   Share,
   Text,
@@ -39,6 +44,7 @@ import {
   paiseToRupees,
   parseDecimalStringToPaise,
   useToast,
+  AppRefreshControl,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
 import { normalizeCartOrderType } from '../../../store/canonical-cart';
@@ -582,7 +588,7 @@ export default function StoreDetailScreen() {
     return (
       <View
         key={item.id}
-        className="flex-row items-center gap-3 rounded-3xl border border-border bg-surface p-3.5 shadow-sm"
+        className="flex-row items-center gap-3 rounded-3xl border border-border bg-surface p-3.5 shadow-none"
       >
         <PressableFeedback
           onPress={() => router.push(`/products/${item.id}`)}
@@ -851,7 +857,7 @@ export default function StoreDetailScreen() {
     return (
       <View
         key={item.id}
-        className="w-44 justify-between rounded-3xl border border-border bg-surface p-2.5 shadow-sm"
+        className="w-44 justify-between rounded-3xl border border-border bg-surface p-2.5 shadow-none"
       >
         <PressableFeedback
           onPress={() => router.push(`/products/${item.id}`)}
@@ -872,7 +878,7 @@ export default function StoreDetailScreen() {
               </View>
             )}
             {item.isVegetarian !== undefined && item.isVegetarian !== null ? (
-              <View className="absolute top-2 left-2 rounded bg-surface/95 p-0.5 shadow-sm">
+              <View className="absolute top-2 left-2 rounded bg-surface/95 p-0.5 shadow-none">
                 <View
                   className={`h-3.5 w-3.5 items-center justify-center rounded border ${
                     item.isVegetarian ? 'border-success' : 'border-danger'
@@ -1006,7 +1012,7 @@ export default function StoreDetailScreen() {
     return (
       <View
         key={item.id}
-        className="w-56 justify-between rounded-3xl border border-border bg-surface p-3 shadow-sm"
+        className="w-56 justify-between rounded-3xl border border-border bg-surface p-3 shadow-none"
       >
         <PressableFeedback
           onPress={() => router.push(`/products/${item.id}`)}
@@ -1176,7 +1182,7 @@ export default function StoreDetailScreen() {
         className="flex-1"
         contentContainerClassName="gap-4 pb-24"
         refreshControl={
-          <RefreshControl
+          <AppRefreshControl
             refreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);
@@ -1207,7 +1213,7 @@ export default function StoreDetailScreen() {
               onPress={() => router.back()}
               accessibilityRole="button"
               accessibilityLabel="Back"
-              className="h-10 w-10 items-center justify-center rounded-full bg-surface/90 shadow-sm"
+              className="h-10 w-10 items-center justify-center rounded-full bg-surface/90 shadow-none"
             >
               <HugeiconsIcon icon={ArrowLeft01Icon} size={20} color={foreground} />
             </PressableFeedback>
@@ -1218,7 +1224,7 @@ export default function StoreDetailScreen() {
                 isDisabled={favoriteBusy}
                 accessibilityRole="button"
                 accessibilityLabel={isFavoriteStore ? 'Remove favorite' : 'Add to favorites'}
-                className="h-10 w-10 items-center justify-center rounded-full bg-surface/90 shadow-sm"
+                className="h-10 w-10 items-center justify-center rounded-full bg-surface/90 shadow-none"
               >
                 <HugeiconsIcon
                   icon={FavouriteIcon}
@@ -1230,7 +1236,7 @@ export default function StoreDetailScreen() {
                 onPress={() => void handleShareStore()}
                 accessibilityRole="button"
                 accessibilityLabel="Share store"
-                className="h-10 w-10 items-center justify-center rounded-full bg-surface/90 shadow-sm"
+                className="h-10 w-10 items-center justify-center rounded-full bg-surface/90 shadow-none"
               >
                 <HugeiconsIcon icon={Share01Icon} size={20} color={foreground} />
               </PressableFeedback>
@@ -1244,7 +1250,7 @@ export default function StoreDetailScreen() {
             contentWrapperYRef.current = event.nativeEvent.layout.y;
           }}
         >
-          <View className="gap-1.5 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+          <View className="gap-1.5 rounded-3xl border border-border bg-surface p-4 shadow-none">
             <View className="flex-row items-center justify-between gap-2">
               <Text className="flex-1 text-xl font-extrabold text-foreground" numberOfLines={2}>
                 {data?.store.name}
@@ -1601,7 +1607,7 @@ export default function StoreDetailScreen() {
                   setSelectedSlot(slot);
                 }}
               />
-              <View className="gap-2 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+              <View className="gap-2 rounded-3xl border border-border bg-surface p-4 shadow-none">
                 <View className="flex-row items-center justify-between gap-2">
                   <Text className="text-sm font-semibold text-foreground">
                     If an item is unavailable

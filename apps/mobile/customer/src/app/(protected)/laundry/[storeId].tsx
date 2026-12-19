@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { Button, Card, Input } from 'heroui-native';
 import {
   AppEmptyState,
   BrandHeader,
+  DetailScreenSkeleton,
   PaymentGatewaySheet,
   SegmentedControl,
   useToast,
@@ -233,9 +234,9 @@ export default function CustomerLaundryBookingScreen() {
 
   if (loading) {
     return (
-      <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
-      </View>
+      <ScrollView className="flex-1 bg-background">
+        <DetailScreenSkeleton rows={3} />
+      </ScrollView>
     );
   }
 

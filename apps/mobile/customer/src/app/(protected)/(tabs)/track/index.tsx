@@ -1,10 +1,23 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  useMemo } from 'react';
+import {
+  ScrollView,
+  View,
+} from 'react-native';
 import { router } from 'expo-router';
-import { Button } from 'heroui-native';
+import { Card, PressableFeedback, Typography } from 'heroui-native';
 import type { OrderSummary, RideTripSummary } from '@org/types';
-import { AppEmptyState, OrderCard, RideHistoryItem, SkeletonCard } from '@org/ui-mobile';
-import { mobileCustomerApi } from '../../../../lib/auth';
+import {
+  AppEmptyState,
+  OrderCard,
+  OrderCardSkeleton,
+  RideHistoryItem,
+  ScreenErrorState,
+  AppRefreshControl,
+} from '@org/ui-mobile';
+import { useAsyncResource } from '../../../../hooks/use-async-resource';
+import { ordersApi } from '../../../../services/api/orders.api';
+import { parcelsApi, ridesApi } from '../../../../services/api/services.api';
 
 interface ParcelSummary {
   id: string;
@@ -32,74 +45,55 @@ const ACTIVE_STATUSES = new Set([
 ]);
 
 export default function CustomerTrackTab() {
-  const [orders, setOrders] = useState<OrderSummary[]>([]);
-  const [rides, setRides] = useState<RideTripSummary[]>([]);
-  const [parcels, setParcels] = useState<ParcelSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const loadActive = useCallback(async () => {
-    setError(null);
-    try {
+  const {
+    data,
+    loading,
+    refreshing,
+    error,
+    reload,
+    refresh,
+  } = useAsyncResource(
+    async () => {
       const [orderRows, rideRows, parcelRows] = await Promise.all([
-        mobileCustomerApi.request<OrderSummary[]>('/orders/mine?limit=50&offset=0'),
-        mobileCustomerApi.request<RideTripSummary[]>('/rides/mine'),
-        mobileCustomerApi.request<ParcelSummary[]>('/parcels/mine'),
+        ordersApi.listMine(50, 0),
+        ridesApi.listMine<RideTripSummary>(),
+        parcelsApi.listMine<ParcelSummary>(),
       ]);
-      setOrders(orderRows.filter((item) => ACTIVE_STATUSES.has(item.status)));
-      setRides(rideRows.filter((item) => ACTIVE_STATUSES.has(item.status)));
-      setParcels(parcelRows.filter((item) => ACTIVE_STATUSES.has(item.status)));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load active trips');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+      return {
+        orders: orderRows.filter((item) => ACTIVE_STATUSES.has(item.status)),
+        rides: rideRows.filter((item) => ACTIVE_STATUSES.has(item.status)),
+        parcels: parcelRows.filter((item) => ACTIVE_STATUSES.has(item.status)),
+      };
+    },
+    [],
+    { errorFallback: 'Unable to load active trips' },
+  );
 
-  useEffect(() => {
-    void loadActive();
-  }, [loadActive]);
+  const orders = data?.orders ?? [];
+  const rides = data?.rides ?? [];
+  const parcels = data?.parcels ?? [];
   const activeCount = useMemo(
     () => orders.length + rides.length + parcels.length,
-    [orders, rides, parcels],
+    [orders.length, rides.length, parcels.length],
   );
 
   return (
     <ScrollView
       className="flex-1 bg-background"
       contentContainerClassName="gap-4 p-4 pb-8"
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={() => {
-            setRefreshing(true);
-            void loadActive();
-          }}
-        />
-      }
+      refreshControl={<AppRefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
     >
-      <Text className="text-xl font-bold text-foreground">Track</Text>
+      <Typography className="text-xl font-bold tracking-tight text-foreground" accessibilityRole="header">
+        Track
+      </Typography>
       {loading ? (
-        <View className="gap-3">
-          <SkeletonCard />
-          <SkeletonCard />
-        </View>
+        <OrderCardSkeleton count={3} />
       ) : error ? (
-        <AppEmptyState
+        <ScreenErrorState
           title="Unable to load active trips"
-          description={error}
-          action={
-            <Button
-              onPress={() => {
-                setLoading(true);
-                void loadActive();
-              }}
-            >
-              <Button.Label>Retry</Button.Label>
-            </Button>
-          }
+          message={error}
+          retryLabel="Retry"
+          onRetry={() => void reload()}
         />
       ) : activeCount === 0 ? (
         <AppEmptyState
@@ -108,7 +102,7 @@ export default function CustomerTrackTab() {
         />
       ) : (
         <View className="gap-3">
-          {orders.map((order) => (
+          {orders.map((order: OrderSummary) => (
             <OrderCard
               key={order.id}
               order={order}
@@ -116,19 +110,31 @@ export default function CustomerTrackTab() {
             />
           ))}
           {rides.map((ride) => (
-            <RideHistoryItem key={ride.id} trip={ride} onPress={() => router.push(`/rides/${ride.id}` as never)} />
+            <RideHistoryItem
+              key={ride.id}
+              trip={ride}
+              onPress={() => router.push(`/rides/${ride.id}` as never)}
+            />
           ))}
           {parcels.map((parcel) => (
-            <Button
+            <PressableFeedback
               key={parcel.id}
-              variant="secondary"
-              className="min-h-12 justify-start rounded-2xl"
               onPress={() => router.push(`/parcel/${parcel.id}` as never)}
+              accessibilityRole="button"
+              accessibilityLabel={`Track parcel ${parcel.orderNumber ?? parcel.id.slice(0, 8)}`}
             >
-              <Button.Label>
-                {parcel.orderNumber ?? parcel.id} · {parcel.status}
-              </Button.Label>
-            </Button>
+              <Card
+                variant="secondary"
+                className="gap-1 rounded-3xl border border-border p-4"
+              >
+                <Typography className="text-sm font-bold text-foreground">
+                  {parcel.orderNumber ? `Parcel ${parcel.orderNumber}` : `Parcel ${parcel.id.slice(0, 8)}`}
+                </Typography>
+                <Typography className="text-xs capitalize text-muted">
+                  {parcel.status.replace(/_/g, ' ')}
+                </Typography>
+              </Card>
+            </PressableFeedback>
           ))}
         </View>
       )}

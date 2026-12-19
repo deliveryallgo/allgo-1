@@ -113,6 +113,8 @@ export async function resolveAuthenticatedIdentity(
       (authUser as { phoneNumberVerified?: boolean | null }).phoneNumberVerified,
     ),
     role: (authUser as { role?: string | null }).role ?? null,
+    avatarUrl:
+      customer?.avatarUrl ?? (authUser as { image?: string | null }).image ?? null,
     banned: Boolean((authUser as { banned?: boolean | null }).banned),
     appAccess: appAccessRows.map((a) => ({
       appId: a.appId as AppId,
@@ -132,6 +134,7 @@ export async function resolveAuthenticatedIdentity(
           id: customer.id,
           displayName: customer.displayName,
           contactEmail: customer.contactEmail,
+          avatarUrl: customer.avatarUrl,
           defaultLatitude: customer.defaultLatitude,
           defaultLongitude: customer.defaultLongitude,
           status: customer.status as AccountStatus,

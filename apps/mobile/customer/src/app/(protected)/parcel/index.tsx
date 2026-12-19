@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState } from 'react';
+import { Alert,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { router } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react-native';
@@ -35,6 +44,7 @@ import {
   QuantityStepper,
   ScheduleSlotPicker,
   SegmentedControl,
+  SkeletonCard,
   SwitchRow,
   detectCurrentLocation,
   mobileAppName,
@@ -43,6 +53,7 @@ import {
   type MobilePaymentCheckoutPayload,
   type MobilePaymentGatewayProvider,
   type MobilePaymentGatewayStatus,
+  AppRefreshControl,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
 import { searchCustomerAddresses, type CustomerGeocodedLocation } from '../../../lib/geocoder';
@@ -739,9 +750,11 @@ export default function CustomerParcelScreen() {
 
   if (loading) {
     return (
-      <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
-      </View>
+      <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4">
+        <SkeletonCard lines={3} />
+        <SkeletonCard lines={4} />
+        <SkeletonCard lines={2} />
+      </ScrollView>
     );
   }
 
@@ -751,7 +764,7 @@ export default function CustomerParcelScreen() {
       keyboardShouldPersistTaps="handled"
       contentContainerClassName="gap-4 p-4 pb-10"
       refreshControl={
-        <RefreshControl
+        <AppRefreshControl
           refreshing={refreshing}
           onRefresh={async () => {
             setRefreshing(true);
@@ -763,7 +776,7 @@ export default function CustomerParcelScreen() {
     >
       <BrandHeader subtitle="PORTER PRO • EXPRESS PARCEL & MOVERS" />
 
-      <Card className="rounded-3xl border border-border bg-surface p-4 shadow-sm">
+      <Card className="rounded-3xl border border-border bg-surface p-4 shadow-none">
         <View className="gap-4">
           <View className="flex-row items-center justify-between gap-2">
             <View className="flex-1">
@@ -1378,7 +1391,7 @@ export default function CustomerParcelScreen() {
           {parcels.map((parcel) => (
             <View
               key={parcel.id}
-              className="gap-2.5 rounded-3xl border border-border bg-surface p-4 shadow-sm"
+              className="gap-2.5 rounded-3xl border border-border bg-surface p-4 shadow-none"
             >
               <PressableFeedback
                 onPress={() => router.push(`/parcel/${parcel.id}`)}

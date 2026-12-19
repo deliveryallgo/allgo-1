@@ -1,60 +1,58 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Image, RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useState } from 'react';
+import {
+  ScrollView,
+} from 'react-native';
 import { router } from 'expo-router';
-import { Button, PressableFeedback } from 'heroui-native';
 import {
   AppEmptyState,
+  PromoBannerCard,
+  ScreenErrorState,
   ServiceCategoryGrid,
-  SkeletonCard,
+  ServiceGridSkeleton,
   type ServiceCategoryItem,
   useToast,
+  AppRefreshControl,
 } from '@org/ui-mobile';
-import { mobileCustomerApi } from '../../../lib/auth';
-
-interface ApiServiceCategory {
-  id: string;
-  slug: string;
-  name: string;
-  iconUrl?: string | null;
-  serviceType: string;
-  status: 'active' | 'coming_soon' | 'disabled';
-}
-
-interface ApiBanner {
-  id: string;
-  title: string;
-  subtitle?: string | null;
-  imageUrl: string;
-  deepLink?: string | null;
-}
+import { getApiErrorMessage } from '../../../config/api';
+import { useBannersByPlacement, useCatalogStore } from '../../../store/catalog.store';
 
 export default function AllServicesScreen() {
   const { showToast } = useToast();
-  const [services, setServices] = useState<ApiServiceCategory[]>([]);
-  const [banners, setBanners] = useState<ApiBanner[]>([]);
-  const [loading, setLoading] = useState(true);
+  const services = useCatalogStore((s) => s.services);
+  const banners = useBannersByPlacement('all_services_promo');
+  const servicesLoading = useCatalogStore((s) => s.servicesLoading);
+  const servicesError = useCatalogStore((s) => s.servicesError);
+  const fetchServices = useCatalogStore((s) => s.fetchServices);
+  const fetchBanners = useCatalogStore((s) => s.fetchBanners);
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
-    setError(null);
-    try {
-      const [servicesRes, bannersRes] = await Promise.all([
-        mobileCustomerApi.request<{ items: ApiServiceCategory[] }>('/services'),
-        mobileCustomerApi.request<{ items: ApiBanner[] }>('/banners?placement=all_services_promo'),
-      ]);
-      setServices(servicesRes.items ?? []);
-      setBanners(bannersRes.items ?? []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load services');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+  const loadData = useCallback(
+    async (force = false) => {
+      try {
+        await Promise.all([
+          fetchServices({ force }),
+          fetchBanners('all_services_promo', { force }),
+        ]);
+      } catch (err) {
+        if (force) {
+          showToast({
+            title: 'Could not refresh services',
+            description: getApiErrorMessage(err),
+            tone: 'danger',
+          });
+        }
+      } finally {
+        setRefreshing(false);
+      }
+    },
+    [fetchBanners, fetchServices, showToast],
+  );
 
   useEffect(() => {
-    void loadData();
+    void loadData(false);
   }, [loadData]);
 
   const gridItems: ServiceCategoryItem[] = services.map((svc) => ({
@@ -70,60 +68,53 @@ export default function AllServicesScreen() {
         return;
       }
       if (svc.serviceType === 'mobility') router.push('/rides');
-      else if (svc.serviceType === 'parcel' || svc.serviceType === 'documents')
+      else if (svc.serviceType === 'parcel' || svc.serviceType === 'documents') {
         router.push('/parcel');
-      else router.push(`/stores?service=${encodeURIComponent(svc.serviceType)}` as never);
+      } else {
+        router.push(`/stores?service=${encodeURIComponent(svc.serviceType)}` as never);
+      }
     },
   }));
+
+  const showInitialSkeleton = servicesLoading && services.length === 0;
 
   return (
     <ScrollView
       className="flex-1 bg-background"
-      contentContainerClassName="gap-4 p-4"
+      contentContainerClassName="gap-4 p-4 pb-8"
       refreshControl={
-        <RefreshControl
+        <AppRefreshControl
           refreshing={refreshing}
           onRefresh={() => {
             setRefreshing(true);
-            void loadData();
+            void loadData(true);
           }}
         />
       }
     >
-      <Text className="text-xl font-bold text-foreground">All Services</Text>
-
-      {loading ? (
-        <View className="gap-3">
-          <SkeletonCard />
-          <SkeletonCard />
-        </View>
-      ) : error ? (
-        <View className="items-center gap-3 rounded-3xl border border-border bg-surface p-6">
-          <Text className="text-center text-sm text-danger">{error}</Text>
-          <Button size="sm" onPress={() => void loadData()}>
-            Retry
-          </Button>
-        </View>
+      {showInitialSkeleton ? (
+        <ServiceGridSkeleton count={8} framed={false} />
+      ) : servicesError && services.length === 0 ? (
+        <ScreenErrorState
+          title="Unable to load services"
+          message={servicesError}
+          retryLabel="Retry"
+          onRetry={() => void loadData(true)}
+        />
       ) : gridItems.length === 0 ? (
         <AppEmptyState title="No services available" description="Check back soon." />
       ) : (
-        <ServiceCategoryGrid items={gridItems} />
+        <ServiceCategoryGrid items={gridItems} framed={false} />
       )}
 
       {banners.map((banner) => (
-        <PressableFeedback
+        <PromoBannerCard
           key={banner.id}
-          onPress={() => {
-            if (banner.deepLink) router.push(banner.deepLink as never);
-          }}
-          className="overflow-hidden rounded-3xl border border-border bg-surface"
-        >
-          <Image source={{ uri: banner.imageUrl }} className="h-36 w-full" resizeMode="cover" />
-          <View className="p-3">
-            <Text className="text-sm font-bold text-foreground">{banner.title}</Text>
-            {banner.subtitle ? <Text className="text-xs text-muted">{banner.subtitle}</Text> : null}
-          </View>
-        </PressableFeedback>
+          title={banner.title}
+          subtitle={banner.subtitle}
+          imageUrl={banner.imageUrl}
+          onPress={banner.deepLink ? () => router.push(banner.deepLink as never) : undefined}
+        />
       ))}
     </ScrollView>
   );

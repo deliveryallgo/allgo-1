@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useState } from 'react';
+import { Alert,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { Button, Card, Chip, Input, Spinner, Typography } from 'heroui-native';
 import { ORDER_STATUSES, type OrderStatus } from '@org/constants';
@@ -14,6 +21,7 @@ import {
   useLivePolling,
   useToast,
   type OrderItemRow,
+  AppRefreshControl,
 } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../lib/auth';
 
@@ -191,7 +199,7 @@ export default function MerchantOrderDetailScreen() {
         className="flex-1 bg-background"
         contentContainerClassName="gap-4 p-4 pb-8"
         refreshControl={
-          <RefreshControl
+          <AppRefreshControl
             refreshing={refreshing}
             onRefresh={async () => {
               setRefreshing(true);

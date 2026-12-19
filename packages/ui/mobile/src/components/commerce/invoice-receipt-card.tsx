@@ -12,7 +12,7 @@ export interface InvoiceReceiptCardProps {
 /** GST-aware invoice/receipt card shared by Food, Grocery, Rides, Laundry and Parcel. */
 export function InvoiceReceiptCard({ data, onDownload, onShare }: InvoiceReceiptCardProps) {
   return (
-    <View className="gap-3 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+    <View className="gap-3 rounded-3xl border border-border bg-surface p-4 shadow-none">
       <View className="gap-0.5">
         <Text className="text-xs font-bold tracking-wider text-muted uppercase">Tax Invoice</Text>
         <Text className="text-base font-bold text-foreground">{data.sellerName}</Text>

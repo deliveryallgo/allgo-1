@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshControl, ScrollView, Text, View } from 'react-native';
+import { View } from 'react-native';
 import { router } from 'expo-router';
-import { Button } from 'heroui-native';
+import { Button, Typography } from 'heroui-native';
 import type { OrderSummary, RideTripSummary } from '@org/types';
 import {
   AppEmptyState,
+  AppFlashList,
   OrderCard,
+  OrderCardSkeleton,
   RideHistoryItem,
+  ScreenErrorState,
   SegmentedControl,
-  SkeletonCard,
 } from '@org/ui-mobile';
-import { mobileCustomerApi } from '../../../../lib/auth';
+import { getApiErrorMessage } from '../../../../config/api';
+import { ordersApi } from '../../../../services/api/orders.api';
+import { parcelsApi, ridesApi } from '../../../../services/api/services.api';
 
 const PAGE_SIZE = 20;
 const FILTERS = [
@@ -62,15 +66,9 @@ export default function CustomerOrdersTab() {
     setError(null);
     try {
       const [page, rideRows, parcelRows] = await Promise.all([
-        mobileCustomerApi.request<OrderSummary[]>(
-          `/orders/mine?limit=${PAGE_SIZE}&offset=${nextOffset}`,
-        ),
-        append
-          ? Promise.resolve(ridesRef.current)
-          : mobileCustomerApi.request<RideTripSummary[]>('/rides/mine'),
-        append
-          ? Promise.resolve(parcelsRef.current)
-          : mobileCustomerApi.request<ParcelSummary[]>('/parcels/mine'),
+        ordersApi.listMine(PAGE_SIZE, nextOffset),
+        append ? Promise.resolve(ridesRef.current) : ridesApi.listMine<RideTripSummary>(),
+        append ? Promise.resolve(parcelsRef.current) : parcelsApi.listMine<ParcelSummary>(),
       ]);
       setOrders((current) => (append ? [...current, ...page] : page));
       if (!append) {
@@ -82,7 +80,7 @@ export default function CustomerOrdersTab() {
       setOffset(nextOffset + page.length);
       setHasMore(page.length === PAGE_SIZE);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load orders');
+      setError(getApiErrorMessage(err, 'Unable to load orders'));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -115,97 +113,87 @@ export default function CustomerOrdersTab() {
       .sort((a, b) => Date.parse(b.item.createdAt) - Date.parse(a.item.createdAt));
   }, [filter, orders, rides, parcels]);
 
-  return (
-    <ScrollView
-      className="flex-1 bg-background"
-      contentContainerClassName="gap-4 p-4 pb-8"
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={() => {
-            setRefreshing(true);
-            void loadOrders();
-          }}
-        />
-      }
-    >
-      <Text className="text-xl font-bold text-foreground">My Orders</Text>
-      <SegmentedControl value={filter} onChange={setFilter} options={FILTERS} />
+  const handleLoadMore = useCallback(() => {
+    if (!hasMore || loadingMore || loading) return;
+    setLoadingMore(true);
+    void loadOrders(offset, true);
+  }, [hasMore, loading, loadingMore, loadOrders, offset]);
 
-      {loading ? (
-        <View className="gap-3">
-          <SkeletonCard />
-          <SkeletonCard />
-          <SkeletonCard />
-        </View>
-      ) : error ? (
-        <AppEmptyState
-          title="Unable to load orders"
-          description={error}
-          action={
+  const header = (
+    <View className="mb-4 gap-4">
+      <Typography className="text-xl font-bold tracking-tight text-foreground" accessibilityRole="header">
+        My Orders
+      </Typography>
+      <SegmentedControl value={filter} onChange={setFilter} options={FILTERS} variant="secondary" />
+    </View>
+  );
+
+  return (
+    <View className="flex-1 bg-background">
+      <AppFlashList<HistoryItem>
+        data={loading || error ? [] : history}
+        keyExtractor={(entry) => `${entry.kind}-${entry.item.id}`}
+        contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
+        refreshing={refreshing}
+        onRefresh={() => {
+          setRefreshing(true);
+          void loadOrders();
+        }}
+        footerLoading={loadingMore}
+        onEndReached={handleLoadMore}
+        onEndReachedThreshold={0.4}
+        ListHeaderComponent={header}
+        ItemSeparatorComponent={() => <View className="h-3" />}
+        renderItem={({ item: entry }) => {
+          if (entry.kind === 'order') {
+            return (
+              <OrderCard
+                order={entry.item}
+                onSelect={(id) => router.push(`/orders/${id}`)}
+              />
+            );
+          }
+          if (entry.kind === 'ride') {
+            return (
+              <RideHistoryItem
+                trip={entry.item}
+                onPress={() => router.push(`/rides/${entry.item.id}` as never)}
+              />
+            );
+          }
+          return (
             <Button
-              onPress={() => {
+              variant="secondary"
+              className="min-h-12 justify-start rounded-2xl"
+              onPress={() => router.push(`/parcel/${entry.item.id}` as never)}
+            >
+              <Button.Label>
+                {entry.item.orderNumber ?? entry.item.id} · {entry.item.status}
+              </Button.Label>
+            </Button>
+          );
+        }}
+        ListEmptyComponent={
+          loading ? (
+            <OrderCardSkeleton count={3} />
+          ) : error ? (
+            <ScreenErrorState
+              title="Unable to load orders"
+              message={error}
+              retryLabel="Retry"
+              onRetry={() => {
                 setLoading(true);
                 void loadOrders();
               }}
-            >
-              <Button.Label>Retry</Button.Label>
-            </Button>
-          }
-        />
-      ) : history.length === 0 ? (
-        <AppEmptyState
-          title={filter === 'all' ? 'No orders yet' : `No ${filter} orders`}
-          description="Your order history will appear here when available."
-        />
-      ) : (
-        <View className="gap-3">
-          {history.map((entry) => {
-            if (entry.kind === 'order') {
-              return (
-                <OrderCard
-                  key={`order-${entry.item.id}`}
-                  order={entry.item}
-                  onSelect={(id) => router.push(`/orders/${id}`)}
-                />
-              );
-            }
-            if (entry.kind === 'ride') {
-              return (
-                <RideHistoryItem
-                  key={`ride-${entry.item.id}`}
-                  trip={entry.item}
-                  onPress={() => router.push(`/rides/${entry.item.id}` as never)}
-                />
-              );
-            }
-            return (
-              <Button
-                key={`parcel-${entry.item.id}`}
-                variant="secondary"
-                className="min-h-12 justify-start rounded-2xl"
-                onPress={() => router.push(`/parcel/${entry.item.id}` as never)}
-              >
-                <Button.Label>
-                  {entry.item.orderNumber ?? entry.item.id} · {entry.item.status}
-                </Button.Label>
-              </Button>
-            );
-          })}
-          {hasMore ? (
-            <Button
-              variant="secondary"
-              isDisabled={loadingMore}
-              onPress={() => {
-                setLoadingMore(true);
-                void loadOrders(offset, true);
-              }}
-            >
-              <Button.Label>{loadingMore ? 'Loading…' : 'Load more'}</Button.Label>
-            </Button>
-          ) : null}
-        </View>
-      )}
-    </ScrollView>
+            />
+          ) : (
+            <AppEmptyState
+              title={filter === 'all' ? 'No orders yet' : `No ${filter} orders`}
+              description="Your order history will appear here when available."
+            />
+          )
+        }
+      />
+    </View>
   );
 }

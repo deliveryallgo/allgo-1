@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
+  useCallback,
+  useEffect,
+  useState } from 'react';
+import {
   Image,
   Linking,
   Platform,
-  RefreshControl,
   ScrollView,
   Text,
   View,
@@ -22,6 +23,8 @@ import {
   mobileAppName,
   useLivePolling,
   useToast,
+  AppLoader,
+  AppRefreshControl,
 } from '@org/ui-mobile';
 import { mobileDriverApi, mobileDriverAuthClient } from '../../../lib/auth';
 import { executeOrQueueMutation, useOfflineOutboxStatus } from '../../../lib/offline-outbox';
@@ -242,7 +245,7 @@ export default function DeliveryDetailScreen() {
   if (loadState === 'loading') {
     return (
       <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
+        <AppLoader size="lg" />
       </View>
     );
   }
@@ -330,7 +333,7 @@ export default function DeliveryDetailScreen() {
       className="flex-1 bg-background"
       contentContainerClassName="gap-5 p-4 pb-8"
       refreshControl={
-        <RefreshControl
+        <AppRefreshControl
           refreshing={refreshing}
           onRefresh={async () => {
             setRefreshing(true);

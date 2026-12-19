@@ -20,7 +20,7 @@ export function StockAdjuster({
   const [reason, setReason] = useState('Restock');
 
   return (
-    <View className="gap-3.5 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+    <View className="gap-3.5 rounded-3xl border border-border bg-surface p-4 shadow-none">
       <View className="flex-row items-center justify-between gap-2">
         <Text className="flex-1 text-sm font-bold text-foreground" numberOfLines={1}>
           {itemName}

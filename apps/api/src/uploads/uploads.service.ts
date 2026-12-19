@@ -7,7 +7,7 @@ import {
   NotFoundException,
   type OnModuleDestroy,
 } from '@nestjs/common';
-import { deliveryJobs, eq, getDb } from '@org/database';
+import { customerProfiles, deliveryJobs, eq, getDb, user } from '@org/database';
 import { assertPartnerOwnership } from '@org/permissions';
 import type { AuthenticatedIdentity } from '@org/types';
 import { randomUUID } from 'node:crypto';
@@ -65,10 +65,26 @@ export class UploadsService implements OnModuleDestroy {
     file: UploadedAvatarImage | undefined,
     originUrl: string | undefined,
   ) {
-    return this.uploadImageObject(identity, file, originUrl, {
+    const uploaded = await this.uploadImageObject(identity, file, originUrl, {
       folder: 'avatars',
       mediaPrefix: '/api/media/avatars',
     });
+
+    const relativeUrl = `/api/media/${uploaded.key}`;
+    const db = getDb();
+    await db
+      .update(user)
+      .set({ image: relativeUrl })
+      .where(eq(user.id, identity.userId));
+
+    if (identity.customerProfile) {
+      await db
+        .update(customerProfiles)
+        .set({ avatarUrl: relativeUrl })
+        .where(eq(customerProfiles.userId, identity.userId));
+    }
+
+    return { ...uploaded, url: relativeUrl };
   }
 
   async uploadDeliveryProof(

@@ -1,10 +1,19 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useState } from 'react';
+import {
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { router } from 'expo-router';
 import { Button, Card } from 'heroui-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { DeliveryJobSummary } from '@org/types';
-import { AppEmptyState, DeliveryJobCard, SearchBar, SegmentedControl, useLivePolling, useToast } from '@org/ui-mobile';
+import { AppEmptyState, DeliveryJobCard, SearchBar, SegmentedControl, useLivePolling, useToast ,  AppLoader,
+  AppRefreshControl,
+} from '@org/ui-mobile';
 import { mobileDriverApi } from '../../../../lib/auth';
 import { useDriverEvents } from '../../../../hooks/use-driver-events';
 import { useSession } from '../../../../store/session';
@@ -75,7 +84,7 @@ export default function DriverDeliveriesScreen() {
   if (loadState === 'loading') {
     return (
       <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
+        <AppLoader size="lg" />
       </View>
     );
   }
@@ -115,7 +124,7 @@ export default function DriverDeliveriesScreen() {
       className="flex-1 bg-background"
       contentContainerClassName="gap-4 p-4 pb-8"
       refreshControl={
-        <RefreshControl
+        <AppRefreshControl
           refreshing={refreshing}
           onRefresh={async () => {
             setRefreshing(true);

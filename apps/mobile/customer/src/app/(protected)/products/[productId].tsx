@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Image, ScrollView, Text, View } from 'react-native';
+import { Alert, Image, ScrollView, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import {
@@ -16,6 +16,7 @@ import {
   AppEmptyState,
   BrandHeader,
   CartFloatingBar,
+  DetailScreenSkeleton,
   formatPaiseAsInr,
   parseDecimalStringToPaise,
   useToast,
@@ -125,9 +126,9 @@ export default function ProductDetailsScreen() {
 
   if (loading) {
     return (
-      <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
-      </View>
+      <ScrollView className="flex-1 bg-background">
+        <DetailScreenSkeleton rows={3} />
+      </ScrollView>
     );
   }
 
@@ -284,7 +285,7 @@ export default function ProductDetailsScreen() {
       <ScrollView className="flex-1" contentContainerClassName="gap-4 p-4 pb-24">
         <BrandHeader subtitle={isCombo ? 'COMBO PACK DETAILS' : 'PRODUCT DETAILS'} />
 
-        <View className="overflow-hidden rounded-3xl border border-border bg-surface shadow-sm">
+        <View className="overflow-hidden rounded-3xl border border-border bg-surface shadow-none">
           {heroImage ? (
             <Image source={{ uri: heroImage }} className="h-56 w-full" resizeMode="cover" />
           ) : (
@@ -437,7 +438,7 @@ export default function ProductDetailsScreen() {
         </View>
 
         {item.brandName || activeUnitLabel || item.shelfLifeDays || item.countryOfOrigin ? (
-          <View className="gap-2.5 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+          <View className="gap-2.5 rounded-3xl border border-border bg-surface p-4 shadow-none">
             <Text className="text-sm font-extrabold text-foreground">Product Information</Text>
             <View className="gap-1.5">
               {item.brandName ? (
@@ -473,7 +474,7 @@ export default function ProductDetailsScreen() {
         ) : null}
 
         {isCombo && comboItems.length > 0 ? (
-          <View className="gap-3 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+          <View className="gap-3 rounded-3xl border border-border bg-surface p-4 shadow-none">
             <View className="flex-row items-center justify-between gap-2">
               <View className="flex-row items-center gap-2">
                 <View className="h-8 w-8 items-center justify-center rounded-xl bg-accent/15">
@@ -523,7 +524,7 @@ export default function ProductDetailsScreen() {
         ) : null}
 
         {variants.length > 0 ? (
-          <View className="gap-2.5 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+          <View className="gap-2.5 rounded-3xl border border-border bg-surface p-4 shadow-none">
             <Text className="text-sm font-bold text-foreground">Select Option</Text>
             <View className="gap-2">
               {variants.map((variant) => {
@@ -563,7 +564,7 @@ export default function ProductDetailsScreen() {
           </View>
         ) : null}
 
-        <View className="gap-2 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+        <View className="gap-2 rounded-3xl border border-border bg-surface p-4 shadow-none">
           <Text className="text-sm font-bold text-foreground">Special Instructions</Text>
           <Input
             value={notes}
@@ -577,7 +578,7 @@ export default function ProductDetailsScreen() {
         </View>
 
         {(storeCart?.items.length ?? 0) > 0 ? (
-          <View className="gap-2 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+          <View className="gap-2 rounded-3xl border border-border bg-surface p-4 shadow-none">
             <View className="flex-row items-center justify-between">
               <Text className="text-sm font-bold text-foreground">
                 Cart Subtotal ({storeCart?.itemCount ?? 0} items)

@@ -13,7 +13,7 @@ export interface MobilePriceSummaryProps extends PriceSummaryProps {
 
 export function PriceSummary({ summary, lines, currency, rows }: MobilePriceSummaryProps) {
   return (
-    <View className="gap-2.5 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+    <View className="gap-2.5 rounded-3xl border border-border bg-surface p-4 shadow-none">
       <Text className="text-xs font-bold tracking-wider text-muted uppercase">Bill Summary</Text>
       {lines?.length ? (
         lines.map((line, index) => (

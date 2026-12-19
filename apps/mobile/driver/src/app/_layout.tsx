@@ -1,26 +1,15 @@
 import '../../global.css';
 import { useEffect } from 'react';
-import { ActivityIndicator, Text, View } from 'react-native';
 import { router, SplashScreen, Stack } from 'expo-router';
-import { Button } from 'heroui-native';
-import { MobileProviders, mobileAppName, useMobileStackScreenOptions } from '@org/ui-mobile';
+import * as SystemUI from 'expo-system-ui';
+import { BootErrorScreen, MobileProviders, useMobileStackScreenOptions } from '@org/ui-mobile';
 import { startOutboxSync } from '../lib/offline-outbox';
 import { SessionProvider, useSession } from '../store/session';
 import SessionExpiredScreen from './(auth)/session-expired';
 
+// Keep the native splash visible until the session is resolved,
+// so users never see a spinner or a flash of the wrong screen.
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
-
-function SplashScreenController() {
-  const { isLoading } = useSession();
-
-  useEffect(() => {
-    if (!isLoading) {
-      void SplashScreen.hideAsync().catch(() => undefined);
-    }
-  }, [isLoading]);
-
-  return null;
-}
 
 function DriverNavigator() {
   const stackScreenOptions = useMobileStackScreenOptions();
@@ -34,44 +23,36 @@ function DriverNavigator() {
     clearCrashRecoveryRoute,
   } = useSession();
 
+  const isReady = !isLoading;
+
   useEffect(() => {
-    if (!isLoading && identity && crashRecoveryRoute) {
+    if (isReady) {
+      void SplashScreen.hideAsync().catch(() => undefined);
+    }
+  }, [isReady]);
+
+  useEffect(() => {
+    if (isReady && identity && crashRecoveryRoute) {
       const target = crashRecoveryRoute;
       clearCrashRecoveryRoute();
       router.push(target as never);
     }
-  }, [clearCrashRecoveryRoute, crashRecoveryRoute, identity, isLoading]);
+  }, [clearCrashRecoveryRoute, crashRecoveryRoute, identity, isReady]);
 
   useEffect(() => {
     if (!identity) return;
     return startOutboxSync();
   }, [identity]);
 
-  if (isLoading) {
-    return (
-      <View className="flex-1 items-center justify-center gap-3 bg-background p-6">
-        <ActivityIndicator size="large" />
-        <Text className="text-sm font-medium text-muted">{mobileAppName}</Text>
-      </View>
-    );
-  }
+  // The native splash is still on screen, so render nothing.
+  if (!isReady) return null;
 
   if (sessionExpired && !identity) {
     return <SessionExpiredScreen />;
   }
 
-  if (!isLoading && bootError && !identity) {
-    return (
-      <View className="flex-1 items-center justify-center gap-3 bg-background p-6">
-        <Text className="text-center text-base font-semibold text-foreground">
-          Unable to verify your session
-        </Text>
-        <Text className="text-center text-sm text-muted">{bootError}</Text>
-        <Button className="rounded-full" onPress={() => void bootstrap()}>
-          <Button.Label>Retry</Button.Label>
-        </Button>
-      </View>
-    );
+  if (bootError && !identity) {
+    return <BootErrorScreen message={bootError} onRetry={() => void bootstrap()} />;
   }
 
   return (
@@ -89,9 +70,10 @@ function DriverNavigator() {
 
 export default function RootLayout() {
   return (
-    <MobileProviders>
+    <MobileProviders
+      onBackgroundChange={(color) => void SystemUI.setBackgroundColorAsync(color).catch(() => undefined)}
+    >
       <SessionProvider>
-        <SplashScreenController />
         <DriverNavigator />
       </SessionProvider>
     </MobileProviders>

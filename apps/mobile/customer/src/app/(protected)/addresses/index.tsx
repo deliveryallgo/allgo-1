@@ -1,8 +1,19 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState } from 'react';
+import {
+  Alert,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isValidGeoPoint } from '@org/app-core';
-import { AddressPicker, AppEmptyState, BrandHeader, useToast } from '@org/ui-mobile';
+import { AddressPicker, AppEmptyState, AppKeyboardScrollView, BrandHeader, SkeletonCard, useToast, AppLoader,
+  AppRefreshControl,
+} from '@org/ui-mobile';
 import { Button, Card, Chip, Input, PressableFeedback } from 'heroui-native';
 import { LocationPickerSheet } from '../../../components/location-picker-sheet';
 import { mobileCustomerApi } from '../../../lib/auth';
@@ -289,21 +300,22 @@ export default function CustomerAddressesScreen() {
 
   if (loading) {
     return (
-      <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
-      </View>
+      <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-3 p-4">
+        <SkeletonCard lines={3} />
+        <SkeletonCard lines={3} />
+        <SkeletonCard lines={2} />
+      </ScrollView>
     );
   }
 
   return (
     <>
-    <ScrollView
+    <AppKeyboardScrollView
       className="flex-1 bg-background"
       contentContainerStyle={{ paddingBottom: Math.max(32, insets.bottom + 16) }}
       contentContainerClassName="gap-4 p-4"
-      keyboardShouldPersistTaps="handled"
       refreshControl={
-        <RefreshControl
+        <AppRefreshControl
           refreshing={refreshing}
           onRefresh={async () => {
             setRefreshing(true);
@@ -366,7 +378,7 @@ export default function CustomerAddressesScreen() {
 
           {searchingSuggestions ? (
             <View className="flex-row items-center gap-2">
-              <ActivityIndicator size="small" />
+              <AppLoader size="sm" />
               <Text className="text-xs text-muted">Searching licensed addresses...</Text>
             </View>
           ) : null}
@@ -437,7 +449,7 @@ export default function CustomerAddressesScreen() {
                   Adjust Pin ({parsedDraftCoords.latitude.toFixed(5)},{' '}
                   {parsedDraftCoords.longitude.toFixed(5)})
                 </Text>
-                {nudgeLoading ? <ActivityIndicator size="small" /> : null}
+                {nudgeLoading ? <AppLoader size="sm" /> : null}
               </View>
               <View className="flex-row justify-between gap-2">
                 {(
@@ -784,7 +796,7 @@ export default function CustomerAddressesScreen() {
           ))}
         </View>
       )}
-    </ScrollView>
+    </AppKeyboardScrollView>
     <LocationPickerSheet
       visible={locationSheetOpen}
       onClose={() => setLocationSheetOpen(false)}

@@ -1,5 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Image, Linking, RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState } from 'react';
+import { Alert,
+  Image,
+  Linking,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { Button, Card, PressableFeedback } from 'heroui-native';
 import type {
@@ -30,6 +40,7 @@ import {
   useToast,
   type BadgeTone,
   type OrderItemRow,
+  AppRefreshControl,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../../lib/auth';
 
@@ -584,7 +595,7 @@ export default function LaundryBookingTrackingScreen() {
         className="flex-1 bg-background"
         contentContainerClassName="gap-4 p-4 pb-10"
         refreshControl={
-          <RefreshControl
+          <AppRefreshControl
             refreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);

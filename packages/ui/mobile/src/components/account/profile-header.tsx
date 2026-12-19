@@ -17,7 +17,7 @@ export function ProfileHeader({
   verificationStatus,
 }: ProfileHeaderProps) {
   return (
-    <View className="flex-row items-center gap-4 rounded-3xl border border-border bg-surface p-5 shadow-sm">
+    <View className="flex-row items-center gap-4 rounded-3xl border border-border bg-surface p-5 shadow-none">
       <View className="rounded-full border-2 border-accent/25 p-0.5">
         <Avatar name={name} uri={avatarUri} size="lg" />
       </View>

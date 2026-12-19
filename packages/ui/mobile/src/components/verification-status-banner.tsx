@@ -51,7 +51,7 @@ export function VerificationStatusBanner({
   const config = STATUS_CONFIG[status];
 
   return (
-    <View className={`gap-2.5 rounded-3xl border p-4 shadow-sm ${config.containerClass}`}>
+    <View className={`gap-2.5 rounded-3xl border p-4 shadow-none ${config.containerClass}`}>
       <View className="flex-row items-center gap-2">
         <View className={`h-2.5 w-2.5 rounded-full ${config.dotClass}`} />
         <Text className={`text-sm font-extrabold ${config.textClass}`}>{config.title}</Text>

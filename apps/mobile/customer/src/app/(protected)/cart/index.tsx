@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState } from 'react';
+import {
+  Alert,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { router } from 'expo-router';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import { ArrowLeft01Icon, Location01Icon } from '@hugeicons/core-free-icons';
@@ -10,8 +19,11 @@ import {
   BundlePromoBanner,
   CartLineItem,
   PriceSummary,
+  SkeletonCard,
   paiseToRupees,
   useToast,
+  AppLoader,
+  AppRefreshControl,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
@@ -144,9 +156,11 @@ export default function CustomerCartScreen() {
 
   if (cartLoading && storeCarts.length === 0) {
     return (
-      <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
-      </View>
+      <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-3 p-4">
+        <SkeletonCard lines={3} />
+        <SkeletonCard lines={3} />
+        <SkeletonCard lines={2} />
+      </ScrollView>
     );
   }
 
@@ -189,7 +203,7 @@ export default function CustomerCartScreen() {
       className="flex-1 bg-background"
       contentContainerClassName="gap-4 p-4 pb-10"
       refreshControl={
-        <RefreshControl
+        <AppRefreshControl
           refreshing={refreshing}
           onRefresh={async () => {
             setRefreshing(true);
@@ -358,7 +372,7 @@ export default function CustomerCartScreen() {
         })}
       </View>
 
-      <View className="gap-2 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+      <View className="gap-2 rounded-3xl border border-border bg-surface p-4 shadow-none">
         <View className="flex-row items-center justify-between">
           <View className="flex-row items-center gap-2">
             <HugeiconsIcon icon={Location01Icon} size={16} color={accent} />
@@ -464,7 +478,7 @@ export default function CustomerCartScreen() {
 
       {quoting ? (
         <View className="items-center rounded-3xl border border-border bg-surface p-4">
-          <ActivityIndicator />
+          <AppLoader />
           <Text className="mt-2 text-sm text-muted">Calculating server bill summary…</Text>
         </View>
       ) : effectiveQuoteError ? (

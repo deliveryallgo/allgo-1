@@ -1,8 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useState } from 'react';
+import {
+  Text,
+  View,
+} from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { Button, Input } from 'heroui-native';
-import { AppEmptyState, SkeletonCard } from '@org/ui-mobile';
+import { AppEmptyState, AppKeyboardScrollView, SkeletonCard, AppRefreshControl,
+} from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../../lib/auth';
 
 interface TicketMessage {
@@ -43,10 +50,10 @@ export default function SupportTicketScreen() {
   useEffect(() => { void load(); }, [load]);
 
   return (
-    <ScrollView
+    <AppKeyboardScrollView
       className="flex-1 bg-background"
       contentContainerClassName="gap-4 p-4 pb-8"
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} />}
+      refreshControl={<AppRefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} />}
     >
       {loading ? <SkeletonCard /> : error ? (
         <AppEmptyState title="Unable to load conversation" description={error} action={
@@ -92,6 +99,6 @@ export default function SupportTicketScreen() {
           ) : null}
         </>
       ) : null}
-    </ScrollView>
+    </AppKeyboardScrollView>
   );
 }

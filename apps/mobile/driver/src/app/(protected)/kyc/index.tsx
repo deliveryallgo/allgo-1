@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
+  useCallback,
+  useEffect,
+  useState } from 'react';
+import {
   Image,
   Platform,
-  RefreshControl,
-  ScrollView,
   Text,
   View,
 } from 'react-native';
@@ -20,6 +20,7 @@ import {
 } from '@org/constants';
 import type { PartnerDocumentSummary } from '@org/types';
 import {
+  AppKeyboardScrollView,
   BrandHeader,
   StatusBadge,
   VehicleForm,
@@ -29,6 +30,8 @@ import {
   resolveCoordinatesFromAddress,
   useToast,
   type VehicleFormValues,
+  AppLoader,
+  AppRefreshControl,
 } from '@org/ui-mobile';
 import { mobileDriverApi, mobileDriverAuthClient } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
@@ -427,7 +430,7 @@ export default function DriverKycVerificationScreen() {
   if (loading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
+        <AppLoader size="lg" />
       </View>
     );
   }
@@ -435,11 +438,11 @@ export default function DriverKycVerificationScreen() {
   const verificationStatus = (partner?.verificationStatus ?? 'pending') as VerificationStatus;
 
   return (
-    <ScrollView
+    <AppKeyboardScrollView
       className="flex-1 bg-background"
       contentContainerClassName="gap-4 p-4 pb-10"
       refreshControl={
-        <RefreshControl
+        <AppRefreshControl
           refreshing={refreshing}
           onRefresh={async () => {
             setRefreshing(true);
@@ -691,6 +694,6 @@ export default function DriverKycVerificationScreen() {
           </Text>
         )}
       </Card>
-    </ScrollView>
+    </AppKeyboardScrollView>
   );
 }

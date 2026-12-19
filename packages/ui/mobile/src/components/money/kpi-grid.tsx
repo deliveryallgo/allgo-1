@@ -18,7 +18,7 @@ export function KpiGrid({ items }: KpiGridProps) {
       {items.map((item, idx) => (
         <View
           key={item.id}
-          className="min-w-[46%] flex-1 gap-1.5 rounded-3xl border border-border bg-surface p-4 shadow-sm"
+          className="min-w-[46%] flex-1 gap-1.5 rounded-3xl border border-border bg-surface p-4 shadow-none"
         >
           <View className="flex-row items-center gap-1.5">
             <View className={`h-2 w-2 rounded-full ${ACCENT_DOTS[idx % ACCENT_DOTS.length]}`} />

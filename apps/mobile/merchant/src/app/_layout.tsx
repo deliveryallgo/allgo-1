@@ -1,38 +1,34 @@
 import '../../global.css';
 import { useEffect } from 'react';
-import { ActivityIndicator, Text, View } from 'react-native';
 import { SplashScreen, Stack } from 'expo-router';
+import * as SystemUI from 'expo-system-ui';
 import { resolveIdentityRoute } from '@org/auth/client';
-import { Button } from 'heroui-native';
-import { MobileProviders, mobileAppName, useMobileStackScreenOptions } from '@org/ui-mobile';
+import { BootErrorScreen, MobileProviders, useMobileStackScreenOptions } from '@org/ui-mobile';
 import { startOutboxNetworkMonitor } from '../lib/offline-outbox';
 import { useMerchantPushNotifications } from '../lib/push-notifications';
 import { SessionProvider, useSession } from '../store/session';
 import SessionExpiredScreen from './(auth)/session-expired';
 
+// Keep the native splash visible until the session is resolved,
+// so users never see a spinner or a flash of the wrong screen.
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
-
-function SplashScreenController() {
-  const { isLoading } = useSession();
-
-  useEffect(() => {
-    if (!isLoading) {
-      void SplashScreen.hideAsync().catch(() => undefined);
-    }
-  }, [isLoading]);
-
-  return null;
-}
 
 function MerchantNavigator() {
   const stackScreenOptions = useMobileStackScreenOptions();
   const { identity, isLoading, sessionExpired, bootError, bootstrap } = useSession();
   const isHomeReady = resolveIdentityRoute(identity, 'merchant') === 'home';
+  const isReady = !isLoading;
 
   useMerchantPushNotifications({
     enabled: Boolean(identity) && isHomeReady,
     userId: identity?.userId,
   });
+
+  useEffect(() => {
+    if (isReady) {
+      void SplashScreen.hideAsync().catch(() => undefined);
+    }
+  }, [isReady]);
 
   useEffect(() => {
     if (!identity || !isHomeReady) {
@@ -41,33 +37,15 @@ function MerchantNavigator() {
     return startOutboxNetworkMonitor();
   }, [identity, isHomeReady]);
 
-  if (isLoading) {
-    return (
-      <View className="flex-1 items-center justify-center gap-3 bg-background p-6">
-        <ActivityIndicator size="large" />
-        <Text className="text-base font-semibold text-foreground">
-          {mobileAppName}
-        </Text>
-      </View>
-    );
-  }
+  // The native splash is still on screen, so render nothing.
+  if (!isReady) return null;
 
   if (sessionExpired && !identity) {
     return <SessionExpiredScreen />;
   }
 
   if (bootError && !identity) {
-    return (
-      <View className="flex-1 items-center justify-center gap-3 bg-background p-6">
-        <Text className="text-center text-base font-semibold text-foreground">
-          Unable to verify your session
-        </Text>
-        <Text className="text-center text-sm text-muted">{bootError}</Text>
-        <Button className="rounded-full" onPress={() => void bootstrap()}>
-          <Button.Label>Retry</Button.Label>
-        </Button>
-      </View>
-    );
+    return <BootErrorScreen message={bootError} onRetry={() => void bootstrap()} />;
   }
 
   return (
@@ -85,9 +63,10 @@ function MerchantNavigator() {
 
 export default function RootLayout() {
   return (
-    <MobileProviders>
+    <MobileProviders
+      onBackgroundChange={(color) => void SystemUI.setBackgroundColorAsync(color).catch(() => undefined)}
+    >
       <SessionProvider>
-        <SplashScreenController />
         <MerchantNavigator />
       </SessionProvider>
     </MobileProviders>

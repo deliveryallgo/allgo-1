@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState } from 'react';
+import {
   Alert,
   Platform,
-  RefreshControl,
   ScrollView,
   Text,
   View,
@@ -42,6 +45,7 @@ import {
   PriceSummary,
   RidePitStopCard,
   ScheduleSlotPicker,
+  SkeletonCard,
   SosButton,
   TripStatusCard,
   detectCurrentLocation,
@@ -49,6 +53,8 @@ import {
   mobileAppName,
   useLivePolling,
   useToast,
+  AppLoader,
+  AppRefreshControl,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
 import { searchCustomerAddresses, type CustomerGeocodedLocation } from '../../../lib/geocoder';
@@ -898,24 +904,8 @@ export default function CustomerRidesScreen() {
     );
   };
 
-  if (loading) {
-    return (
-      <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
-      </View>
-    );
-  }
-
-  const activeTrip = trips.find(
-    (t) => t.status !== 'completed' && !t.status.startsWith('cancelled'),
-  );
-  const selectedCategory =
-    categories.find((c) => c.id === selectedCategoryId) ?? categories[0] ?? null;
   const selectedEstimate =
     fareEstimates.find((e) => e.categoryId === selectedCategoryId) ?? fareEstimates[0] ?? null;
-  const selectedTierMeta = selectedCategory ? getVehicleTierMeta(selectedCategory) : null;
-  const paymentLabel = PAYMENT_OPTIONS.find((opt) => opt.value === paymentMethod)?.label ?? 'Cash';
-
   const resolvedMapPickup = pickupCoords ?? gpsPickup;
   const mapStops = useMemo<SharedStopPoint[]>(() => {
     const out: SharedStopPoint[] = [];
@@ -991,11 +981,29 @@ export default function CustomerRidesScreen() {
     return rows;
   }, [selectedEstimate]);
 
+  if (loading) {
+    return (
+      <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4">
+        <SkeletonCard lines={3} />
+        <SkeletonCard lines={4} />
+        <SkeletonCard lines={2} />
+      </ScrollView>
+    );
+  }
+
+  const activeTrip = trips.find(
+    (t) => t.status !== 'completed' && !t.status.startsWith('cancelled'),
+  );
+  const selectedCategory =
+    categories.find((c) => c.id === selectedCategoryId) ?? categories[0] ?? null;
+  const selectedTierMeta = selectedCategory ? getVehicleTierMeta(selectedCategory) : null;
+  const paymentLabel = PAYMENT_OPTIONS.find((opt) => opt.value === paymentMethod)?.label ?? 'Cash';
+
   return (
     <View className="flex-1 bg-background">
       {/* Top Map (Rapido-style split view) */}
       <View className="relative h-[40%] w-full items-center justify-center bg-surface-secondary px-6">
-        <View className="w-full gap-2.5 rounded-3xl border border-border bg-background/90 p-4 shadow-sm">
+        <View className="w-full gap-2.5 rounded-3xl border border-border bg-background/90 p-4 shadow-none">
           <View className="flex-row items-center gap-2">
             <View className="h-3 w-3 rounded-full bg-emerald-500" />
             <Text className="flex-1 text-xs font-semibold text-foreground" numberOfLines={1}>
@@ -1020,7 +1028,7 @@ export default function CustomerRidesScreen() {
           accessibilityRole="button"
           accessibilityLabel="Go back"
           style={{ top: Math.max(12, insets.top + 4) }}
-          className="absolute left-4 h-10 w-10 items-center justify-center rounded-full border border-border bg-background/95 shadow-sm"
+          className="absolute left-4 h-10 w-10 items-center justify-center rounded-full border border-border bg-background/95 shadow-none"
         >
           <Text className="text-lg font-bold text-foreground">‹</Text>
         </PressableFeedback>
@@ -1036,7 +1044,7 @@ export default function CustomerRidesScreen() {
             paddingBottom: selectedEstimate ? Math.max(148, insets.bottom + 132) : 40,
           }}
           refreshControl={
-            <RefreshControl
+            <AppRefreshControl
               refreshing={refreshing}
               onRefresh={async () => {
                 setRefreshing(true);
@@ -1046,7 +1054,7 @@ export default function CustomerRidesScreen() {
             />
           }
         >
-          <Card className="rounded-3xl border border-border bg-surface p-4 shadow-sm">
+          <Card className="rounded-3xl border border-border bg-surface p-4 shadow-none">
             <View className="gap-3.5">
               <View className="flex-row items-center justify-between gap-2">
                 <View className="flex-1">
@@ -1357,7 +1365,7 @@ export default function CustomerRidesScreen() {
                       </Text>
                     ) : estimating ? (
                       <View className="flex-row items-center gap-1.5">
-                        <ActivityIndicator size="small" />
+                        <AppLoader size="sm" />
                         <Text className="text-xs text-muted">Checking fares...</Text>
                       </View>
                     ) : (
@@ -1435,7 +1443,7 @@ export default function CustomerRidesScreen() {
                                 ) : null}
                               </View>
                             ) : estimating ? (
-                              <ActivityIndicator size="small" />
+                              <AppLoader size="sm" />
                             ) : cat.minimumFare || cat.baseFare ? (
                               <Text className="text-xs font-bold text-muted">
                                 From ₹{cat.minimumFare ?? cat.baseFare}
@@ -1888,7 +1896,7 @@ export default function CustomerRidesScreen() {
 
       {selectedEstimate ? (
         <View
-          className="absolute right-0 bottom-0 left-0 border-t border-border bg-surface px-4 pt-3 shadow-lg"
+          className="absolute right-0 bottom-0 left-0 border-t border-border bg-surface px-4 pt-3 shadow-none"
           style={{ paddingBottom: Math.max(14, insets.bottom + 8) }}
         >
           <View className="gap-2.5">

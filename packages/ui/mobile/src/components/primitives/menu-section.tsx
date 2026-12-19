@@ -15,7 +15,7 @@ export function MenuSection({ title, items }: MenuSectionProps) {
           {title}
         </Text>
       ) : null}
-      <View className="overflow-hidden rounded-3xl border border-border bg-surface shadow-sm">
+      <View className="overflow-hidden rounded-3xl border border-border bg-surface shadow-none">
         {items.map((item, idx) => (
           <View key={item.title}>
             <ListRow {...item} />

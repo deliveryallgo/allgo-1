@@ -72,6 +72,7 @@
     "@org/constants": "workspace:*",
     "@org/types": "workspace:*",
     "@org/utils": "workspace:*",
+    "@shopify/flash-list": "^2.3.3",
     "tailwind-merge": "^3.7.2",
     "tailwind-variants": "^3.3.1"
   },

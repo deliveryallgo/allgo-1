@@ -11,7 +11,7 @@ export function RideEstimateCard({ estimate, selected = false, onSelect }: RideE
   return (
     <PressableFeedback
       onPress={() => onSelect(estimate.categoryId)}
-      className={`rounded-3xl border p-4 shadow-sm ${
+      className={`rounded-3xl border p-4 shadow-none ${
         selected ? 'border-accent bg-accent/10' : 'border-border bg-surface'
       }`}
     >

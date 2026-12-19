@@ -25,6 +25,7 @@ export interface CustomerProfileSummary {
   id: string;
   displayName: string;
   contactEmail: string | null;
+  avatarUrl?: string | null;
   defaultLatitude: number | null;
   defaultLongitude: number | null;
   status: AccountStatus;
@@ -62,6 +63,7 @@ export interface AuthenticatedIdentity {
   phoneNumber: string | null;
   phoneNumberVerified: boolean;
   role: string | null;
+  avatarUrl?: string | null;
   banned: boolean;
   appAccess: UserAppAccessSummary[];
   platformStaff: PlatformStaffSummary | null;
@@ -85,4 +87,11 @@ export interface DeviceSessionSummary {
   isTrusted: boolean;
   lastActiveAt: string;
   expiresAt: string;
+}
+
+export interface NotificationPreferences {
+  pushEnabled: boolean;
+  orderUpdates: boolean;
+  promotions: boolean;
+  securityAlerts: boolean;
 }

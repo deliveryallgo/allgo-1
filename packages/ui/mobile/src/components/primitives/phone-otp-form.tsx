@@ -35,7 +35,7 @@ export function PhoneOtpForm({ onSendOtp, onVerifyOtp, isSubmitting = false }: P
   };
 
   return (
-    <View className="gap-4 rounded-3xl border border-border bg-surface p-5 shadow-sm">
+    <View className="gap-4 rounded-3xl border border-border bg-surface p-5 shadow-none">
       <View className="gap-0.5">
         <Text className="text-lg font-extrabold text-foreground">
           {otpSent ? 'Enter verification code' : 'Enter your phone number'}

@@ -64,6 +64,29 @@ export function setMobileTheme(theme: MobileColorScheme): void {
 }
 
 /**
+ * Determine whether a hex or rgb(a) color string is perceptually dark.
+ */
+export function isDarkColor(color: string, fallbackDark: boolean): boolean {
+  const hex = color.trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (hex) {
+    const raw = hex[1];
+    const full = raw.length === 3 ? raw.split('').map((c) => c + c).join('') : raw;
+    const r = Number.parseInt(full.slice(0, 2), 16);
+    const g = Number.parseInt(full.slice(2, 4), 16);
+    const b = Number.parseInt(full.slice(4, 6), 16);
+    return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.5;
+  }
+  const rgb = color.trim().match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
+  if (rgb) {
+    const r = Number(rgb[1]);
+    const g = Number(rgb[2]);
+    const b = Number(rgb[3]);
+    return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.5;
+  }
+  return fallbackDark;
+}
+
+/**
  * Restore the saved theme or apply the explicit default theme instead of system mode.
  */
 export function restoreMobileTheme(defaultTheme: MobileColorScheme = 'light'): MobileColorScheme {

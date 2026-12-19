@@ -43,7 +43,7 @@ export function OrderStatusTimeline({
       <View
         accessibilityRole="text"
         accessibilityLabel={`Order status: ${getOrderStatusLabel(status)}`}
-        className={`rounded-3xl border p-4 shadow-sm ${
+        className={`rounded-3xl border p-4 shadow-none ${
           isWarning ? 'border-warning/40 bg-warning/10' : 'border-danger/40 bg-danger/10'
         }`}
       >
@@ -73,7 +73,7 @@ export function OrderStatusTimeline({
   ) as Array<{ key: string; label: string; completed: boolean; current: boolean }>;
 
   return (
-    <View className="gap-3 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+    <View className="gap-3 rounded-3xl border border-border bg-surface p-4 shadow-none">
       <Text className="text-xs font-bold tracking-wider text-muted uppercase">
         Live Order Progress
       </Text>

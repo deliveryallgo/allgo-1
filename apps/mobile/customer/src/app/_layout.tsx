@@ -1,39 +1,24 @@
 import '../../global.css';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Platform, Text, View } from 'react-native';
-import * as Notifications from 'expo-notifications';
+import { useEffect } from 'react';
 import { router, SplashScreen, Stack } from 'expo-router';
-import * as SecureStore from 'expo-secure-store';
-import { Button, PressableFeedback } from 'heroui-native';
-import { MobileProviders, mobileAppName, useMobileStackScreenOptions } from '@org/ui-mobile';
-import { mobileCustomerApi } from '../lib/auth';
+import * as SystemUI from 'expo-system-ui';
+import { resolveIdentityRoute } from '@org/auth/client';
 import {
-  ensureCustomerNotificationHandler,
-  resolveNotificationDeepLink,
-} from '../lib/notifications';
+  BootErrorScreen,
+  MobileProviders,
+  OnboardingScreen,
+  useMobileStackScreenOptions,
+} from '@org/ui-mobile';
+import { useNotificationRouting } from '../hooks/use-notification-routing';
+import { useOnboarding } from '../hooks/use-onboarding';
+import { ensureCustomerNotificationHandler } from '../lib/notifications';
 import { SessionProvider, useSession } from '../store/session';
 import SessionExpiredScreen from './(auth)/session-expired';
 
+// Keep the native splash visible until the session and onboarding state are
+// resolved, so users never see a spinner or a flash of the wrong screen.
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 ensureCustomerNotificationHandler();
-
-interface OnboardingSlide {
-  title: string;
-  subtitle?: string;
-  imageUrl?: string | null;
-}
-
-function SplashScreenController() {
-  const { isLoading } = useSession();
-
-  useEffect(() => {
-    if (!isLoading) {
-      void SplashScreen.hideAsync().catch(() => undefined);
-    }
-  }, [isLoading]);
-
-  return null;
-}
 
 function CustomerNavigator() {
   const stackScreenOptions = useMobileStackScreenOptions();
@@ -46,195 +31,48 @@ function CustomerNavigator() {
     crashRecoveryRoute,
     clearCrashRecoveryRoute,
   } = useSession();
-  const [slides, setSlides] = useState<OnboardingSlide[]>([]);
-  const [slideIndex, setSlideIndex] = useState(0);
-  const [showingOnboarding, setShowingOnboarding] = useState(false);
-  const handledNotificationIdsRef = useRef<Set<string>>(new Set());
-  const pendingNotificationRouteRef = useRef<string | null>(null);
+  const onboarding = useOnboarding();
 
-  const handleNotificationResponse = useCallback(
-    (response: Notifications.NotificationResponse | null | undefined) => {
-      if (!response) return;
-      const identifier = response.notification.request.identifier;
-      if (identifier && handledNotificationIdsRef.current.has(identifier)) {
-        return;
-      }
-      const rawData = response.notification.request.content.data as
-        Record<string, unknown> | undefined;
-      const target = resolveNotificationDeepLink(rawData);
-      if (!target) return;
+  const isReady = !isLoading && !onboarding.isChecking;
+  const isHomeReady = resolveIdentityRoute(identity, 'customer') === 'home';
+  const canNavigate = isReady && Boolean(identity) && isHomeReady && !onboarding.isVisible;
 
-      if (identifier) {
-        handledNotificationIdsRef.current.add(identifier);
-      }
-
-      if (!isLoading && identity && !showingOnboarding) {
-        router.push(target as never);
-      } else {
-        pendingNotificationRouteRef.current = target;
-      }
-    },
-    [identity, isLoading, showingOnboarding],
-  );
+  useNotificationRouting(canNavigate);
 
   useEffect(() => {
-    if (Platform.OS === 'web') return;
-
-    let active = true;
-    if (typeof Notifications.getLastNotificationResponseAsync === 'function') {
-      void Notifications.getLastNotificationResponseAsync()
-        .then((response) => {
-          if (active && response) {
-            handleNotificationResponse(response);
-          }
-          return undefined;
-        })
-        .catch(() => undefined);
+    if (isReady) {
+      void SplashScreen.hideAsync().catch(() => undefined);
     }
-
-    const subscription =
-      typeof Notifications.addNotificationResponseReceivedListener === 'function'
-        ? Notifications.addNotificationResponseReceivedListener((response) => {
-            handleNotificationResponse(response);
-          })
-        : null;
-
-    return () => {
-      active = false;
-      subscription?.remove();
-    };
-  }, [handleNotificationResponse]);
+  }, [isReady]);
 
   useEffect(() => {
-    if (!isLoading && identity && !showingOnboarding && pendingNotificationRouteRef.current) {
-      const target = pendingNotificationRouteRef.current;
-      pendingNotificationRouteRef.current = null;
-      router.push(target as never);
-    }
-  }, [identity, isLoading, showingOnboarding]);
-
-  useEffect(() => {
-    let active = true;
-    async function checkOnboarding() {
-      try {
-        const hasSeen = await SecureStore.getItemAsync('allgo.customer.onboarding.seen');
-        if (!active || hasSeen === 'true') return;
-        const config = await mobileCustomerApi.request<{ onboardingSlides?: OnboardingSlide[] }>(
-          '/app/config',
-        );
-        const configuredSlides = Array.isArray(config.onboardingSlides)
-          ? config.onboardingSlides.filter(
-              (slide) => slide && typeof slide.title === 'string' && slide.title.trim(),
-            )
-          : [];
-        if (active && configuredSlides.length > 0) {
-          setSlides(configuredSlides);
-          setSlideIndex(0);
-          setShowingOnboarding(true);
-        }
-      } catch {
-        // ignore non-fatal onboarding config errors
-      }
-    }
-    void checkOnboarding();
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isLoading && identity && crashRecoveryRoute && !showingOnboarding) {
+    if (canNavigate && crashRecoveryRoute) {
       const target = crashRecoveryRoute;
       clearCrashRecoveryRoute();
       router.push(target as never);
     }
-  }, [clearCrashRecoveryRoute, crashRecoveryRoute, identity, isLoading, showingOnboarding]);
+  }, [canNavigate, clearCrashRecoveryRoute, crashRecoveryRoute]);
 
-  const finishOnboarding = useCallback(async () => {
-    await SecureStore.setItemAsync('allgo.customer.onboarding.seen', 'true').catch(() => undefined);
-    setShowingOnboarding(false);
-  }, []);
+  // The native splash is still on screen, so render nothing.
+  if (!isReady) return null;
 
-  const continueOnboarding = useCallback(async () => {
-    if (slideIndex + 1 < slides.length) {
-      setSlideIndex((index) => index + 1);
-      return;
-    }
-    await finishOnboarding();
-  }, [finishOnboarding, slideIndex, slides.length]);
-
-  if (showingOnboarding && slides[slideIndex]) {
-    const slide = slides[slideIndex];
+  if (onboarding.isVisible) {
     return (
-      <View className="flex-1 bg-background px-6 pt-12 pb-8">
-        <View className="flex-row items-center justify-center gap-2">
-          <Image
-            source={require('../../assets/images/icon.png')}
-            className="h-10 w-10"
-            resizeMode="contain"
-          />
-          <Text className="text-2xl font-extrabold text-foreground">{mobileAppName}</Text>
-        </View>
-        <View className="flex-1 items-center justify-center gap-6">
-          <Image
-            source={
-              slide.imageUrl
-                ? { uri: slide.imageUrl }
-                : require('../../assets/images/hero-superapp.jpg')
-            }
-            className="h-64 w-full rounded-3xl"
-            resizeMode="contain"
-          />
-          <View className="gap-2 px-4">
-            <Text className="text-center text-2xl font-extrabold text-foreground">
-              {slide.title}
-            </Text>
-            {slide.subtitle ? (
-              <Text className="text-center text-sm text-muted">{slide.subtitle}</Text>
-            ) : null}
-          </View>
-          <View className="flex-row items-center gap-2">
-            {slides.map((item, index) => (
-              <View
-                key={`${item.title}-${index}`}
-                className={`h-2 rounded-full ${index === slideIndex ? 'w-7 bg-accent' : 'w-2 bg-border'}`}
-              />
-            ))}
-          </View>
-        </View>
-        <Button className="min-h-12 rounded-2xl" onPress={() => void continueOnboarding()}>
-          <Button.Label>{slideIndex + 1 < slides.length ? 'Continue' : 'Get Started'}</Button.Label>
-        </Button>
-        {slideIndex + 1 < slides.length ? (
-          <PressableFeedback onPress={() => void finishOnboarding()} className="items-center py-4">
-            <Text className="text-sm font-semibold text-muted">Skip</Text>
-          </PressableFeedback>
-        ) : null}
-      </View>
-    );
-  }
-
-  if (isLoading) {
-    return (
-      <View className="flex-1 items-center justify-center gap-3 bg-background p-6">
-        <ActivityIndicator size="large" />
-        <Text className="text-sm font-medium text-muted">Loading {mobileAppName}...</Text>
-      </View>
+      <OnboardingScreen
+        slide={onboarding.slides[onboarding.slideIndex]}
+        slideCount={onboarding.slides.length}
+        slideIndex={onboarding.slideIndex}
+        isLastSlide={onboarding.isLastSlide}
+        brandIcon={require('../../assets/images/icon.png')}
+        fallbackImage={require('../../assets/images/hero-superapp.jpg')}
+        onNext={() => void onboarding.next()}
+        onSkip={() => void onboarding.skip()}
+      />
     );
   }
 
   if (bootError && !identity) {
-    return (
-      <View className="flex-1 items-center justify-center gap-3 bg-background p-6">
-        <Text className="text-center text-base font-semibold text-foreground">
-          Unable to load {mobileAppName}
-        </Text>
-        <Text className="text-center text-xs text-muted">{bootError}</Text>
-        <Button className="rounded-full" onPress={() => void bootstrap()}>
-          <Button.Label>Retry</Button.Label>
-        </Button>
-      </View>
-    );
+    return <BootErrorScreen message={bootError} onRetry={() => void bootstrap()} />;
   }
 
   if (sessionExpired && !identity) {
@@ -256,9 +94,10 @@ function CustomerNavigator() {
 
 export default function RootLayout() {
   return (
-    <MobileProviders>
+    <MobileProviders
+      onBackgroundChange={(color) => void SystemUI.setBackgroundColorAsync(color).catch(() => undefined)}
+    >
       <SessionProvider>
-        <SplashScreenController />
         <CustomerNavigator />
       </SessionProvider>
     </MobileProviders>

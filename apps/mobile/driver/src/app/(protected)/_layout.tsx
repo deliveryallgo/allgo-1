@@ -45,6 +45,10 @@ export default function ProtectedLayout() {
           name="performance/index"
           options={{ headerShown: true, title: 'Performance & Ratings' }}
         />
+        <Stack.Screen
+          name="settings/index"
+          options={{ headerShown: true, title: 'Settings' }}
+        />
       </Stack.Protected>
       <Stack.Screen name="register" options={{ title: 'Complete your profile' }} />
       <Stack.Screen

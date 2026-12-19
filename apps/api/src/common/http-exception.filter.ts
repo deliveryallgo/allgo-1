@@ -62,6 +62,9 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       }
     } else if (exception instanceof Error) {
       message = toSafeClientErrorMessage(exception, isProduction);
+      const cause = (exception as { cause?: unknown }).cause;
+      const causeObj =
+        cause && typeof cause === 'object' ? (cause as Record<string, unknown>) : undefined;
       this.logger.error(
         JSON.stringify({
           method: req?.method,
@@ -70,6 +73,10 @@ export class GlobalExceptionFilter implements ExceptionFilter {
           code,
           errorName: exception.name,
           message: exception.message,
+          ...(typeof causeObj?.['code'] === 'string' ? { causeCode: causeObj['code'] } : {}),
+          ...(typeof causeObj?.['message'] === 'string'
+            ? { causeMessage: causeObj['message'] }
+            : {}),
         }),
         exception.stack,
       );

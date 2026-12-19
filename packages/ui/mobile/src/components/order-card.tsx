@@ -28,7 +28,7 @@ export function OrderCard({ order, onSelect, actionLabel, onAction }: OrderCardP
   return (
     <PressableFeedback
       onPress={() => onSelect?.(order.id)}
-      className="rounded-3xl border border-border bg-surface p-4 shadow-sm active:opacity-90"
+      className="rounded-3xl border border-border bg-surface p-4 shadow-none active:opacity-90"
     >
       <View className="flex-row items-start justify-between gap-3">
         <View className="flex-1 gap-1.5">

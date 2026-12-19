@@ -1,9 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, Text, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
-import { Button } from 'heroui-native';
-import { AppEmptyState, MoneyText, SkeletonCard } from '@org/ui-mobile';
-import { mobileCustomerApi } from '../../../../lib/auth';
+import { Button, Card, Typography } from 'heroui-native';
+import {
+  AppEmptyState,
+  MoneyText,
+  ScreenErrorState,
+  SkeletonCard,
+  SectionHeader,
+  AppRefreshControl,
+} from '@org/ui-mobile';
+import { useAsyncResource } from '../../../../hooks/use-async-resource';
+import { walletApi } from '../../../../services/api/services.api';
 
 interface WalletTransaction {
   id: string;
@@ -20,70 +27,52 @@ interface WalletResponse {
 }
 
 export default function CustomerWalletTab() {
-  const [wallet, setWallet] = useState<WalletResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const loadWallet = useCallback(async () => {
-    setError(null);
-    try {
-      const result = await mobileCustomerApi.request<WalletResponse>('/wallet/mine');
-      setWallet(result);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load wallet');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadWallet();
-  }, [loadWallet]);
+  const {
+    data: wallet,
+    loading,
+    refreshing,
+    error,
+    reload,
+    refresh,
+  } = useAsyncResource<WalletResponse>(
+    () => walletApi.getMine<WalletResponse>(),
+    [],
+    { errorFallback: 'Unable to load wallet' },
+  );
 
   return (
     <ScrollView
       className="flex-1 bg-background"
       contentContainerClassName="gap-4 p-4 pb-8"
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={() => {
-            setRefreshing(true);
-            void loadWallet();
-          }}
-        />
-      }
+      refreshControl={<AppRefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
     >
-      <Text className="text-xl font-bold text-foreground">My Wallet</Text>
+      <Typography className="text-xl font-bold tracking-tight text-foreground" accessibilityRole="header">
+        My Wallet
+      </Typography>
       {loading ? (
         <View className="gap-3">
-          <SkeletonCard />
-          <SkeletonCard />
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={2} />
+          <SkeletonCard lines={2} />
         </View>
       ) : error ? (
-        <AppEmptyState
+        <ScreenErrorState
           title="Unable to load wallet"
-          description={error}
-          action={
-            <Button
-              onPress={() => {
-                setLoading(true);
-                void loadWallet();
-              }}
-            >
-              <Button.Label>Retry</Button.Label>
-            </Button>
-          }
+          message={error}
+          retryLabel="Retry"
+          onRetry={() => void reload()}
         />
       ) : wallet ? (
         <>
-          <View className="gap-3 rounded-3xl bg-accent p-5">
-            <Text className="text-sm font-semibold text-accent-foreground">Wallet balance</Text>
+          <Card className="gap-3 rounded-3xl bg-accent p-5">
+            <Typography className="text-sm font-semibold text-accent-foreground">
+              Wallet balance
+            </Typography>
             <MoneyText amount={wallet.balancePaise / 100} currency={wallet.currency} />
-            <Text className="text-xs text-accent-foreground">Add money is unavailable</Text>
-          </View>
+            <Typography className="text-xs text-accent-foreground/80">
+              Add money is unavailable
+            </Typography>
+          </Card>
           <View className="flex-row gap-2">
             <Button
               className="flex-1"
@@ -92,37 +81,42 @@ export default function CustomerWalletTab() {
             >
               <Button.Label>Services</Button.Label>
             </Button>
-            <Button className="flex-1" variant="secondary" onPress={() => router.push('/support' as never)}>
+            <Button
+              className="flex-1"
+              variant="secondary"
+              onPress={() => router.push('/support' as never)}
+            >
               <Button.Label>Help</Button.Label>
             </Button>
           </View>
-          <Text className="text-base font-bold text-foreground">Recent transactions</Text>
+          <SectionHeader title="Recent transactions" />
           {wallet.transactions.length ? (
             wallet.transactions.map((transaction) => (
-              <View
+              <Card
                 key={transaction.id}
-                className="flex-row items-center justify-between gap-3 rounded-2xl border border-border bg-surface p-4"
+                variant="secondary"
+                className="flex-row items-center justify-between gap-3 rounded-2xl border border-border p-4"
               >
-                <View className="flex-1 gap-1">
-                  <Text className="text-sm font-semibold text-foreground">
+                <View className="min-w-0 flex-1 gap-1">
+                  <Typography className="text-sm font-semibold text-foreground">
                     {transaction.description}
-                  </Text>
-                  <Text className="text-xs text-muted">
+                  </Typography>
+                  <Typography className="text-xs text-muted">
                     {new Date(transaction.createdAt).toLocaleDateString()}
-                  </Text>
+                  </Typography>
                 </View>
-                <Text
+                <Typography
                   className={`text-sm font-bold ${transaction.amountPaise >= 0 ? 'text-success' : 'text-foreground'}`}
                 >
                   {transaction.amountPaise >= 0 ? '+' : '-'}₹
                   {(Math.abs(transaction.amountPaise) / 100).toFixed(2)}
-                </Text>
-              </View>
+                </Typography>
+              </Card>
             ))
           ) : (
             <AppEmptyState
               title="No transactions yet"
-              description="Verified refunds and cashback will appear here."
+              description="Wallet refunds and credits will appear here."
             />
           )}
         </>

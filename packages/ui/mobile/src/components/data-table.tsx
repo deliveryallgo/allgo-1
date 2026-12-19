@@ -1,9 +1,10 @@
 import { Input } from 'heroui-native';
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import type { DataTableProps } from '@org/app-core';
 import { Button } from 'heroui-native/button';
 import { AppEmptyState } from './app-empty-state';
+import { AppLoader } from './primitives/app-loader';
 
 /**
  * Mobile card-list data table with search, pagination, and empty state.
@@ -49,7 +50,7 @@ export function DataTable<T extends Record<string, unknown>>({
 
       {isLoading ? (
         <View className="items-center justify-center py-8">
-          <ActivityIndicator />
+          <AppLoader size="md" color="accent" />
         </View>
       ) : filteredData.length === 0 ? (
         <AppEmptyState

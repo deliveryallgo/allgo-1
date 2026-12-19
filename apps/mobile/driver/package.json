@@ -22,6 +22,7 @@
     "@org/constants": "workspace:*",
     "@org/types": "workspace:*",
     "@org/ui-mobile": "workspace:*",
+    "@shopify/flash-list": "^2.3.3",
     "@testing-library/react-native": "*",
     "expo": "^58.1.2",
     "expo-constants": "^58.0.0",

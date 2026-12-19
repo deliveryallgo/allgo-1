@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useState } from 'react';
+import {
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { Button, Card, Chip, Input } from 'heroui-native';
 import {
   AppEmptyState,
@@ -8,6 +15,8 @@ import {
   SegmentedControl,
   useLivePolling,
   useToast,
+  AppLoader,
+  AppRefreshControl,
 } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../lib/auth';
 import { useMerchantEventsStream } from '../../../lib/events-stream';
@@ -532,7 +541,7 @@ export default function MerchantLaundryScreen() {
   if (loading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
+        <AppLoader size="lg" />
       </View>
     );
   }
@@ -564,7 +573,7 @@ export default function MerchantLaundryScreen() {
         className="flex-1 bg-background"
         contentContainerClassName="gap-4 p-4 pb-10"
         refreshControl={
-          <RefreshControl
+          <AppRefreshControl
             refreshing={refreshing}
             onRefresh={async () => {
               setRefreshing(true);

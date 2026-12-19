@@ -16,7 +16,7 @@ export function StoreCard({ store, onSelect, onFollow, isFollowing = false }: St
   const offerTitle = store.activeOfferTitle?.trim();
 
   return (
-    <Card variant="secondary" className="rounded-3xl border border-border p-3 shadow-sm">
+    <Card variant="secondary" className="rounded-3xl border border-border p-3 shadow-none">
       <View className="flex-row items-center gap-2">
         <Button
           variant="ghost"

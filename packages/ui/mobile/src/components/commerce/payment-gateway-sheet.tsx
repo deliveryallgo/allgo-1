@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Text, View } from 'react-native';
+import { Linking, Text, View } from 'react-native';
 import { formatCurrency } from '@org/utils';
 import { Button } from 'heroui-native';
 import { AppBadge, type BadgeTone } from '../primitives/app-badge';
+import { AppLoader } from '../primitives/app-loader';
 import { BottomSheet } from '../primitives/bottom-sheet';
 import { buildHostedCheckoutUrl } from './payment-checkout-url';
 
@@ -232,7 +233,7 @@ export function PaymentGatewaySheet({
         <View className="gap-2 rounded-2xl border border-border bg-surface p-4">
           {status === 'initiating' ? (
             <View className="items-center gap-2.5 py-2">
-              <ActivityIndicator size="large" />
+              <AppLoader size="lg" color="accent" />
               <Text className="text-center text-sm font-semibold text-foreground">{message}</Text>
             </View>
           ) : (

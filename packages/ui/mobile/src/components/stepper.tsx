@@ -6,7 +6,7 @@ import type { StepperProps } from '@org/app-core';
  */
 export function Stepper({ steps, currentStep }: StepperProps) {
   return (
-    <View className="border-border gap-3 rounded-3xl border bg-surface shadow-sm p-4">
+    <View className="border-border gap-3 rounded-3xl border bg-surface shadow-none p-4">
       {steps.map((step, index) => {
         const isCompleted = index < currentStep;
         const isCurrent = index === currentStep;

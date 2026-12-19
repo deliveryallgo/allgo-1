@@ -1,13 +1,22 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useState } from 'react';
+import {
+  Text,
+  View,
+} from 'react-native';
 import { Button, Card, Chip, Input } from 'heroui-native';
 import type { VerificationStatus } from '@org/constants';
 import {
   AppEmptyState,
+  AppKeyboardScrollView,
   BrandHeader,
   DocumentUploadCard,
   VerificationStatusBanner,
   useToast,
+  AppLoader,
+  AppRefreshControl,
 } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
@@ -170,7 +179,7 @@ export default function MerchantVerificationScreen() {
   if (loading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
+        <AppLoader size="lg" />
       </View>
     );
   }
@@ -199,11 +208,11 @@ export default function MerchantVerificationScreen() {
   const activeDocMeta = DOCUMENT_TYPE_OPTIONS.find((d) => d.value === documentType);
 
   return (
-    <ScrollView
+    <AppKeyboardScrollView
       className="flex-1 bg-background"
       contentContainerClassName="gap-4 p-4 pb-10"
       refreshControl={
-        <RefreshControl
+        <AppRefreshControl
           refreshing={refreshing}
           onRefresh={async () => {
             setRefreshing(true);
@@ -383,6 +392,6 @@ export default function MerchantVerificationScreen() {
           ))}
         </Card>
       ) : null}
-    </ScrollView>
+    </AppKeyboardScrollView>
   );
 }

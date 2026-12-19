@@ -9,7 +9,7 @@ import { AppEmptyState } from './app-empty-state';
 export function EarningsList({ items, totalEarnings, currency }: EarningsListProps) {
   return (
     <View className="gap-3.5">
-      <View className="rounded-3xl border border-accent/20 bg-surface p-5 shadow-sm">
+      <View className="rounded-3xl border border-accent/20 bg-surface p-5 shadow-none">
         <Text className="text-xs font-bold tracking-wider text-muted uppercase">
           Total Earnings
         </Text>
@@ -28,7 +28,7 @@ export function EarningsList({ items, totalEarnings, currency }: EarningsListPro
           {items.map((item) => (
             <View
               key={item.id}
-              className="flex-row items-center justify-between rounded-3xl border border-border bg-surface p-4 shadow-sm"
+              className="flex-row items-center justify-between rounded-3xl border border-border bg-surface p-4 shadow-none"
             >
               <View className="flex-1 gap-0.5">
                 <Text className="text-sm font-bold text-foreground capitalize">

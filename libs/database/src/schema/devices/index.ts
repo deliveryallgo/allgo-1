@@ -83,3 +83,19 @@ export const pushDeviceTokens = pgTable(
   },
   (t) => [index('push_device_tokens_user_idx').on(t.userId)],
 );
+
+export const userNotificationPreferences = pgTable('user_notification_preferences', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: text('user_id')
+    .notNull()
+    .unique()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  pushEnabled: boolean('push_enabled').notNull().default(true),
+  orderUpdates: boolean('order_updates').notNull().default(true),
+  promotions: boolean('promotions').notNull().default(true),
+  securityAlerts: boolean('security_alerts').notNull().default(true),
+  updatedAt: timestamp('updated_at')
+    .defaultNow()
+    .$onUpdate(() => new Date())
+    .notNull(),
+});

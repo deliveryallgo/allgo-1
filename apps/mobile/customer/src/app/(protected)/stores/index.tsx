@@ -1,17 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState } from 'react';
+import {
   Alert,
   Image,
-  RefreshControl,
   ScrollView,
   Text,
   View,
 } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import {
-  ArrowLeft01Icon,
   Location01Icon,
   Restaurant01Icon,
   StarIcon,
@@ -29,6 +30,7 @@ import {
   AppEmptyState,
   CartFloatingBar,
   formatPaiseAsInr,
+  MobileScreenHeader,
   parseDecimalStringToPaise,
   SearchBar,
   SegmentedControl,
@@ -37,6 +39,8 @@ import {
   detectCurrentLocation,
   isValidGeoPoint,
   useToast,
+  AppLoader,
+  AppRefreshControl,
 } from '@org/ui-mobile';
 import { LocationPickerSheet } from '../../../components/location-picker-sheet';
 import { mobileCustomerApi } from '../../../lib/auth';
@@ -95,7 +99,7 @@ const SORT_OPTIONS: Array<{ value: SortOption; label: string }> = [
 export default function StoreListingScreen() {
   const params = useLocalSearchParams<{ service?: string }>();
   const { showToast } = useToast();
-  const [accent, foreground, warning] = useThemeColor(['accent', 'foreground', 'warning']);
+  const [accent, warning] = useThemeColor(['accent', 'warning']);
   const {
     identity,
     cartsByStore,
@@ -425,7 +429,7 @@ export default function StoreListingScreen() {
     return (
       <View
         key={dish.id}
-        className={`${compact ? 'w-40 bg-background' : 'w-44 bg-surface'} justify-between rounded-3xl border border-border p-2.5 shadow-sm`}
+        className={`${compact ? 'w-40 bg-background' : 'w-44 bg-surface'} justify-between rounded-3xl border border-border p-2.5 shadow-none`}
       >
         <PressableFeedback
           onPress={() => router.push(`/products/${dish.id}`)}
@@ -447,7 +451,7 @@ export default function StoreListingScreen() {
                 <HugeiconsIcon icon={Restaurant01Icon} size={24} color={accent} />
               </View>
             )}
-            <View className="absolute top-2 left-2 rounded bg-surface/95 p-0.5 shadow-sm">
+            <View className="absolute top-2 left-2 rounded bg-surface/95 p-0.5 shadow-none">
               <View
                 className={`h-3.5 w-3.5 items-center justify-center rounded border ${
                   dish.isVegetarian ? 'border-success' : 'border-danger'
@@ -570,11 +574,29 @@ export default function StoreListingScreen() {
 
   return (
     <View className="flex-1 bg-background">
+      <Stack.Screen
+        options={{
+          headerShown: true,
+          header: () => (
+            <MobileScreenHeader
+              title={title || 'Nearby Stores'}
+              description="Serviceable stores near your location"
+              onBack={() => router.back()}
+              actionLabel="Location"
+              actionIcon={Location01Icon}
+              onActionPress={() => setLocationSheetOpen(true)}
+              actionAccessibilityLabel="Change delivery location"
+              withSafeAreaTop
+              bordered
+            />
+          ),
+        }}
+      />
       <ScrollView
         className="flex-1"
         contentContainerClassName="gap-4 p-4 pb-24"
         refreshControl={
-          <RefreshControl
+          <AppRefreshControl
             refreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);
@@ -583,34 +605,6 @@ export default function StoreListingScreen() {
           />
         }
       >
-        <View className="flex-row items-center justify-between gap-3">
-          <View className="flex-row items-center gap-2.5">
-            <PressableFeedback
-              onPress={() => router.back()}
-              accessibilityRole="button"
-              accessibilityLabel="Go back"
-              className="h-9 w-9 items-center justify-center rounded-full border border-border bg-surface"
-            >
-              <HugeiconsIcon icon={ArrowLeft01Icon} size={18} color={foreground} />
-            </PressableFeedback>
-            <View className="gap-0.5">
-              <Text className="text-xl font-extrabold text-foreground capitalize">
-                {title || 'Nearby Stores'}
-              </Text>
-              <Text className="text-xs text-muted">Serviceable stores near your location</Text>
-            </View>
-          </View>
-          <PressableFeedback
-            onPress={() => setLocationSheetOpen(true)}
-            accessibilityRole="button"
-            accessibilityLabel="Change delivery location"
-            className="flex-row items-center gap-1 rounded-full border border-border bg-surface px-3 py-1.5"
-          >
-            <HugeiconsIcon icon={Location01Icon} size={14} color={accent} />
-            <Text className="text-xs font-semibold text-accent">Location</Text>
-          </PressableFeedback>
-        </View>
-
         <SearchBar
           value={search}
           onChangeText={setSearch}
@@ -814,7 +808,7 @@ export default function StoreListingScreen() {
               </Button>
             </View>
 
-            <View className="gap-3 rounded-3xl border border-border bg-surface p-3.5 shadow-sm">
+            <View className="gap-3 rounded-3xl border border-border bg-surface p-3.5 shadow-none">
               <PressableFeedback
                 onPress={() => router.push(`/stores/${spotlightRestaurant.storeId}`)}
                 accessibilityRole="button"
@@ -984,7 +978,7 @@ export default function StoreListingScreen() {
                   void loadData(page + 1, true);
                 }}
               >
-                {loadingMore ? <ActivityIndicator /> : <Button.Label>Load more</Button.Label>}
+                {loadingMore ? <AppLoader /> : <Button.Label>Load more</Button.Label>}
               </Button>
             ) : null}
           </View>

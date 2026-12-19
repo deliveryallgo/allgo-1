@@ -1,4 +1,6 @@
 import {
+  BadRequestException,
+  Body,
   Controller,
   Get,
   Param,
@@ -10,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import type { AuthenticatedIdentity } from '@org/types';
+import { updateNotificationPreferencesSchema } from '@org/validation';
 import { EMPTY, catchError, from, interval, map, merge, type Observable } from 'rxjs';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
 import { RealtimeService } from './realtime.service';
@@ -29,6 +32,25 @@ export class NotificationsController {
   @Get()
   async listMyNotifications(@CurrentIdentity() identity: AuthenticatedIdentity) {
     return this.notifications.listForUser(identity.userId);
+  }
+
+  @Get('preferences')
+  async getPreferences(@CurrentIdentity() identity: AuthenticatedIdentity) {
+    return this.notifications.getPreferences(identity.userId);
+  }
+
+  @Patch('preferences')
+  async updatePreferences(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body() body: unknown,
+  ) {
+    const parsed = updateNotificationPreferencesSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(
+        parsed.error.issues[0]?.message ?? 'Invalid notification preferences',
+      );
+    }
+    return this.notifications.updatePreferences(identity.userId, parsed.data);
   }
 
   @Patch(':id/read')

@@ -18,7 +18,7 @@ export function JobOfferCard({
   onDecline,
 }: JobOfferCardProps) {
   return (
-    <View className="gap-3.5 rounded-3xl border border-accent/35 bg-surface p-4 shadow-sm">
+    <View className="gap-3.5 rounded-3xl border border-accent/35 bg-surface p-4 shadow-none">
       <View className="flex-row items-center justify-between gap-2">
         <View className="gap-0.5">
           <Text className="text-[11px] font-bold tracking-wider text-accent uppercase">

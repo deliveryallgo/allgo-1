@@ -96,7 +96,7 @@ export function LocationPicker({
   };
 
   return (
-    <View className="border-border gap-3 rounded-2xl border bg-surface p-3.5 shadow-sm">
+    <View className="border-border gap-3 rounded-2xl border bg-surface p-3.5 shadow-none">
       <View className="flex-row items-center gap-2">
         <Input
           value={query}

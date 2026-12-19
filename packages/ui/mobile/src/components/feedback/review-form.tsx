@@ -28,7 +28,7 @@ export function ReviewForm({ onSubmit, isSubmitting = false, tags, subRatings }:
   const hasExtras = Boolean(tags?.length || subRatings?.length);
 
   return (
-    <View className="gap-3 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+    <View className="gap-3 rounded-3xl border border-border bg-surface p-4 shadow-none">
       <Text className="text-sm font-semibold text-foreground">Rate your experience</Text>
       <RatingStars value={rating} onChange={setRating} />
       {subRatings?.map((sub) => (

@@ -11,7 +11,35 @@ import {
   orders,
   partnerAvailability,
   pushDeviceTokens,
+  userNotificationPreferences,
 } from '@org/database';
+import type { NotificationPreferences } from '@org/types';
+
+export type NotificationCategory = 'promotions' | 'securityAlerts' | 'orderUpdates' | 'general';
+
+export function classifyNotificationCategory(eventType: string): NotificationCategory {
+  const normalized = eventType.toLowerCase();
+  if (/promo|offer|coupon|campaign|discount/.test(normalized)) {
+    return 'promotions';
+  }
+  if (/security|session|login|device|logout|password|otp/.test(normalized)) {
+    return 'securityAlerts';
+  }
+  if (/order|ride|delivery|parcel|laundry|trip|payout|job|booking/.test(normalized)) {
+    return 'orderUpdates';
+  }
+  return 'general';
+}
+
+export function shouldSendPushForPreferences(
+  eventType: string,
+  prefs: NotificationPreferences,
+): boolean {
+  if (!prefs.pushEnabled) return false;
+  const category = classifyNotificationCategory(eventType);
+  if (category === 'general') return true;
+  return prefs[category];
+}
 import { filter, map, Observable, Subject } from 'rxjs';
 
 export interface RealtimeEvent {
@@ -289,6 +317,21 @@ export class RealtimeService implements OnModuleDestroy {
     if (provider === 'console') return;
 
     const db = getDb();
+    const [prefsRow] = await db
+      .select({
+        pushEnabled: userNotificationPreferences.pushEnabled,
+        orderUpdates: userNotificationPreferences.orderUpdates,
+        promotions: userNotificationPreferences.promotions,
+        securityAlerts: userNotificationPreferences.securityAlerts,
+      })
+      .from(userNotificationPreferences)
+      .where(eq(userNotificationPreferences.userId, input.userId))
+      .limit(1);
+
+    if (prefsRow && !shouldSendPushForPreferences(input.eventType, prefsRow)) {
+      return;
+    }
+
     const tokens = await db
       .select({ token: pushDeviceTokens.token, platform: pushDeviceTokens.platform })
       .from(pushDeviceTokens)

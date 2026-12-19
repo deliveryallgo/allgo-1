@@ -1,7 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState } from 'react';
+import {
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { Button, Input } from 'heroui-native';
-import { AppEmptyState, BottomSheet, SearchBar, StockAdjuster, useToast } from '@org/ui-mobile';
+import { AppEmptyState, BottomSheet, SearchBar, StockAdjuster, useToast ,  AppLoader,
+} from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
 
@@ -425,7 +435,7 @@ export default function MerchantInventoryScreen() {
   if (loading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
+        <AppLoader size="lg" />
       </View>
     );
   }
@@ -670,7 +680,7 @@ export default function MerchantInventoryScreen() {
       >
         <View className="gap-3 pb-6">
           {ordersLoading ? (
-            <ActivityIndicator />
+            <AppLoader />
           ) : activeOrders.length === 0 ? (
             <Text className="text-sm text-muted">
               No active pre-dispatch orders found for this store.

@@ -65,3 +65,14 @@ export const updatePlatformBannerSchema = z
     message: 'Banner end time must be after its start time',
     path: ['endsAt'],
   });
+
+export const updateNotificationPreferencesSchema = z.object({
+  pushEnabled: z.boolean().optional(),
+  orderUpdates: z.boolean().optional(),
+  promotions: z.boolean().optional(),
+  securityAlerts: z.boolean().optional(),
+});
+
+export type UpdateNotificationPreferencesInput = z.infer<
+  typeof updateNotificationPreferencesSchema
+>;

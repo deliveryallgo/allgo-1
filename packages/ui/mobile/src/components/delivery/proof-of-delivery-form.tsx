@@ -32,7 +32,7 @@ export function ProofOfDeliveryForm({
   const noun = mode === 'pickup' ? 'Pickup' : 'Delivery';
 
   return (
-    <View className="gap-3 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+    <View className="gap-3 rounded-3xl border border-border bg-surface p-4 shadow-none">
       <Text className="text-sm font-semibold text-foreground">{`Proof of ${noun}`}</Text>
       <Input
         value={recipientName}

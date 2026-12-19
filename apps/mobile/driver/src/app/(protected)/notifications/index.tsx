@@ -1,8 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState } from 'react';
+import {
+  ScrollView,
+  View,
+} from 'react-native';
 import { router } from 'expo-router';
 import { Button, Chip } from 'heroui-native';
-import { AppEmptyState, BrandHeader, NotificationList, useLivePolling, useToast } from '@org/ui-mobile';
+import { AppEmptyState, BrandHeader, NotificationList, useLivePolling, useToast ,  AppLoader,
+  AppRefreshControl,
+} from '@org/ui-mobile';
 import { mobileDriverApi } from '../../../lib/auth';
 
 interface NotificationRecord {
@@ -99,7 +108,7 @@ export default function DriverNotificationsScreen() {
   if (loading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
+        <AppLoader size="lg" />
       </View>
     );
   }
@@ -109,7 +118,7 @@ export default function DriverNotificationsScreen() {
       className="flex-1 bg-background"
       contentContainerClassName="gap-4 p-4 pb-8"
       refreshControl={
-        <RefreshControl
+        <AppRefreshControl
           refreshing={refreshing}
           onRefresh={async () => {
             setRefreshing(true);

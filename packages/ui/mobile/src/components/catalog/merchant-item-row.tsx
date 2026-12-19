@@ -41,7 +41,7 @@ export function MerchantItemRow({
     numericCompareAt > numericPrice;
 
   return (
-    <View className="flex-row items-center justify-between gap-3 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+    <View className="flex-row items-center justify-between gap-3 rounded-3xl border border-border bg-surface p-4 shadow-none">
       <View className="flex-1 gap-1.5">
         <View className="flex-row flex-wrap items-center gap-2">
           <Text className="text-sm font-bold text-foreground" numberOfLines={1}>

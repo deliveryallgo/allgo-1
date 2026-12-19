@@ -1,9 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
-import { Button, Card, PressableFeedback } from 'heroui-native';
-import { AppEmptyState, BrandHeader, StatusBadge, useToast } from '@org/ui-mobile';
-import { mobileCustomerApi } from '../../../lib/auth';
+import { Button, Card, PressableFeedback, Typography } from 'heroui-native';
+import {
+  AppEmptyState,
+  BrandHeader,
+  ScreenErrorState,
+  SectionHeader,
+  StatusBadge,
+  StoreCardSkeleton,
+  AppRefreshControl,
+} from '@org/ui-mobile';
+import { useAsyncResource } from '../../../hooks/use-async-resource';
+import { laundryApi } from '../../../services/api/services.api';
 
 interface LaundryShop {
   id: string;
@@ -27,157 +35,144 @@ interface LaundryBooking {
 }
 
 export default function CustomerLaundryHomeScreen() {
-  const { showToast } = useToast();
-  const [shops, setShops] = useState<LaundryShop[]>([]);
-  const [bookings, setBookings] = useState<LaundryBooking[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const loadData = useCallback(async () => {
-    setError(null);
-    try {
+  const {
+    data,
+    loading,
+    refreshing,
+    error,
+    reload,
+    refresh,
+  } = useAsyncResource(
+    async () => {
       const [shopsRes, bookingsRes] = await Promise.all([
-        mobileCustomerApi.request<LaundryShop[]>('/laundry/shops'),
-        mobileCustomerApi.request<LaundryBooking[]>('/laundry/bookings').catch(() => []),
+        laundryApi.listShops<LaundryShop[]>(),
+        laundryApi.listBookings<LaundryBooking[]>().catch(() => [] as LaundryBooking[]),
       ]);
-      setShops(Array.isArray(shopsRes) ? shopsRes : []);
-      setBookings(Array.isArray(bookingsRes) ? bookingsRes : []);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to load laundry shops';
-      setError(msg);
-      showToast({ title: 'Laundry load failed', description: msg, tone: 'danger' });
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [showToast]);
+      return {
+        shops: Array.isArray(shopsRes) ? shopsRes : [],
+        bookings: Array.isArray(bookingsRes) ? bookingsRes : [],
+      };
+    },
+    [],
+    { errorFallback: 'Unable to load laundry shops' },
+  );
 
-  useEffect(() => {
-    void loadData();
-  }, [loadData]);
-
-  if (loading) {
-    return (
-      <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
-      </View>
-    );
-  }
+  const shops = data?.shops ?? [];
+  const bookings = data?.bookings ?? [];
 
   return (
     <ScrollView
       className="flex-1 bg-background"
       contentContainerClassName="gap-4 p-4 pb-10"
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={() => {
-            setRefreshing(true);
-            void loadData();
-          }}
-        />
-      }
+      refreshControl={<AppRefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
     >
       <BrandHeader subtitle="ALLGO LAUNDRY • WASH, IRON & DRY CLEAN" />
 
-      {error ? (
-        <View className="items-center gap-3 rounded-3xl border border-border bg-surface p-6">
-          <Text className="text-center text-sm text-danger">{error}</Text>
-          <Button size="sm" onPress={() => void loadData()}>
-            <Button.Label>Retry</Button.Label>
-          </Button>
-        </View>
-      ) : null}
+      {loading ? (
+        <StoreCardSkeleton count={3} />
+      ) : error ? (
+        <ScreenErrorState
+          title="Unable to load laundry shops"
+          message={error}
+          retryLabel="Retry"
+          onRetry={() => void reload()}
+        />
+      ) : (
+        <>
+          <View className="gap-2">
+            <SectionHeader title="Laundry Shops" />
+            {shops.length === 0 ? (
+              <AppEmptyState
+                title="No laundry shops available"
+                description="Check back soon as AllGo laundry partners onboard in your area."
+              />
+            ) : (
+              <View className="gap-3">
+                {shops.map((shop) => (
+                  <PressableFeedback
+                    key={shop.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Select ${shop.name}`}
+                    onPress={() => router.push(`/laundry/${shop.id}` as never)}
+                  >
+                    <Card className="gap-2 rounded-3xl border border-border bg-surface p-4">
+                      <View className="flex-row items-center justify-between gap-2">
+                        <Typography className="flex-1 text-base font-bold text-foreground">
+                          {shop.name}
+                        </Typography>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="rounded-full"
+                          onPress={() => router.push(`/laundry/${shop.id}` as never)}
+                        >
+                          <Button.Label>Select →</Button.Label>
+                        </Button>
+                      </View>
+                      {shop.addressLine1 || shop.city ? (
+                        <Typography className="text-xs text-muted">
+                          {[shop.addressLine1, shop.city].filter(Boolean).join(', ')}
+                        </Typography>
+                      ) : null}
+                    </Card>
+                  </PressableFeedback>
+                ))}
+              </View>
+            )}
+          </View>
 
-      <View className="gap-2">
-        <Text className="text-base font-bold text-foreground">Laundry Shops</Text>
-        {shops.length === 0 ? (
-          <AppEmptyState
-            title="No laundry shops available"
-            description="Check back soon as AllGo laundry partners onboard in your area."
-          />
-        ) : (
-          <View className="gap-3">
-            {shops.map((shop) => (
-              <PressableFeedback
-                key={shop.id}
-                onPress={() => router.push(`/laundry/${shop.id}` as never)}
-              >
-                <Card className="gap-2 rounded-3xl border border-border bg-surface p-4">
-                  <View className="flex-row items-center justify-between gap-2">
-                    <Text className="flex-1 text-base font-bold text-foreground">{shop.name}</Text>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      className="rounded-full"
-                      onPress={() => router.push(`/laundry/${shop.id}` as never)}
+          <View className="gap-2">
+            <SectionHeader title="Your Laundry Bookings" />
+            {bookings.length === 0 ? (
+              <AppEmptyState
+                title="No laundry bookings yet"
+                description="Pick a laundry shop above to schedule a pickup."
+              />
+            ) : (
+              <View className="gap-3">
+                {bookings.map((booking) => {
+                  const displayTotal = booking.adjustedTotalAmount ?? booking.totalAmount;
+                  const displaySlot = booking.pickupSlot ?? booking.pickupTimeSlot ?? '';
+                  return (
+                    <PressableFeedback
+                      key={booking.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Track laundry booking ${booking.id.slice(0, 8)}`}
+                      onPress={() => router.push(`/laundry/bookings/${booking.id}` as never)}
                     >
-                      <Button.Label>Select →</Button.Label>
-                    </Button>
-                  </View>
-                  {shop.addressLine1 || shop.city ? (
-                    <Text className="text-xs text-muted">
-                      {[shop.addressLine1, shop.city].filter(Boolean).join(', ')}
-                    </Text>
-                  ) : null}
-                </Card>
-              </PressableFeedback>
-            ))}
+                      <Card className="gap-1.5 rounded-3xl border border-border bg-surface p-4">
+                        <View className="flex-row items-center justify-between gap-2">
+                          <Typography className="flex-1 text-sm font-bold text-foreground">
+                            {booking.storeName ||
+                              booking.bookingNumber ||
+                              `Booking #${booking.id.slice(0, 8)}`}
+                          </Typography>
+                          <StatusBadge kind="order" status={booking.status} />
+                        </View>
+                        {booking.pickupDate ? (
+                          <Typography className="text-xs text-muted">
+                            Pickup: {booking.pickupDate} {displaySlot}
+                          </Typography>
+                        ) : null}
+                        <View className="flex-row items-center justify-between gap-2 pt-0.5">
+                          {displayTotal !== undefined && displayTotal !== null ? (
+                            <Typography className="text-xs font-semibold text-accent">
+                              Total: ₹{Number(displayTotal).toFixed(2)}
+                            </Typography>
+                          ) : (
+                            <View />
+                          )}
+                          <Typography className="text-xs font-semibold text-accent">Track →</Typography>
+                        </View>
+                      </Card>
+                    </PressableFeedback>
+                  );
+                })}
+              </View>
+            )}
           </View>
-        )}
-      </View>
-
-      <View className="gap-2">
-        <Text className="text-base font-bold text-foreground">Your Laundry Bookings</Text>
-        {bookings.length === 0 ? (
-          <AppEmptyState
-            title="No laundry bookings yet"
-            description="Pick a laundry shop above to schedule a pickup."
-          />
-        ) : (
-          <View className="gap-3">
-            {bookings.map((booking) => {
-              const displayTotal = booking.adjustedTotalAmount ?? booking.totalAmount;
-              const displaySlot = booking.pickupSlot ?? booking.pickupTimeSlot ?? '';
-              return (
-                <PressableFeedback
-                  key={booking.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Track laundry booking ${booking.id.slice(0, 8)}`}
-                  onPress={() => router.push(`/laundry/bookings/${booking.id}` as never)}
-                >
-                  <Card className="gap-1.5 rounded-3xl border border-border bg-surface p-4">
-                    <View className="flex-row items-center justify-between gap-2">
-                      <Text className="flex-1 text-sm font-bold text-foreground">
-                        {booking.storeName ||
-                          booking.bookingNumber ||
-                          `Booking #${booking.id.slice(0, 8)}`}
-                      </Text>
-                      <StatusBadge kind="order" status={booking.status} />
-                    </View>
-                    {booking.pickupDate ? (
-                      <Text className="text-xs text-muted">
-                        Pickup: {booking.pickupDate} {displaySlot}
-                      </Text>
-                    ) : null}
-                    <View className="flex-row items-center justify-between gap-2 pt-0.5">
-                      {displayTotal !== undefined && displayTotal !== null ? (
-                        <Text className="text-xs font-semibold text-accent">
-                          Total: ₹{Number(displayTotal).toFixed(2)}
-                        </Text>
-                      ) : (
-                        <View />
-                      )}
-                      <Text className="text-xs font-semibold text-accent">Track →</Text>
-                    </View>
-                  </Card>
-                </PressableFeedback>
-              );
-            })}
-          </View>
-        )}
-      </View>
+        </>
+      )}
     </ScrollView>
   );
 }

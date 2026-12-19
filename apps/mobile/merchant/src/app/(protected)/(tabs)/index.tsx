@@ -1,9 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, Switch, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useState } from 'react';
+import {
+  ScrollView,
+  Switch,
+  View,
+} from 'react-native';
 import { router } from 'expo-router';
 import { Button, Card, Chip, Spinner, Typography } from 'heroui-native';
 import type { OrderSummary } from '@org/types';
-import { AppEmptyState, BrandHeader, KpiGrid, OrderCard, useLivePolling, useToast } from '@org/ui-mobile';
+import { AppEmptyState, BrandHeader, KpiGrid, OrderCard, useLivePolling, useToast ,  AppRefreshControl,
+} from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../lib/auth';
 import { useMerchantEventsStream } from '../../../lib/events-stream';
 import { useSession } from '../../../store/session';
@@ -101,7 +109,7 @@ export default function MerchantDashboardScreen() {
       className="flex-1 bg-background"
       contentContainerClassName="gap-4 p-4 pb-8"
       refreshControl={
-        <RefreshControl
+        <AppRefreshControl
           refreshing={refreshing}
           onRefresh={async () => {
             setRefreshing(true);

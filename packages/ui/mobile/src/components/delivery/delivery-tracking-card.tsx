@@ -48,7 +48,7 @@ export function DeliveryTrackingCard({
     : 'P';
 
   return (
-    <View className="border-border gap-3.5 rounded-3xl border bg-surface p-4 shadow-sm">
+    <View className="border-border gap-3.5 rounded-3xl border bg-surface p-4 shadow-none">
       <View className="flex-row items-center justify-between gap-2">
         <View className="min-w-0 flex-1">
           <Text className="text-xs font-medium text-muted">Live Delivery Status</Text>

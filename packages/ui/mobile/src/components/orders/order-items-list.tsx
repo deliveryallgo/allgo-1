@@ -27,7 +27,7 @@ export interface OrderItemsListProps {
 /** Shared line-item list for Food, Grocery, Laundry and Parcel orders. */
 export function OrderItemsList({ items, currency, actionLabel, onAction }: OrderItemsListProps) {
   return (
-    <View className="gap-3 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+    <View className="gap-3 rounded-3xl border border-border bg-surface p-4 shadow-none">
       {items.map((item) => {
         const percent = calculateDiscountPercent(item.unitPrice, item.mrp);
         return (

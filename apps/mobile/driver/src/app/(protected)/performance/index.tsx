@@ -1,7 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useState } from 'react';
+import {
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { Button, Card } from 'heroui-native';
-import { AppEmptyState, useToast } from '@org/ui-mobile';
+import { AppEmptyState, useToast ,  AppLoader,
+  AppRefreshControl,
+} from '@org/ui-mobile';
 import { mobileDriverApi } from '../../../lib/auth';
 
 interface PartnerRatingRow {
@@ -55,7 +64,7 @@ export default function DriverPerformanceScreen() {
   if (loading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
+        <AppLoader size="lg" />
       </View>
     );
   }
@@ -102,7 +111,7 @@ export default function DriverPerformanceScreen() {
       className="flex-1 bg-background"
       contentContainerClassName="gap-4 p-4 pb-8"
       refreshControl={
-        <RefreshControl
+        <AppRefreshControl
           refreshing={refreshing}
           onRefresh={async () => {
             setRefreshing(true);

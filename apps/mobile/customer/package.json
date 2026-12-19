@@ -25,10 +25,12 @@
     "@org/constants": "workspace:*",
     "@org/types": "workspace:*",
     "@org/ui-mobile": "workspace:*",
+    "@shopify/flash-list": "^2.3.3",
     "@testing-library/react-native": "*",
     "expo": "^58.1.2",
     "expo-constants": "^58.0.0",
     "expo-font": "~58.0.12",
+    "expo-image-picker": "^58.0.10",
     "expo-linking": "^58.0.0",
     "expo-location": "^58.0.24",
     "expo-network": "^58.0.6",
@@ -55,7 +57,8 @@
     "react-native-worklets": "0.13.0",
     "tailwind-merge": "^3.7.2",
     "tailwind-variants": "^3.3.1",
-    "uniwind": "^1.14.0"
+    "uniwind": "^1.14.0",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "tailwindcss": "^4.3.5"

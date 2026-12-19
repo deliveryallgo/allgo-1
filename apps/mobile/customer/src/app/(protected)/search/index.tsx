@@ -1,31 +1,39 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshControl, ScrollView, Text, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import {
+  ArrowLeft01Icon,
   Cancel01Icon,
-  Clock01Icon,
   Car01Icon,
+  Clock01Icon,
   Location01Icon,
   PackageIcon,
 } from '@hugeicons/core-free-icons';
-import { Button, Card, PressableFeedback, Typography } from 'heroui-native';
+import { Button, Card, PressableFeedback, Tabs, Typography } from 'heroui-native';
 import { useThemeColor } from 'heroui-native/hooks';
 import type { NearbyStoreResult } from '@org/types';
 import {
   AppEmptyState,
+  AppFlashList,
   CartFloatingBar,
+  ScreenErrorState,
   SearchBar,
   SegmentedControl,
-  SkeletonCard,
   StoreCard,
+  StoreCardSkeleton,
   detectCurrentLocation,
   formatPaiseAsInr,
   isValidGeoPoint,
 } from '@org/ui-mobile';
 import { LocationPickerSheet } from '../../../components/location-picker-sheet';
-import { mobileCustomerApi } from '../../../lib/auth';
+import { getApiErrorMessage } from '../../../config/api';
+import { addressesApi } from '../../../services/api/addresses.api';
+import { catalogApi } from '../../../services/api/catalog.api';
+import { useLocationStore } from '../../../store/location.store';
 import { useSession } from '../../../store/session';
 
 const RECENT_SEARCHES_KEY = 'allgo_customer_recent_searches';
@@ -48,15 +56,15 @@ const SORT_OPTIONS: Array<{ value: SortOption; label: string }> = [
 ];
 
 interface DiscoveryResponse {
-  items: NearbyStoreResult[];
-  page: number;
-  limit: number;
-  total: number;
+  items?: NearbyStoreResult[];
 }
 
 export default function GlobalSearchScreen() {
-  const [accent, muted] = useThemeColor(['accent', 'muted']);
+  const insets = useSafeAreaInsets();
+  const [accent, foreground, muted] = useThemeColor(['accent', 'foreground', 'muted']);
   const { identity, cartsByStore } = useSession();
+  const selectedLocation = useLocationStore((s) => s.selectedLocation);
+  const setSelectedLocation = useLocationStore((s) => s.setSelectedLocation);
 
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -69,11 +77,14 @@ export default function GlobalSearchScreen() {
 
   const profileLat = identity?.customerProfile?.defaultLatitude;
   const profileLon = identity?.customerProfile?.defaultLongitude;
-  const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(() =>
-    isValidGeoPoint(profileLat, profileLon)
+  const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(() => {
+    if (selectedLocation) {
+      return { latitude: selectedLocation.latitude, longitude: selectedLocation.longitude };
+    }
+    return isValidGeoPoint(profileLat, profileLon)
       ? { latitude: profileLat as number, longitude: profileLon as number }
-      : null,
-  );
+      : null;
+  });
   const [locationSheetOpen, setLocationSheetOpen] = useState(false);
 
   const [stores, setStores] = useState<NearbyStoreResult[]>([]);
@@ -81,7 +92,6 @@ export default function GlobalSearchScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Load persisted recent searches
   useEffect(() => {
     void (async () => {
       try {
@@ -95,7 +105,7 @@ export default function GlobalSearchScreen() {
           }
         }
       } catch {
-        // SecureStore may be unavailable on web/unsupported environments
+        // SecureStore may be unavailable on web
       }
     })();
   }, []);
@@ -122,7 +132,6 @@ export default function GlobalSearchScreen() {
     [persistRecentSearches, recentSearches],
   );
 
-  // 350ms debounce for search input
   useEffect(() => {
     const timer = setTimeout(() => {
       const trimmed = searchInput.trim();
@@ -136,20 +145,31 @@ export default function GlobalSearchScreen() {
   }, [searchInput]);
 
   const resolveCoordinates = useCallback(async () => {
+    if (selectedLocation) {
+      setCoords({ latitude: selectedLocation.latitude, longitude: selectedLocation.longitude });
+      return;
+    }
     if (isValidGeoPoint(profileLat, profileLon)) {
       setCoords({ latitude: profileLat as number, longitude: profileLon as number });
       return;
     }
     try {
-      const addresses =
-        await mobileCustomerApi.request<
-          Array<{ latitude?: number; longitude?: number; isDefault?: boolean }>
-        >('/customers/addresses');
+      const addresses = await addressesApi.list<{
+        label?: string;
+        city?: string;
+        latitude?: number;
+        longitude?: number;
+        isDefault?: boolean;
+      }>();
       const preferred = addresses.find((a) => a.isDefault) ?? addresses[0];
       if (preferred && isValidGeoPoint(preferred.latitude, preferred.longitude)) {
-        setCoords({
-          latitude: preferred.latitude as number,
-          longitude: preferred.longitude as number,
+        const lat = preferred.latitude as number;
+        const lon = preferred.longitude as number;
+        setCoords({ latitude: lat, longitude: lon });
+        setSelectedLocation({
+          label: preferred.label || preferred.city || 'Saved Location',
+          latitude: lat,
+          longitude: lon,
         });
         return;
       }
@@ -159,8 +179,13 @@ export default function GlobalSearchScreen() {
     const detected = await detectCurrentLocation();
     if (detected) {
       setCoords({ latitude: detected.latitude, longitude: detected.longitude });
+      setSelectedLocation({
+        label: detected.city || detected.displayName || 'Current Location',
+        latitude: detected.latitude,
+        longitude: detected.longitude,
+      });
     }
-  }, [profileLat, profileLon]);
+  }, [profileLat, profileLon, selectedLocation, setSelectedLocation]);
 
   useEffect(() => {
     void resolveCoordinates();
@@ -169,12 +194,7 @@ export default function GlobalSearchScreen() {
   const isStoreVertical = vertical === 'all' || vertical === 'food' || vertical === 'grocery';
 
   const loadStores = useCallback(async () => {
-    if (!isStoreVertical) {
-      setLoading(false);
-      setRefreshing(false);
-      return;
-    }
-    if (!coords) {
+    if (!isStoreVertical || !coords) {
       setLoading(false);
       setRefreshing(false);
       return;
@@ -192,12 +212,10 @@ export default function GlobalSearchScreen() {
       if (debouncedSearch) {
         query.set('search', debouncedSearch);
       }
-      const res = await mobileCustomerApi.request<DiscoveryResponse>(
-        `/discovery/nearby?${query.toString()}`,
-      );
-      setStores(res.items ?? []);
+      const res = (await catalogApi.getNearbyStores(query)) as DiscoveryResponse | NearbyStoreResult[];
+      setStores(Array.isArray(res) ? res : (res.items ?? []));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to search nearby stores');
+      setError(getApiErrorMessage(err, 'Unable to search nearby stores'));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -231,293 +249,247 @@ export default function GlobalSearchScreen() {
   const cartItemCount = cartSummaries.reduce((total, cart) => total + cart.itemCount, 0);
   const cartSubtotalPaise = cartSummaries.reduce((total, cart) => total + cart.subtotalPaise, 0);
 
-  return (
-    <View className="flex-1 bg-background">
-      <ScrollView
-        className="flex-1"
-        contentContainerClassName="gap-4 p-4 pb-24"
-        keyboardShouldPersistTaps="handled"
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => {
-              setRefreshing(true);
-              void loadStores();
-            }}
-          />
-        }
+  const listHeader = (
+    <View className="mb-3 gap-3">
+      {/* Animated scrollable HeroUI Native Tabs */}
+      <Tabs
+        value={vertical}
+        onValueChange={(next) => setVertical(next as VerticalFilter)}
+        variant="secondary"
       >
-        <View className="flex-row items-center gap-2">
-          <View className="flex-1">
-            <SearchBar
-              value={searchInput}
-              onChangeText={setSearchInput}
-              placeholder="Search stores, dishes, groceries..."
-            />
-          </View>
-          <PressableFeedback
-            onPress={() => setLocationSheetOpen(true)}
-            accessibilityRole="button"
-            accessibilityLabel="Change delivery location"
-            className="h-12 w-12 items-center justify-center rounded-xl border border-border bg-surface"
-          >
-            <HugeiconsIcon icon={Location01Icon} size={18} color={accent} />
-          </PressableFeedback>
-        </View>
+        <Tabs.List className="w-full">
+          <Tabs.ScrollView scrollAlign="center" showsHorizontalScrollIndicator={false}>
+            <Tabs.Indicator />
+            {VERTICAL_CHIPS.map((chip) => (
+              <Tabs.Trigger key={chip.id} value={chip.id}>
+                <Tabs.Label className="text-xs font-semibold">{chip.label}</Tabs.Label>
+              </Tabs.Trigger>
+            ))}
+          </Tabs.ScrollView>
+        </Tabs.List>
+      </Tabs>
 
-        {/* Vertical / Category Chips */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          <View className="flex-row gap-2">
-            {VERTICAL_CHIPS.map((chip) => {
-              const selected = vertical === chip.id;
-              return (
+      {/* Recent searches (minimal list rows when input is empty) */}
+      {recentSearches.length > 0 && !searchInput.trim() ? (
+        <View className="gap-1 pt-1">
+          <View className="flex-row items-center justify-between">
+            <Typography className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+              Recent
+            </Typography>
+            <Button
+              variant="ghost"
+              size="sm"
+              onPress={() => void persistRecentSearches([])}
+              className="min-h-8 px-2"
+            >
+              <Button.Label className="text-xs font-medium text-accent">Clear</Button.Label>
+            </Button>
+          </View>
+          <View>
+            {recentSearches.map((term, idx) => (
+              <View
+                key={term}
+                className={`flex-row items-center justify-between py-2.5 ${
+                  idx < recentSearches.length - 1 ? 'border-b border-border/50' : ''
+                }`}
+              >
                 <PressableFeedback
-                  key={chip.id}
-                  onPress={() => setVertical(chip.id)}
+                  onPress={() => setSearchInput(term)}
                   accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  className={`rounded-full border px-4 py-2 ${
-                    selected ? 'border-accent bg-accent' : 'border-border bg-surface'
+                  accessibilityLabel={`Search ${term}`}
+                  className="flex-1 flex-row items-center gap-2.5 pr-2"
+                >
+                  <HugeiconsIcon icon={Clock01Icon} size={15} color={muted} />
+                  <Typography className="text-sm text-foreground" numberOfLines={1}>
+                    {term}
+                  </Typography>
+                </PressableFeedback>
+                <PressableFeedback
+                  onPress={() =>
+                    void persistRecentSearches(recentSearches.filter((item) => item !== term))
+                  }
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove ${term} from recent searches`}
+                  className="h-7 w-7 items-center justify-center rounded-full"
+                >
+                  <HugeiconsIcon icon={Cancel01Icon} size={14} color={muted} />
+                </PressableFeedback>
+              </View>
+            ))}
+          </View>
+        </View>
+      ) : null}
+
+      {/* Quick vertical cards for Rides & Parcels */}
+      {vertical === 'rides' ? (
+        <Card variant="secondary" className="gap-3 rounded-2xl p-4">
+          <View className="flex-row items-center gap-3">
+            <View className="h-10 w-10 items-center justify-center rounded-xl bg-accent/10">
+              <HugeiconsIcon icon={Car01Icon} size={20} color={accent} />
+            </View>
+            <View className="flex-1">
+              <Typography className="text-sm font-bold text-foreground">Book a Ride</Typography>
+              <Typography className="text-xs text-muted">
+                Instant fare estimates and quick pickups.
+              </Typography>
+            </View>
+          </View>
+          <Button size="sm" onPress={() => router.push('/rides')}>
+            <Button.Label>Go to Rides</Button.Label>
+          </Button>
+        </Card>
+      ) : vertical === 'parcels' ? (
+        <Card variant="secondary" className="gap-3 rounded-2xl p-4">
+          <View className="flex-row items-center gap-3">
+            <View className="h-10 w-10 items-center justify-center rounded-xl bg-accent/10">
+              <HugeiconsIcon icon={PackageIcon} size={20} color={accent} />
+            </View>
+            <View className="flex-1">
+              <Typography className="text-sm font-bold text-foreground">Send a Parcel</Typography>
+              <Typography className="text-xs text-muted">
+                Fast local pickup and doorstep delivery.
+              </Typography>
+            </View>
+          </View>
+          <Button size="sm" onPress={() => router.push('/parcel')}>
+            <Button.Label>Go to Parcels</Button.Label>
+          </Button>
+        </Card>
+      ) : (
+        <View className="gap-2.5 pt-1">
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} className="-mx-4" contentContainerClassName="gap-2 px-4">
+            {[
+              { active: filterOpenNow, label: 'Open now', toggle: () => setFilterOpenNow((v) => !v) },
+              { active: filterOffers, label: 'Offers', toggle: () => setFilterOffers((v) => !v) },
+              { active: filterTopRated, label: '4.0+ Rated', toggle: () => setFilterTopRated((v) => !v) },
+            ].map((chip) => (
+              <PressableFeedback
+                key={chip.label}
+                onPress={chip.toggle}
+                accessibilityRole="button"
+                accessibilityState={{ selected: chip.active }}
+                className={`rounded-full px-3 py-1.5 ${
+                  chip.active ? 'bg-foreground' : 'bg-surface-secondary'
+                }`}
+              >
+                <Typography
+                  className={`text-xs font-medium ${
+                    chip.active ? 'text-background' : 'text-foreground'
                   }`}
                 >
-                  <Text
-                    className={`text-xs font-semibold ${
-                      selected ? 'text-white' : 'text-foreground'
-                    }`}
-                  >
-                    {chip.label}
-                  </Text>
-                </PressableFeedback>
-              );
-            })}
-          </View>
-        </ScrollView>
+                  {chip.label}
+                </Typography>
+              </PressableFeedback>
+            ))}
+          </ScrollView>
+          <SegmentedControl
+            options={SORT_OPTIONS}
+            value={sortBy}
+            onChange={(val) => setSortBy(val as SortOption)}
+          />
+        </View>
+      )}
+    </View>
+  );
 
-        {/* Recent Searches */}
-        {recentSearches.length > 0 && !searchInput.trim() ? (
-          <View className="gap-2">
-            <View className="flex-row items-center justify-between">
-              <Typography className="text-xs font-semibold uppercase tracking-wide text-muted">
-                Recent Searches
-              </Typography>
-              <Button
-                variant="ghost"
-                size="sm"
-                onPress={() => void persistRecentSearches([])}
-                className="min-h-8 px-2"
-              >
-                <Button.Label className="text-xs font-semibold text-accent">Clear</Button.Label>
-              </Button>
-            </View>
-            <View className="flex-row flex-wrap gap-2">
-              {recentSearches.map((term) => (
-                <View
-                  key={term}
-                  className="flex-row items-center rounded-full border border-border bg-surface pl-3 pr-1.5 py-1"
-                >
-                  <PressableFeedback
-                    onPress={() => setSearchInput(term)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Search ${term}`}
-                    className="flex-row items-center gap-1.5 pr-1.5"
-                  >
-                    <HugeiconsIcon icon={Clock01Icon} size={13} color={muted} />
-                    <Text className="text-xs font-medium text-foreground">{term}</Text>
-                  </PressableFeedback>
-                  <PressableFeedback
-                    onPress={() =>
-                      void persistRecentSearches(recentSearches.filter((item) => item !== term))
-                    }
-                    accessibilityRole="button"
-                    accessibilityLabel={`Remove ${term} from recent searches`}
-                    className="h-5 w-5 items-center justify-center rounded-full"
-                  >
-                    <HugeiconsIcon icon={Cancel01Icon} size={12} color={muted} />
-                  </PressableFeedback>
-                </View>
-              ))}
-            </View>
-          </View>
-        ) : null}
+  return (
+    <KeyboardAvoidingView behavior="padding" className="flex-1 bg-background">
+      {/* Sticky minimalist search header */}
+      <View
+        style={{ paddingTop: insets.top + 8 }}
+        className="flex-row items-center gap-2 border-b border-border/50 bg-background px-3 pb-2.5"
+      >
+        <Button
+          variant="ghost"
+          isIconOnly
+          hitSlop={4}
+          onPress={() => router.back()}
+          className="h-9 w-9 rounded-full"
+          accessibilityLabel="Go back"
+        >
+          <HugeiconsIcon icon={ArrowLeft01Icon} size={18} color={foreground} />
+        </Button>
 
-        {/* Rides / Parcels Quick Verticals */}
-        {vertical === 'rides' ? (
-          <Card className="gap-3 rounded-3xl border border-border p-4">
-            <View className="flex-row items-center gap-3">
-              <View className="h-11 w-11 items-center justify-center rounded-2xl bg-accent/10">
-                <HugeiconsIcon icon={Car01Icon} size={22} color={accent} />
-              </View>
-              <View className="flex-1">
-                <Typography className="text-base font-bold text-foreground">
-                  Book a Ride
-                </Typography>
-                <Typography className="text-xs text-muted">
-                  Get instant fare estimates and quick pickups near you.
-                </Typography>
-              </View>
-            </View>
-            <Button onPress={() => router.push('/rides')}>
-              <Button.Label>Go to Rides</Button.Label>
-            </Button>
-          </Card>
-        ) : vertical === 'parcels' ? (
-          <Card className="gap-3 rounded-3xl border border-border p-4">
-            <View className="flex-row items-center gap-3">
-              <View className="h-11 w-11 items-center justify-center rounded-2xl bg-accent/10">
-                <HugeiconsIcon icon={PackageIcon} size={22} color={accent} />
-              </View>
-              <View className="flex-1">
-                <Typography className="text-base font-bold text-foreground">
-                  Send a Parcel
-                </Typography>
-                <Typography className="text-xs text-muted">
-                  Same-day courier delivery for packages and documents.
-                </Typography>
-              </View>
-            </View>
-            <Button onPress={() => router.push('/parcel')}>
-              <Button.Label>Send a Parcel</Button.Label>
-            </Button>
-          </Card>
-        ) : (
-          <>
-            {/* Filter Chips + Sort Control */}
-            <View className="gap-2.5">
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <View className="flex-row gap-2">
-                  <PressableFeedback
-                    onPress={() => setFilterOpenNow((prev) => !prev)}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: filterOpenNow }}
-                    className={`rounded-full border px-3.5 py-1.5 ${
-                      filterOpenNow ? 'border-accent bg-accent/10' : 'border-border bg-surface'
-                    }`}
-                  >
-                    <Text
-                      className={`text-xs font-semibold ${
-                        filterOpenNow ? 'text-accent' : 'text-foreground'
-                      }`}
-                    >
-                      Open Now
-                    </Text>
-                  </PressableFeedback>
-                  <PressableFeedback
-                    onPress={() => setFilterOffers((prev) => !prev)}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: filterOffers }}
-                    className={`rounded-full border px-3.5 py-1.5 ${
-                      filterOffers ? 'border-accent bg-accent/10' : 'border-border bg-surface'
-                    }`}
-                  >
-                    <Text
-                      className={`text-xs font-semibold ${
-                        filterOffers ? 'text-accent' : 'text-foreground'
-                      }`}
-                    >
-                      Offers
-                    </Text>
-                  </PressableFeedback>
-                  <PressableFeedback
-                    onPress={() => setFilterTopRated((prev) => !prev)}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: filterTopRated }}
-                    className={`rounded-full border px-3.5 py-1.5 ${
-                      filterTopRated ? 'border-accent bg-accent/10' : 'border-border bg-surface'
-                    }`}
-                  >
-                    <Text
-                      className={`text-xs font-semibold ${
-                        filterTopRated ? 'text-accent' : 'text-foreground'
-                      }`}
-                    >
-                      Rated 4.0+
-                    </Text>
-                  </PressableFeedback>
-                </View>
-              </ScrollView>
+        <View className="flex-1">
+          <SearchBar
+            value={searchInput}
+            onChangeText={setSearchInput}
+            placeholder="Search stores, dishes…"
+            variant="minimal"
+            autoFocus
+            returnKeyType="search"
+            onSubmitEditing={() => {
+              const trimmed = searchInput.trim();
+              setDebouncedSearch(trimmed);
+              if (trimmed.length >= 2) recordRecentSearch(trimmed);
+            }}
+          />
+        </View>
 
-              <View className="flex-row items-center justify-between gap-3">
-                <Typography className="text-xs font-semibold text-muted">Sort by</Typography>
-                <View className="w-48">
-                  <SegmentedControl options={SORT_OPTIONS} value={sortBy} onChange={setSortBy} />
-                </View>
-              </View>
-            </View>
+        <Button
+          variant="ghost"
+          isIconOnly
+          hitSlop={4}
+          onPress={() => setLocationSheetOpen(true)}
+          className="h-9 w-9 rounded-full bg-surface-secondary"
+          accessibilityLabel="Change delivery location"
+        >
+          <HugeiconsIcon icon={Location01Icon} size={16} color={accent} />
+        </Button>
+      </View>
 
-            {/* Results */}
-            {!coords ? (
-              <AppEmptyState
-                title="Choose a delivery location"
-                description="Select your location to search nearby stores and offers."
-                action={
-                  <Button onPress={() => setLocationSheetOpen(true)}>
-                    <Button.Label>Choose address</Button.Label>
-                  </Button>
-                }
-              />
-            ) : loading ? (
-              <View className="gap-3">
-                <SkeletonCard />
-                <SkeletonCard />
-                <SkeletonCard />
-              </View>
-            ) : error ? (
-              <AppEmptyState
-                title="Search failed"
-                description={error}
-                action={
-                  <Button
-                    onPress={() => {
-                      setLoading(true);
-                      void loadStores();
-                    }}
-                  >
-                    <Button.Label>Retry</Button.Label>
-                  </Button>
-                }
-              />
-            ) : filteredAndSortedStores.length === 0 ? (
-              <AppEmptyState
-                title="No matching stores"
-                description={
-                  debouncedSearch
-                    ? `No stores found for "${debouncedSearch}". Try another keyword or clear filters.`
-                    : 'Try adjusting your filters or changing your delivery location.'
-                }
-                action={
-                  filterOpenNow || filterOffers || filterTopRated || searchInput ? (
-                    <Button
-                      variant="secondary"
-                      onPress={() => {
-                        setSearchInput('');
-                        setFilterOpenNow(false);
-                        setFilterOffers(false);
-                        setFilterTopRated(false);
-                      }}
-                    >
-                      <Button.Label>Reset filters</Button.Label>
-                    </Button>
-                  ) : undefined
-                }
-              />
-            ) : (
-              <View className="gap-3">
-                <Typography className="text-xs font-semibold text-muted">
-                  {filteredAndSortedStores.length}{' '}
-                  {filteredAndSortedStores.length === 1 ? 'store' : 'stores'} found
-                </Typography>
-                {filteredAndSortedStores.map((store) => (
-                  <StoreCard
-                    key={store.storeId}
-                    store={store}
-                    onSelect={() => router.push(`/stores/${store.storeId}`)}
-                  />
-                ))}
-              </View>
-            )}
-          </>
+      <AppFlashList<NearbyStoreResult>
+        data={!isStoreVertical || loading || error || !coords ? [] : filteredAndSortedStores}
+        keyExtractor={(store) => store.storeId}
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ padding: 16, paddingBottom: cartItemCount > 0 ? 112 : 32 }}
+        refreshing={refreshing}
+        onRefresh={() => {
+          setRefreshing(true);
+          void loadStores();
+        }}
+        ListHeaderComponent={listHeader}
+        ItemSeparatorComponent={() => <View className="h-3" />}
+        renderItem={({ item: store }) => (
+          <StoreCard
+            store={store}
+            onSelect={(storeId) => router.push(`/stores/${storeId}`)}
+          />
         )}
-      </ScrollView>
+        ListEmptyComponent={
+          !isStoreVertical ? null : !coords ? (
+            <AppEmptyState
+              title="Set your delivery location"
+              description="Choose where you want your order delivered to search nearby stores."
+              action={
+                <Button size="sm" onPress={() => setLocationSheetOpen(true)}>
+                  <Button.Label>Choose location</Button.Label>
+                </Button>
+              }
+            />
+          ) : loading ? (
+            <StoreCardSkeleton count={3} />
+          ) : error ? (
+            <ScreenErrorState
+              title="Search unavailable"
+              message={error}
+              retryLabel="Retry"
+              onRetry={() => void loadStores()}
+            />
+          ) : (
+            <AppEmptyState
+              title="No matching stores"
+              description={
+                debouncedSearch
+                  ? `No results found for "${debouncedSearch}". Try a different keyword or filter.`
+                  : 'No nearby stores match your selected filters.'
+              }
+            />
+          )
+        }
+      />
 
       {cartItemCount > 0 ? (
         <View className="absolute right-4 bottom-3 left-4">
@@ -532,10 +504,12 @@ export default function GlobalSearchScreen() {
       <LocationPickerSheet
         visible={locationSheetOpen}
         onClose={() => setLocationSheetOpen(false)}
-        onLocationSelected={() => {
-          void resolveCoordinates();
+        onLocationSelected={async () => {
+          setSelectedLocation(null);
+          await resolveCoordinates();
+          await loadStores();
         }}
       />
-    </View>
+    </KeyboardAvoidingView>
   );
 }

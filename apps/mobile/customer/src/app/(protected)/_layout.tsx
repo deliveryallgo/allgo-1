@@ -1,4 +1,5 @@
-import { Stack } from 'expo-router';
+import { useEffect } from 'react';
+import { Stack, useRouter, useSegments } from 'expo-router';
 import { resolveIdentityRoute } from '@org/auth/client';
 import { useMobileStackScreenOptions } from '@org/ui-mobile';
 import { useSession } from '../../store/session';
@@ -6,22 +7,37 @@ import { useSession } from '../../store/session';
 export default function ProtectedLayout() {
   const stackScreenOptions = useMobileStackScreenOptions();
   const { identity } = useSession();
+  const router = useRouter();
+  const segments = useSegments();
   const isHomeReady = resolveIdentityRoute(identity, 'customer') === 'home';
+
+  useEffect(() => {
+    const onRegister = (segments as string[]).includes('register');
+    if (identity && !isHomeReady && !onRegister) {
+      router.replace('/(protected)/register');
+    }
+  }, [identity, isHomeReady, router, segments]);
 
   return (
     <Stack screenOptions={stackScreenOptions}>
       <Stack.Protected guard={isHomeReady}>
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="addresses/index" />
-        <Stack.Screen name="bundle/index" />
-        <Stack.Screen name="cart/index" />
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="addresses/index"
+          options={{ headerShown: true, title: 'Saved Addresses' }}
+        />
+        <Stack.Screen
+          name="bundle/index"
+          options={{ headerShown: true, title: 'OneGo Bundle' }}
+        />
+        <Stack.Screen name="cart/index" options={{ headerShown: true, title: 'Your Cart' }} />
         <Stack.Screen name="checkout/index" options={{ headerShown: true, title: 'Checkout' }} />
         <Stack.Screen name="content/[slug]" options={{ headerShown: true, title: 'Information' }} />
-        <Stack.Screen name="dishes/index" options={{ headerShown: false }} />
         <Stack.Screen
-          name="laundry/index"
-          options={{ headerShown: true, title: 'AllGo Laundry' }}
+          name="dishes/index"
+          options={{ headerShown: true, title: 'Popular Dishes' }}
         />
+        <Stack.Screen name="laundry/index" options={{ headerShown: true, title: 'Laundry' }} />
         <Stack.Screen
           name="laundry/[storeId]"
           options={{ headerShown: true, title: 'Schedule Laundry' }}
@@ -30,7 +46,10 @@ export default function ProtectedLayout() {
           name="laundry/bookings/[bookingId]"
           options={{ headerShown: true, title: 'Laundry Tracking' }}
         />
-        <Stack.Screen name="notifications/index" />
+        <Stack.Screen
+          name="notifications/index"
+          options={{ headerShown: true, title: 'Notifications' }}
+        />
         <Stack.Screen
           name="offers/index"
           options={{ headerShown: true, title: 'Offers & Coupons' }}
@@ -39,7 +58,10 @@ export default function ProtectedLayout() {
           name="orders/[orderId]"
           options={{ headerShown: true, title: 'Order Details' }}
         />
-        <Stack.Screen name="parcel/index" />
+        <Stack.Screen
+          name="parcel/index"
+          options={{ headerShown: true, title: 'Send a Parcel' }}
+        />
         <Stack.Screen
           name="parcel/[id]"
           options={{ headerShown: true, title: 'Parcel Tracking' }}
@@ -48,14 +70,29 @@ export default function ProtectedLayout() {
           name="products/[productId]"
           options={{ headerShown: true, title: 'Product Details' }}
         />
-        <Stack.Screen name="rides/index" />
+        <Stack.Screen
+          name="profile/edit"
+          options={{ headerShown: true, title: 'Edit Profile' }}
+        />
+        <Stack.Screen
+          name="settings/index"
+          options={{ headerShown: true, title: 'Settings' }}
+        />
+        <Stack.Screen name="rides/index" options={{ headerShown: false }} />
         <Stack.Screen
           name="rides/[tripId]"
           options={{ headerShown: true, title: 'Ride Tracking' }}
         />
-        <Stack.Screen name="search/index" options={{ headerShown: true, title: 'Search' }} />
-        <Stack.Screen name="services/index" />
-        <Stack.Screen name="stores/index" options={{ headerShown: true, title: 'Nearby Stores' }} />
+        <Stack.Screen
+          name="rides/payment"
+          options={{ headerShown: true, title: 'Ride Payment' }}
+        />
+        <Stack.Screen name="search/index" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="services/index"
+          options={{ headerShown: true, title: 'All Services' }}
+        />
+        <Stack.Screen name="stores/index" options={{ headerShown: false }} />
         <Stack.Screen name="stores/[storeId]" options={{ headerShown: true, title: 'Store' }} />
         <Stack.Screen
           name="support/index"
@@ -66,7 +103,10 @@ export default function ProtectedLayout() {
           options={{ headerShown: true, title: 'Support Request' }}
         />
       </Stack.Protected>
-      <Stack.Screen name="register" options={{ title: 'Complete your profile' }} />
+      <Stack.Screen
+        name="register"
+        options={{ headerShown: true, title: 'Complete Profile' }}
+      />
     </Stack>
   );
 }

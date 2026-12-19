@@ -17,8 +17,8 @@ export function DutyToggle({
       variant="secondary"
       className={
         isOnline
-          ? 'flex-row items-center justify-between gap-3 rounded-3xl border border-success/30 p-4 shadow-sm'
-          : 'flex-row items-center justify-between gap-3 rounded-3xl border border-border p-4 shadow-sm'
+          ? 'flex-row items-center justify-between gap-3 rounded-3xl border border-success/30 p-4 shadow-none'
+          : 'flex-row items-center justify-between gap-3 rounded-3xl border border-border p-4 shadow-none'
       }
     >
       <View className="flex-1 gap-1">

@@ -16,7 +16,7 @@ export function getDbPool(): Pool {
       connectionString: env.DATABASE_URL,
       max: env.DB_POOL_MAX,
       idleTimeoutMillis: 20_000,
-      connectionTimeoutMillis: 5_000,
+      connectionTimeoutMillis: 15_000,
       maxUses: 7_500,
       allowExitOnIdle: true,
     });

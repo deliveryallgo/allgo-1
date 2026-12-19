@@ -1,8 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Linking, RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useState } from 'react';
+import { Linking,
+  Text,
+  View,
+} from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Button, Input } from 'heroui-native';
-import { AppEmptyState, ListRow, SkeletonCard } from '@org/ui-mobile';
+import { AppEmptyState, AppKeyboardScrollView, ListRow, SkeletonCard, AppRefreshControl,
+} from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
 
 interface SupportFaq {
@@ -72,11 +79,11 @@ export default function CustomerSupportScreen() {
   }, [load]);
 
   return (
-    <ScrollView
+    <AppKeyboardScrollView
       className="flex-1 bg-background"
       contentContainerClassName="gap-4 p-4 pb-8"
       refreshControl={
-        <RefreshControl
+        <AppRefreshControl
           refreshing={refreshing}
           onRefresh={() => {
             setRefreshing(true);
@@ -227,6 +234,6 @@ export default function CustomerSupportScreen() {
           </View>
         </>
       ) : null}
-    </ScrollView>
+    </AppKeyboardScrollView>
   );
 }

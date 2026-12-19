@@ -1,44 +1,57 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, View } from 'react-native';
-import { Button, Chip } from 'heroui-native';
-import { AppEmptyState, BrandHeader, NotificationList, useLivePolling, useToast } from '@org/ui-mobile';
-import { mobileCustomerApi } from '../../../lib/auth';
-
-interface NotificationRecord {
-  id: string;
-  title: string;
-  body: string;
-  createdAt: string;
-  isRead: boolean;
-}
+import { View } from 'react-native';
+import { Button, Tabs } from 'heroui-native';
+import {
+  AppEmptyState,
+  AppFlashList,
+  NotificationItem,
+  NotificationListSkeleton,
+  ScreenErrorState,
+  useLivePolling,
+  useToast,
+} from '@org/ui-mobile';
+import { API_CONFIG, getApiErrorMessage } from '../../../config/api';
+import type { NotificationRecord } from '../../../services/api/notifications.api';
+import { useNotificationsStore } from '../../../store/notifications.store';
 
 export default function CustomerNotificationsScreen() {
   const { showToast } = useToast();
-  const [items, setItems] = useState<NotificationRecord[]>([]);
+  const items = useNotificationsStore((s) => s.items);
+  const loading = useNotificationsStore((s) => s.loading);
+  const refreshing = useNotificationsStore((s) => s.refreshing);
+  const error = useNotificationsStore((s) => s.error);
+  const hasLoaded = useNotificationsStore((s) => s.hasLoaded);
+  const fetchNotifications = useNotificationsStore((s) => s.fetchNotifications);
+  const markAsRead = useNotificationsStore((s) => s.markAsRead);
+  const markAllAsRead = useNotificationsStore((s) => s.markAllAsRead);
+
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
   const [markingAll, setMarkingAll] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
 
-  const loadNotifications = useCallback(async () => {
-    try {
-      const list = await mobileCustomerApi.request<NotificationRecord[]>('/notifications');
-      setItems(list);
-    } catch (err) {
-      showToast({
-        title: 'Notifications unavailable',
-        description: err instanceof Error ? err.message : 'Unable to load notifications',
-        tone: 'danger',
-      });
-    }
-  }, [showToast]);
+  const loadNotifications = useCallback(
+    async (refresh = false) => {
+      try {
+        await fetchNotifications({ refresh });
+      } catch (err) {
+        if (refresh) {
+          showToast({
+            title: 'Notifications unavailable',
+            description: getApiErrorMessage(err, 'Unable to load notifications'),
+            tone: 'danger',
+          });
+        }
+      }
+    },
+    [fetchNotifications, showToast],
+  );
 
   useEffect(() => {
-    setLoading(true);
-    void loadNotifications().finally(() => setLoading(false));
+    void loadNotifications(false);
   }, [loadNotifications]);
 
-  useLivePolling(loadNotifications, 15_000, true);
+  useLivePolling(() => {
+    void fetchNotifications({ refresh: false }).catch(() => undefined);
+  }, API_CONFIG.notificationsPollMs, true);
 
   const unreadCount = useMemo(() => items.filter((n) => !n.isRead).length, [items]);
   const filteredItems = useMemo(
@@ -50,13 +63,12 @@ export default function CustomerNotificationsScreen() {
     if (unreadCount === 0 || markingAll) return;
     setMarkingAll(true);
     try {
-      await mobileCustomerApi.request('/notifications/read-all', { method: 'PATCH' });
-      setItems((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      await markAllAsRead();
       showToast({ title: 'All notifications marked as read', tone: 'success' });
     } catch (err) {
       showToast({
         title: 'Update failed',
-        description: err instanceof Error ? err.message : 'Unable to mark notifications as read',
+        description: getApiErrorMessage(err, 'Unable to mark notifications as read'),
         tone: 'danger',
       });
     } finally {
@@ -64,52 +76,25 @@ export default function CustomerNotificationsScreen() {
     }
   };
 
-  if (loading) {
-    return (
-      <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
-      </View>
-    );
-  }
-
-  return (
-    <ScrollView
-      className="flex-1 bg-background"
-      contentContainerClassName="gap-4 p-4 pb-8"
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={async () => {
-            setRefreshing(true);
-            await loadNotifications();
-            setRefreshing(false);
-          }}
-        />
-      }
-    >
-      <BrandHeader subtitle="NOTIFICATIONS & UPDATES" />
-      <View className="flex-row flex-wrap items-center justify-between gap-2">
-        <View className="flex-row gap-2">
-          {(
-            [
-              { key: 'all', label: `All (${items.length})` },
-              { key: 'unread', label: `Unread (${unreadCount})` },
-            ] as const
-          ).map((tab) => {
-            const active = filter === tab.key;
-            return (
-              <Chip
-                key={tab.key}
-                size="md"
-                variant={active ? 'primary' : 'secondary'}
-                color={active ? 'accent' : 'default'}
-                onPress={() => setFilter(tab.key)}
-              >
-                <Chip.Label className="text-xs font-semibold">{tab.label}</Chip.Label>
-              </Chip>
-            );
-          })}
-        </View>
+  const header = (
+    <View className="mb-3 gap-3">
+      <View className="flex-row items-center justify-between gap-2">
+        <Tabs
+          value={filter}
+          onValueChange={(next) => setFilter(next as 'all' | 'unread')}
+          variant="secondary"
+          className="flex-1"
+        >
+          <Tabs.List>
+            <Tabs.Indicator />
+            <Tabs.Trigger value="all">
+              <Tabs.Label className="text-xs font-semibold">{`All (${items.length})`}</Tabs.Label>
+            </Tabs.Trigger>
+            <Tabs.Trigger value="unread">
+              <Tabs.Label className="text-xs font-semibold">{`Unread (${unreadCount})`}</Tabs.Label>
+            </Tabs.Trigger>
+          </Tabs.List>
+        </Tabs>
         {items.length > 0 ? (
           <Button
             size="sm"
@@ -121,34 +106,54 @@ export default function CustomerNotificationsScreen() {
           </Button>
         ) : null}
       </View>
-      {items.length === 0 ? (
-        <AppEmptyState
-          title="All caught up"
-          description="Order status alerts, driver updates, and ride handoffs will appear here."
-        />
-      ) : filteredItems.length === 0 ? (
-        <AppEmptyState
-          title="No unread notifications"
-          description="You have read all your recent notifications."
-          action={
-            <Button size="sm" variant="secondary" onPress={() => setFilter('all')}>
-              <Button.Label>Show All</Button.Label>
-            </Button>
-          }
-        />
-      ) : (
-        <NotificationList
-          items={filteredItems as never}
-          onPressItem={(id: string) => { void (async () => {
-            try {
-              await mobileCustomerApi.request(`/notifications/${id}/read`, { method: 'PATCH' });
-              setItems((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
-            } catch {
-              // ignore transient read-mark errors
-            }
-          })(); }}
-        />
-      )}
-    </ScrollView>
+    </View>
+  );
+
+  return (
+    <View className="flex-1 bg-background">
+      <AppFlashList<NotificationRecord>
+        data={loading && !hasLoaded ? [] : error && items.length === 0 ? [] : filteredItems}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
+        refreshing={refreshing}
+        onRefresh={() => void loadNotifications(true)}
+        ListHeaderComponent={header}
+        ItemSeparatorComponent={() => <View className="h-2.5" />}
+        renderItem={({ item }) => (
+          <NotificationItem
+            item={item}
+            onPress={(id) => {
+              void markAsRead(id);
+            }}
+          />
+        )}
+        ListEmptyComponent={
+          loading && !hasLoaded ? (
+            <NotificationListSkeleton count={5} />
+          ) : error && items.length === 0 ? (
+            <ScreenErrorState
+              title="Notifications unavailable"
+              message={error}
+              onRetry={() => void loadNotifications(true)}
+            />
+          ) : items.length === 0 ? (
+            <AppEmptyState
+              title="All caught up"
+              description="Order status alerts, driver updates, and ride handoffs will appear here."
+            />
+          ) : (
+            <AppEmptyState
+              title="No unread notifications"
+              description="You have read all your recent notifications."
+              action={
+                <Button size="sm" variant="secondary" onPress={() => setFilter('all')}>
+                  <Button.Label>Show All</Button.Label>
+                </Button>
+              }
+            />
+          )
+        }
+      />
+    </View>
   );
 }

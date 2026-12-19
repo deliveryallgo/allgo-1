@@ -137,7 +137,7 @@ export function CatalogItemCard({
   );
 
   return (
-    <View className="rounded-3xl border border-border bg-surface p-3.5 shadow-sm">
+    <View className="rounded-3xl border border-border bg-surface p-3.5 shadow-none">
       <View className="flex-row items-center justify-between gap-3">
         {onPress ? (
           <PressableFeedback

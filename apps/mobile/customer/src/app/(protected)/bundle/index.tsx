@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState } from 'react';
+import {
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { router } from 'expo-router';
 import { Button, Card } from 'heroui-native';
 import type { NearbyStoreResult } from '@org/types';
@@ -9,11 +17,14 @@ import {
   BrandHeader,
   BundleDeliveryCard,
   SegmentedControl,
+  StoreCardSkeleton,
   detectCurrentLocation,
   formatPaiseAsInr,
   isValidGeoPoint,
   mobileAppName,
   useToast,
+  AppLoader,
+  AppRefreshControl,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
@@ -291,9 +302,9 @@ export default function CustomerBundleCheckoutScreen() {
 
   if (loading) {
     return (
-      <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
-      </View>
+      <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4">
+        <StoreCardSkeleton count={3} />
+      </ScrollView>
     );
   }
 
@@ -331,7 +342,7 @@ export default function CustomerBundleCheckoutScreen() {
       className="flex-1 bg-background"
       contentContainerClassName="gap-4 p-4 pb-10"
       refreshControl={
-        <RefreshControl
+        <AppRefreshControl
           refreshing={refreshing}
           onRefresh={async () => {
             setRefreshing(true);
@@ -471,7 +482,7 @@ export default function CustomerBundleCheckoutScreen() {
           <Text className="text-base font-bold text-foreground">Bundle Price Breakdown</Text>
           {quoting ? (
             <View className="flex-row items-center gap-2 py-2">
-              <ActivityIndicator size="small" />
+              <AppLoader size="sm" />
               <Text className="text-xs text-muted">Calculating authoritative quote...</Text>
             </View>
           ) : quoteError ? (

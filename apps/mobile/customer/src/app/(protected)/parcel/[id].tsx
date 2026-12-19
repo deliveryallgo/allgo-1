@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState } from 'react';
 import {
   Alert,
   Linking,
   Platform,
-  RefreshControl,
   ScrollView,
   Share,
   Text,
@@ -35,6 +38,7 @@ import {
   useLivePolling,
   useToast,
   type ProofOfDeliveryValues,
+  AppRefreshControl,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
 
@@ -467,7 +471,7 @@ export default function ParcelTrackingScreen() {
       className="flex-1 bg-background"
       contentContainerClassName="gap-4 p-4 pb-10"
       refreshControl={
-        <RefreshControl
+        <AppRefreshControl
           refreshing={refreshing}
           onRefresh={() => {
             setRefreshing(true);

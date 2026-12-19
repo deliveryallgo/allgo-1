@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useState } from 'react';
+import {
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { Input } from 'heroui-native';
 import { useRouter } from 'expo-router';
 import { resolveIdentityRoute } from '@org/auth/client';
@@ -15,6 +22,7 @@ import {
   useToast,
   type BusinessFormValues,
   type StoreFormValues,
+  AppLoader,
 } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../lib/auth';
 import { useSession } from '../../store/session';
@@ -216,7 +224,7 @@ export default function MerchantRegisterScreen() {
   if (isLoading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
+        <AppLoader size="lg" />
       </View>
     );
   }

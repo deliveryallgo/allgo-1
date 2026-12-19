@@ -24,6 +24,10 @@ export * from './verification-status-banner';
 
 // Primitives & Navigation
 export * from './primitives/app-badge';
+export * from './primitives/app-loader';
+export * from './primitives/app-refresh-control';
+export * from './primitives/keyboard-scroll-view';
+export * from './primitives/app-flash-list';
 export * from './primitives/status-badge';
 export * from './primitives/avatar';
 export * from './primitives/divider';
@@ -43,6 +47,7 @@ export * from './primitives/money-text';
 export * from './primitives/toast';
 export * from './primitives/confirm-dialog';
 export * from './primitives/bottom-sheet';
+export * from './navigation/mobile-screen-header';
 export * from './navigation/mobile-tab-bar';
 export * from './navigation/tab-bar-icon';
 
@@ -54,6 +59,8 @@ export * from './account/profile-header';
 export * from './account/device-sessions-list';
 export * from './account/settings-list';
 export * from './account/sign-out-button';
+export * from './boot/boot-error-screen';
+export * from './onboarding/onboarding-screen';
 export * from './onboarding/wizard-shell';
 export * from './onboarding/document-upload-card';
 export * from './onboarding/vehicle-form';
@@ -95,3 +102,7 @@ export * from './auth/phone-verification-screen';
 export * from './commerce/invoice-receipt-card';
 export * from './primitives/schedule-slot-picker';
 export * from './feedback/issue-claim-sheet';
+export * from './feedback/screen-error-state';
+export * from './layout/section-header';
+export * from './layout/quick-link-card';
+export * from './commerce/promo-banner-card';

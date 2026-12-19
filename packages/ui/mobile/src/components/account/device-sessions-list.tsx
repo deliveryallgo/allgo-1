@@ -63,7 +63,7 @@ export function DeviceSessionsList({
       {sessions.map((s) => (
         <View
           key={s.sessionId || s.id}
-          className="flex-row items-center justify-between gap-3 rounded-3xl border border-border bg-surface p-3.5 shadow-sm"
+          className="flex-row items-center justify-between gap-3 rounded-3xl border border-border bg-surface p-3.5 shadow-none"
         >
           <View className="flex-1 gap-1">
             <View className="flex-row items-center gap-2">

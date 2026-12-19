@@ -17,7 +17,7 @@ export function SimpleBarChart({ data, height = 140 }: SimpleBarChartProps) {
   const max = Math.max(1, ...data.map((d) => d.value));
 
   return (
-    <View className="gap-3 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+    <View className="gap-3 rounded-3xl border border-border bg-surface p-4 shadow-none">
       <View className="flex-row items-end justify-between gap-2" style={{ height }}>
         {data.map((item) => {
           const isPeak = item.value === max && max > 0;

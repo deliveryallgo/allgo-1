@@ -1,5 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Image, Pressable, ScrollView, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState } from 'react';
+import {
+  Alert,
+  Image,
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Button, Card, Input, Switch } from 'heroui-native';
 import {
@@ -9,6 +20,7 @@ import {
   QuantityStepper,
   useToast,
   type ComboItemInput,
+  AppLoader,
 } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../lib/auth';
 
@@ -503,7 +515,7 @@ export default function MerchantProductDetailScreen() {
   if (loading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
+        <AppLoader size="lg" />
       </View>
     );
   }

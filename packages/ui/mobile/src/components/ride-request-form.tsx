@@ -16,7 +16,7 @@ export function RideRequestForm({
   isEstimating = false,
 }: RideRequestFormProps) {
   return (
-    <View className="border-border gap-4 rounded-3xl border bg-surface shadow-sm p-4">
+    <View className="border-border gap-4 rounded-3xl border bg-surface shadow-none p-4">
       <View className="gap-1.5">
         <Text className="text-xs font-semibold tracking-wide text-muted uppercase">Pickup</Text>
         <LocationPicker

@@ -1,8 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useState } from 'react';
+import {
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { Button } from 'heroui-native';
 import type { OrderSummary } from '@org/types';
-import { AppEmptyState, BrandHeader, KpiGrid, SegmentedControl, SimpleBarChart, useToast } from '@org/ui-mobile';
+import { AppEmptyState, BrandHeader, KpiGrid, SegmentedControl, SimpleBarChart, useToast ,  AppLoader,
+  AppRefreshControl,
+} from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
 
@@ -65,7 +74,7 @@ export default function MerchantAnalyticsScreen() {
   if (loading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
+        <AppLoader size="lg" />
       </View>
     );
   }
@@ -105,7 +114,7 @@ export default function MerchantAnalyticsScreen() {
       className="flex-1 bg-background"
       contentContainerClassName="gap-4 p-4 pb-8"
       refreshControl={
-        <RefreshControl
+        <AppRefreshControl
           refreshing={refreshing}
           onRefresh={async () => {
             setRefreshing(true);

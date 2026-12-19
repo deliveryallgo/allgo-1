@@ -16,7 +16,7 @@ export function PayoutCard({
   isRequesting = false,
 }: PayoutCardProps) {
   return (
-    <View className="gap-4 rounded-3xl border border-accent/20 bg-surface p-5 shadow-sm">
+    <View className="gap-4 rounded-3xl border border-accent/20 bg-surface p-5 shadow-none">
       <View className="flex-row items-center justify-between">
         <View className="gap-1">
           <Text className="text-xs font-semibold tracking-wider text-muted uppercase">

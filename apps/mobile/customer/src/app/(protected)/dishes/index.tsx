@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState } from 'react';
+import {
   Alert,
   Image,
-  RefreshControl,
   ScrollView,
   Text,
   View,
@@ -31,6 +33,8 @@ import {
   isValidGeoPoint,
   parseDecimalStringToPaise,
   useToast,
+  AppLoader,
+  AppRefreshControl,
 } from '@org/ui-mobile';
 import { LocationPickerSheet } from '../../../components/location-picker-sheet';
 import { mobileCustomerApi } from '../../../lib/auth';
@@ -307,7 +311,7 @@ export default function DishesExplorerScreen() {
         className="flex-1"
         contentContainerClassName="gap-4 p-4 pb-24"
         refreshControl={
-          <RefreshControl
+          <AppRefreshControl
             refreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);
@@ -509,7 +513,7 @@ export default function DishesExplorerScreen() {
               return (
                 <View
                   key={dish.id}
-                  className="rounded-3xl border border-border bg-surface p-3.5 shadow-sm"
+                  className="rounded-3xl border border-border bg-surface p-3.5 shadow-none"
                 >
                   <View className="flex-row items-start justify-between gap-3">
                     <PressableFeedback
@@ -700,7 +704,7 @@ export default function DishesExplorerScreen() {
                   void loadDishes(page + 1, true);
                 }}
               >
-                {loadingMore ? <ActivityIndicator /> : <Button.Label>Load more</Button.Label>}
+                {loadingMore ? <AppLoader /> : <Button.Label>Load more</Button.Label>}
               </Button>
             ) : null}
           </View>

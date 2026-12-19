@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState } from 'react';
+import {
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import { router, useLocalSearchParams } from 'expo-router';
 import { ORDER_TYPES } from '@org/constants';
@@ -7,6 +15,7 @@ import { Button, Input, PressableFeedback } from 'heroui-native';
 import {
   AddressPicker,
   AppEmptyState,
+  AppKeyboardScrollView,
   BottomSheet,
   BundlePromoBanner,
   type MobilePaymentCheckoutPayload,
@@ -15,9 +24,12 @@ import {
   PaymentGatewaySheet,
   PriceSummary,
   SegmentedControl,
+  SkeletonCard,
   formatPaiseAsInr,
   mobileAppName,
   useToast,
+  AppLoader,
+  AppRefreshControl,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
@@ -572,9 +584,11 @@ export default function CustomerCheckoutScreen() {
 
   if (loading) {
     return (
-      <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
-      </View>
+      <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4">
+        <SkeletonCard lines={3} />
+        <SkeletonCard lines={4} />
+        <SkeletonCard lines={2} />
+      </ScrollView>
     );
   }
 
@@ -624,11 +638,11 @@ export default function CustomerCheckoutScreen() {
     walletBalancePaise < requiredPaise;
 
   return (
-    <ScrollView
+    <AppKeyboardScrollView
       className="flex-1 bg-background"
       contentContainerClassName="gap-4 p-4 pb-8"
       refreshControl={
-        <RefreshControl
+        <AppRefreshControl
           refreshing={refreshing}
           onRefresh={async () => {
             setRefreshing(true);
@@ -972,7 +986,7 @@ export default function CustomerCheckoutScreen() {
 
       {quoting ? (
         <View className="flex-row items-center gap-2 rounded-2xl border border-border bg-surface p-4">
-          <ActivityIndicator size="small" />
+          <AppLoader size="sm" />
           <Text className="text-xs text-muted">Calculating authoritative quote...</Text>
         </View>
       ) : quoteError ? (
@@ -1063,7 +1077,7 @@ export default function CustomerCheckoutScreen() {
         <View className="gap-3">
           {offersLoading ? (
             <View className="items-center py-6">
-              <ActivityIndicator />
+              <AppLoader />
               <Text className="mt-2 text-xs text-muted">Loading available offers...</Text>
             </View>
           ) : offersError ? (
@@ -1247,6 +1261,6 @@ export default function CustomerCheckoutScreen() {
           if (targetId) router.replace(`/orders/${targetId}`);
         }}
       />
-    </ScrollView>
+    </AppKeyboardScrollView>
   );
 }

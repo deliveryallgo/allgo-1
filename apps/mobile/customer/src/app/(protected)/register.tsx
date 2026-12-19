@@ -1,11 +1,20 @@
-import { Input, PressableFeedback } from 'heroui-native';
-import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
+import {
+  Input,
+  PressableFeedback } from 'heroui-native';
+import { useEffect,
+  useRef,
+  useState } from 'react';
+import {
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { useRouter } from 'expo-router';
 import { ApiClientError } from '@org/api-client';
 import { getCurrentDevicePosition, isValidGeoPoint, type MobileFileAsset } from '@org/app-core';
 import { resolveIdentityRoute, type IdentityRouteState } from '@org/auth/client';
-import { FileUpload, useToast, VerificationStatusBanner } from '@org/ui-mobile';
+import { FileUpload, SkeletonCard, useToast, VerificationStatusBanner ,  AppLoader,
+} from '@org/ui-mobile';
 import { Button } from 'heroui-native/button';
 import { mobileCustomerApi } from '../../lib/auth';
 import {
@@ -352,9 +361,11 @@ export default function CustomerRegisterScreen() {
 
   if (isLoading) {
     return (
-      <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
-      </View>
+      <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-4 p-4">
+        <SkeletonCard lines={3} />
+        <SkeletonCard lines={4} />
+        <SkeletonCard lines={2} />
+      </ScrollView>
     );
   }
 
@@ -446,7 +457,7 @@ export default function CustomerRegisterScreen() {
           />
           {searchingSuggestions ? (
             <View className="flex-row items-center gap-2">
-              <ActivityIndicator size="small" />
+              <AppLoader size="sm" />
               <Text className="text-xs text-muted">Searching addresses...</Text>
             </View>
           ) : null}

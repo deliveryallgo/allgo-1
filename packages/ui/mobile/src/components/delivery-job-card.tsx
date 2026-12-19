@@ -9,7 +9,7 @@ import { Button } from 'heroui-native/button';
  */
 export function DeliveryJobCard({ job, actions = [] }: DeliveryJobCardProps) {
   return (
-    <View className="gap-3.5 rounded-3xl border border-border bg-surface p-4 shadow-sm">
+    <View className="gap-3.5 rounded-3xl border border-border bg-surface p-4 shadow-none">
       <View className="flex-row items-start justify-between gap-3">
         <View className="flex-1 gap-1.5">
           <View className="flex-row flex-wrap items-center gap-2">

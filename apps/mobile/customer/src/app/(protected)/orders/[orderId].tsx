@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
+  useCallback,
+  useEffect,
+  useState } from 'react';
+import {
   Alert,
   Linking,
-  RefreshControl,
   ScrollView,
   Text,
   View,
@@ -16,6 +17,7 @@ import {
   BottomSheet,
   MapPreview,
   BrandHeader,
+  DetailScreenSkeleton,
   DriverInfoCard,
   OrderDetailHeader,
   OrderItemsList,
@@ -25,6 +27,8 @@ import {
   mobileAppName,
   useLivePolling,
   useToast,
+  AppLoader,
+  AppRefreshControl,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
@@ -351,9 +355,9 @@ export default function OrderDetailScreen() {
 
   if (loading) {
     return (
-      <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" />
-      </View>
+      <ScrollView className="flex-1 bg-background">
+        <DetailScreenSkeleton rows={3} />
+      </ScrollView>
     );
   }
 
@@ -394,7 +398,7 @@ export default function OrderDetailScreen() {
       className="flex-1 bg-background"
       contentContainerClassName="gap-4 p-4 pb-8"
       refreshControl={
-        <RefreshControl
+        <AppRefreshControl
           refreshing={refreshing}
           onRefresh={async () => {
             setRefreshing(true);
@@ -874,7 +878,7 @@ export default function OrderDetailScreen() {
       >
         {invoiceLoading ? (
           <View className="items-center py-6">
-            <ActivityIndicator />
+            <AppLoader />
             <Text className="mt-2 text-xs text-muted">Loading tax invoice...</Text>
           </View>
         ) : invoiceData ? (
