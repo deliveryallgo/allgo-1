@@ -1,0 +1,62 @@
+# yaml-language-server: $schema=https://cloud.nx.app/nx-cloud/static/schemas/workflow.schema.json
+# Built from what your GitHub Actions CI runs (.github/workflows/ci.yml).
+# Review the steps before merging.
+triggers:
+  pull-requests:
+    event: PR
+    branches: [main]
+  pushes:
+    event: PUSH
+    branches: [main]
+
+workflows:
+  main:
+    # Add more setup here (like Rust or Java) so workers get it too.
+    # Copied from the linux-large-js launch template.
+    # https://nx.dev/docs/kb/launch-templates
+    resource-class: docker_linux_amd64/large
+    image: ubuntu24.04-node24.22-v3
+    init-steps:
+      - name: Checkout
+        uses: nx-cloud/checkout@v6.2
+      - name: Restore Browser Binary Cache
+        uses: nx-cloud/cache@v6.2
+        inputs:
+          key: package-lock.json|yarn.lock|pnpm-lock.yaml|"browsers"
+          paths: |
+            '../.cache/Cypress'
+          base-branch: main
+      - name: Install Node
+        uses: nx-cloud/install-node@v6.2
+        inputs:
+          cache: auto
+          cache_base_branch: main
+      - name: Install Node Modules
+        uses: nx-cloud/install-node-modules@v6.2
+      - name: Install Browsers (if needed)
+        uses: nx-cloud/install-browsers@v6.2
+    # Your GitHub Actions CI distributed tasks to these machines: these workers do the same.
+    # https://nx.dev/docs/reference/nx-cloud/ci-config#jobsjobworkers
+    workers:
+      workers: '3 linux-medium-js'
+      # Workers stop once the step running export has no tasks left for them, instead of at the end of the job.
+      stop-after: [export]
+    env:
+      NODE_VERSION: '24'
+      ADMIN_APP_URL: http://localhost:3100
+      CUSTOMER_APP_URL: http://localhost:3101
+      MERCHANT_APP_URL: http://localhost:3102
+      DRIVER_APP_URL: http://localhost:3103
+    steps:
+      # From .github/workflows/ci.yml (job main)
+      - name: Check formatting
+        script: |
+          pnpm exec nx format:check
+      # From .github/workflows/ci.yml (job main)
+      - name: Run lint, test, build, typecheck, e2e
+        script: |
+          pnpm exec nx run-many -t lint test build typecheck e2e
+      # From .github/workflows/ci.yml (job main)
+      - name: Run export for mobile-customer, mobile-driver, mobile-merchant
+        script: |
+          pnpm exec nx run-many -t export -p mobile-customer,mobile-driver,mobile-merchant
