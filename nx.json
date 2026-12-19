@@ -71,7 +71,7 @@
       }
     }
   ],
-  "nxCloudId": "6b0f88c3c0d956c81fb8119d",
+  "nxCloudId": "6b26399c8be8985dc1acde49",
   "analytics": false,
   "generators": {
     "@nx/next": {
