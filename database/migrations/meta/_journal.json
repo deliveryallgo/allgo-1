@@ -148,6 +148,34 @@
       "when": 1797239111000,
       "tag": "0020_merchant_food_ops",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797239112000,
+      "tag": "0021_grocery_pro",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797239113000,
+      "tag": "0022_rides_pro",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797239114000,
+      "tag": "0023_laundry_pro",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797239115000,
+      "tag": "0024_parcel_pro",
+      "breakpoints": true
     }
   ]
 }
