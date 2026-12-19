@@ -4,89 +4,13 @@
     "api": {
       "root": "apps/api",
       "framework": "nestjs"
-    },
-    "admin": {
-      "root": "apps/web/admin",
-      "framework": "nextjs",
-      "buildCommand": "pnpm --dir ../../.. exec nx build web-admin",
-      "bindings": [
-        {
-          "type": "service",
-          "service": "api",
-          "format": "url",
-          "env": "API_INTERNAL_URL"
-        }
-      ]
-    },
-    "customer": {
-      "root": "apps/web/customer",
-      "framework": "nextjs",
-      "buildCommand": "pnpm --dir ../../.. exec nx build web-customer",
-      "bindings": [
-        {
-          "type": "service",
-          "service": "api",
-          "format": "url",
-          "env": "API_INTERNAL_URL"
-        }
-      ]
-    },
-    "driver": {
-      "root": "apps/web/driver",
-      "framework": "nextjs",
-      "buildCommand": "pnpm --dir ../../.. exec nx build web-driver",
-      "bindings": [
-        {
-          "type": "service",
-          "service": "api",
-          "format": "url",
-          "env": "API_INTERNAL_URL"
-        }
-      ]
-    },
-    "merchant": {
-      "root": "apps/web/merchant",
-      "framework": "nextjs",
-      "buildCommand": "pnpm --dir ../../.. exec nx build web-merchant",
-      "bindings": [
-        {
-          "type": "service",
-          "service": "api",
-          "format": "url",
-          "env": "API_INTERNAL_URL"
-        }
-      ]
     }
   },
   "rewrites": [
     {
-      "source": "/api/(.*)",
-      "destination": {
-        "service": "api"
-      }
-    },
-    {
-      "source": "/admin/(.*)",
-      "destination": {
-        "service": "admin"
-      }
-    },
-    {
-      "source": "/merchant/(.*)",
-      "destination": {
-        "service": "merchant"
-      }
-    },
-    {
-      "source": "/driver/(.*)",
-      "destination": {
-        "service": "driver"
-      }
-    },
-    {
       "source": "/(.*)",
       "destination": {
-        "service": "customer"
+        "service": "api"
       }
     }
   ]
