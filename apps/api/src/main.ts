@@ -3,9 +3,8 @@ import { dirname } from 'node:path';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { getAuthServer } from '@org/auth';
+import { initAuthServer } from '@org/auth';
 import { buildCorsConfig, getServerEnv } from '@org/env';
-import { toNodeHandler } from 'better-auth/node';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
 import { AppModule } from './app/app.module';
@@ -31,7 +30,11 @@ async function bootstrap() {
     allowedHeaders: corsConfig.allowedHeaders,
   });
 
-  const authHandler = toNodeHandler(getAuthServer());
+  const [{ toNodeHandler }, authServer] = await Promise.all([
+    import('better-auth/node'),
+    initAuthServer(),
+  ]);
+  const authHandler = toNodeHandler(authServer);
   app.use((req: Request, res: Response, next: NextFunction) => {
     const normalizedPath = (req.path || req.url.split('?')[0] || '').replace(/\/+/g, '/');
     if (normalizedPath === '/api/auth/admin' || normalizedPath.startsWith('/api/auth/admin/')) {

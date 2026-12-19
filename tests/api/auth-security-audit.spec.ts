@@ -98,8 +98,8 @@ describe('Auth & Proxy Security Audit (H1, M1, M2, L1, L2)', () => {
     });
   });
 
-  it('H1: restricts Better Auth admin plugin to super_admin only and blocks /api/auth/admin/* in main.ts', () => {
-    const auth = createAuthServer();
+  it('H1: restricts Better Auth admin plugin to super_admin only and blocks /api/auth/admin/* in main.ts', async () => {
+    const auth = await createAuthServer();
     const adminPlugin = auth.options.plugins?.find((p) => p.id === 'admin') as
       | { options?: { adminRoles?: string[]; roles?: Record<string, { statements?: Record<string, string[]> }> } }
       | undefined;
@@ -124,11 +124,11 @@ describe('Auth & Proxy Security Audit (H1, M1, M2, L1, L2)', () => {
     expect(mainTs).toContain('res.status(403)');
   });
 
-  it('M1: enables trust proxy in main.ts and configures Better Auth ipAddressHeaders', () => {
+  it('M1: enables trust proxy in main.ts and configures Better Auth ipAddressHeaders', async () => {
     const mainTs = readFileSync(resolve(process.cwd(), 'apps/api/src/main.ts'), 'utf8');
     expect(mainTs).toContain("app.set('trust proxy', 1)");
 
-    const auth = createAuthServer();
+    const auth = await createAuthServer();
     const ipHeaders = auth.options.advanced?.ipAddress?.ipAddressHeaders;
     expect(ipHeaders).toEqual(
       expect.arrayContaining(['cf-connecting-ip', 'x-real-ip', 'x-forwarded-for']),
@@ -240,7 +240,7 @@ describe('Auth & Proxy Security Audit (H1, M1, M2, L1, L2)', () => {
   });
 
   it('L2: normalizes admin sign-in and OTP errors so non-admin identities cannot be enumerated', async () => {
-    const auth = createAuthServer();
+    const auth = await createAuthServer();
 
     const emailRes = await auth.handler(
       new Request('http://localhost:3000/api/auth/sign-in/email', {

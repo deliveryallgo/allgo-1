@@ -48,7 +48,6 @@ import {
   paginationQuerySchema,
   processPayoutSchema,
 } from '@org/validation';
-import { fromNodeHeaders } from 'better-auth/node';
 import type { Request as ExpressRequest } from 'express';
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
@@ -417,6 +416,7 @@ export class AdminService {
     this.assertCanManageTargetRole(identity, existing.role, 'reset password for');
 
     const auth = getAuthServer();
+    const { fromNodeHeaders } = await import('better-auth/node');
     await auth.api.setUserPassword({
       body: {
         userId,
@@ -525,6 +525,7 @@ export class AdminService {
     this.assertCanManageTargetRole(identity, existing.role, 'delete');
 
     const auth = getAuthServer();
+    const { fromNodeHeaders } = await import('better-auth/node');
     await auth.api.removeUser({
       body: { userId },
       headers: fromNodeHeaders(req.headers),

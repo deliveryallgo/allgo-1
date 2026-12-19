@@ -1,13 +1,13 @@
-import { betterAuth, type BetterAuthOptions, type Session, type User } from 'better-auth';
-import { expo } from '@better-auth/expo';
-import { drizzleAdapter } from 'better-auth/adapters/drizzle';
-import { APIError, createAuthMiddleware } from 'better-auth/api';
-import { admin } from 'better-auth/plugins/admin';
-import { adminAc, userAc } from 'better-auth/plugins/admin/access';
-import { bearer } from 'better-auth/plugins/bearer';
-import { jwt } from 'better-auth/plugins/jwt';
-import { organization } from 'better-auth/plugins/organization';
-import { phoneNumber } from 'better-auth/plugins/phone-number';
+import type { betterAuth as BetterAuthFn, BetterAuthOptions, Session, User } from 'better-auth';
+import type { expo as ExpoPluginFn } from '@better-auth/expo';
+import type { drizzleAdapter as DrizzleAdapterFn } from 'better-auth/adapters/drizzle';
+import type { APIError as APIErrorClass, createAuthMiddleware as CreateAuthMiddlewareFn } from 'better-auth/api';
+import type { admin as AdminPluginFn } from 'better-auth/plugins/admin';
+import type { adminAc as AdminAcValue, userAc as UserAcValue } from 'better-auth/plugins/admin/access';
+import type { bearer as BearerPluginFn } from 'better-auth/plugins/bearer';
+import type { jwt as JwtPluginFn } from 'better-auth/plugins/jwt';
+import type { organization as OrganizationPluginFn } from 'better-auth/plugins/organization';
+import type { phoneNumber as PhoneNumberPluginFn } from 'better-auth/plugins/phone-number';
 import type { PhoneNumberOptions } from 'better-auth/plugins/phone-number';
 import type { JwtOptions } from 'better-auth/plugins/jwt';
 import {
@@ -124,6 +124,7 @@ async function sendPhoneOtp(recipientPhone: string, code: string): Promise<void>
   } catch (error) {
     // Keep provider details in server logs while returning a stable, safe auth error to clients.
     console.error('[Auth] OTP SMS delivery failed', error);
+    const { APIError } = await loadBetterAuthModules();
     throw new APIError('SERVICE_UNAVAILABLE', {
       code: 'SMS_DELIVERY_UNAVAILABLE',
       message: 'We could not send your verification code. Please try again later.',
@@ -131,7 +132,83 @@ async function sendPhoneOtp(recipientPhone: string, code: string): Promise<void>
   }
 }
 
-export function createAuthServer() {
+interface BetterAuthModules {
+  betterAuth: typeof BetterAuthFn;
+  expo: typeof ExpoPluginFn;
+  drizzleAdapter: typeof DrizzleAdapterFn;
+  APIError: typeof APIErrorClass;
+  createAuthMiddleware: typeof CreateAuthMiddlewareFn;
+  admin: typeof AdminPluginFn;
+  adminAc: typeof AdminAcValue;
+  userAc: typeof UserAcValue;
+  bearer: typeof BearerPluginFn;
+  jwt: typeof JwtPluginFn;
+  organization: typeof OrganizationPluginFn;
+  phoneNumber: typeof PhoneNumberPluginFn;
+}
+
+let betterAuthModulesPromise: Promise<BetterAuthModules> | null = null;
+
+async function loadBetterAuthModules(): Promise<BetterAuthModules> {
+  if (!betterAuthModulesPromise) {
+    // Dynamic ESM import avoids ERR_REQUIRE_ESM in CommonJS runtimes (e.g. Vercel bytecode loader).
+    betterAuthModulesPromise = Promise.all([
+      import('better-auth'),
+      import('@better-auth/expo'),
+      import('better-auth/adapters/drizzle'),
+      import('better-auth/api'),
+      import('better-auth/plugins/admin'),
+      import('better-auth/plugins/admin/access'),
+      import('better-auth/plugins/bearer'),
+      import('better-auth/plugins/jwt'),
+      import('better-auth/plugins/organization'),
+      import('better-auth/plugins/phone-number'),
+    ]).then(
+      ([
+        core,
+        expoMod,
+        drizzleMod,
+        apiMod,
+        adminMod,
+        accessMod,
+        bearerMod,
+        jwtMod,
+        orgMod,
+        phoneMod,
+      ]) => ({
+        betterAuth: core.betterAuth,
+        expo: expoMod.expo,
+        drizzleAdapter: drizzleMod.drizzleAdapter,
+        APIError: apiMod.APIError,
+        createAuthMiddleware: apiMod.createAuthMiddleware,
+        admin: adminMod.admin,
+        adminAc: accessMod.adminAc,
+        userAc: accessMod.userAc,
+        bearer: bearerMod.bearer,
+        jwt: jwtMod.jwt,
+        organization: orgMod.organization,
+        phoneNumber: phoneMod.phoneNumber,
+      }),
+    );
+  }
+  return betterAuthModulesPromise;
+}
+
+function buildAuthServer(mods: BetterAuthModules) {
+  const {
+    betterAuth,
+    expo,
+    drizzleAdapter,
+    APIError,
+    createAuthMiddleware,
+    admin,
+    adminAc,
+    userAc,
+    bearer,
+    jwt,
+    organization,
+    phoneNumber,
+  } = mods;
   const env = getServerEnv();
   const db = getDb();
   const trustedOrigins = getBetterAuthTrustedOrigins(env);
@@ -484,13 +561,31 @@ export function createAuthServer() {
   });
 }
 
-export type AuthServer = ReturnType<typeof createAuthServer>;
+export type AuthServer = ReturnType<typeof buildAuthServer>;
 
 let authServerInstance: AuthServer | null = null;
+let authServerInitPromise: Promise<AuthServer> | null = null;
+
+export async function createAuthServer(): Promise<AuthServer> {
+  return buildAuthServer(await loadBetterAuthModules());
+}
+
+export async function initAuthServer(): Promise<AuthServer> {
+  if (authServerInstance) {
+    return authServerInstance;
+  }
+  if (!authServerInitPromise) {
+    authServerInitPromise = loadBetterAuthModules().then((mods) => {
+      authServerInstance = buildAuthServer(mods);
+      return authServerInstance;
+    });
+  }
+  return authServerInitPromise;
+}
 
 export function getAuthServer(): AuthServer {
   if (!authServerInstance) {
-    authServerInstance = createAuthServer();
+    throw new Error('Auth server is not initialized. Call await initAuthServer() during startup.');
   }
   return authServerInstance;
 }
