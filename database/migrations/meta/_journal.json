@@ -176,6 +176,13 @@
       "when": 1797239115000,
       "tag": "0024_parcel_pro",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797239116000,
+      "tag": "0025_notification_preferences",
+      "breakpoints": true
     }
   ]
 }
