@@ -55,6 +55,7 @@ jobs:
 
       - name: Run Nx lint, test, build, typecheck, and e2e
         env:
+          NEXT_PUBLIC_API_URL: http://localhost:3000
           ADMIN_APP_URL: http://localhost:3100
           CUSTOMER_APP_URL: http://localhost:3101
           MERCHANT_APP_URL: http://localhost:3102

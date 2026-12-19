@@ -43,6 +43,7 @@ workflows:
       stop-after: [e2e]
     env:
       NODE_VERSION: '24'
+      NEXT_PUBLIC_API_URL: http://localhost:3000
       ADMIN_APP_URL: http://localhost:3100
       CUSTOMER_APP_URL: http://localhost:3101
       MERCHANT_APP_URL: http://localhost:3102
