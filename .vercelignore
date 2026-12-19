@@ -1,0 +1,36 @@
+# Build artifacts and caches (rebuilt on Vercel)
+node_modules
+.next
+apps/**/.next
+apps/**/dist
+libs/**/dist
+packages/**/dist
+.nx/cache
+.nx/workspace-data
+.expo
+apps/**/.expo
+dist
+coverage
+test-output
+playwright-report
+
+# Non-deployable apps, docs, and local config
+apps/mobile
+tools/e2e
+tests
+docs
+agent
+.env
+.env.*
+!.env.example
+.git
+.github
+.husky
+.agents
+.claude
+.codex
+.cursor
+.gemini
+.opencode
+.vscode
+.windsurf
