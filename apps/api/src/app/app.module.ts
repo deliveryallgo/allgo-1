@@ -1,7 +1,7 @@
 import { Module, type OnApplicationShutdown } from '@nestjs/common';
 import { closeDb } from '@org/database';
 import { APP_GUARD } from '@nestjs/core';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { RateLimitGuard } from '../common/rate-limit.guard.js';
 import { AdminModule } from '../admin/admin.module.js';
 import { CatalogModule } from '../catalog/catalog.module.js';
 import { DevicesModule } from '../devices/devices.module.js';
@@ -25,7 +25,6 @@ import { AppService } from './app.service.js';
 
 @Module({
   imports: [
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 120 }]),
     UsersModule,
     DevicesModule,
     MerchantsModule,
@@ -46,7 +45,7 @@ import { AppService } from './app.service.js';
     LaundryModule,
   ],
   controllers: [AppController],
-  providers: [AppService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
+  providers: [AppService, { provide: APP_GUARD, useClass: RateLimitGuard }],
 })
 export class AppModule implements OnApplicationShutdown {
   async onApplicationShutdown(): Promise<void> {

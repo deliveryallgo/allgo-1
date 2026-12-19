@@ -11,7 +11,7 @@ import {
   Req,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { SkipThrottle } from '@nestjs/throttler';
+import { SkipThrottle } from '../common/rate-limit.guard.js';
 import { normalizeProviderWebhookPayload } from '@org/payments';
 import { paymentWebhookSchema } from '@org/validation';
 import { z } from 'zod';
