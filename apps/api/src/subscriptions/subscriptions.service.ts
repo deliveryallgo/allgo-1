@@ -12,7 +12,7 @@ import { assertMerchantAccess } from '@org/permissions';
 import type { AuthenticatedIdentity } from '@org/types';
 import { customerSubscribeSchema } from '@org/validation';
 import { z } from 'zod';
-import type { MerchantPlanSubscribePayload } from './subscriptions.controller';
+import type { MerchantPlanSubscribePayload } from './subscriptions.controller.js';
 
 @Injectable()
 export class SubscriptionsService {

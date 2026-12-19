@@ -2,8 +2,8 @@ import { Controller, Get, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { nearbyDiscoverySchema, nearbyDishesSchema } from '@org/validation';
 import { z } from 'zod';
-import { ZodValidationPipe } from '../common/zod-validation.pipe';
-import { DiscoveryService } from './discovery.service';
+import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
+import { DiscoveryService } from './discovery.service.js';
 
 @ApiTags('Discovery')
 @Controller('discovery')

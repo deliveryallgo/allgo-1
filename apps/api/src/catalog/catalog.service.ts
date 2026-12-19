@@ -45,7 +45,7 @@ import {
   updateCatalogItemSchema,
 } from '@org/validation';
 import { z } from 'zod';
-import type { UpdateInventoryPayload } from './catalog.controller';
+import type { UpdateInventoryPayload } from './catalog.controller.js';
 
 function parseMinutesOfDay(hhmm: string): number | null {
   const match = /^(\d{2}):(\d{2})$/.exec(hhmm.trim());

@@ -14,9 +14,9 @@ import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import type { AuthenticatedIdentity } from '@org/types';
 import { updateNotificationPreferencesSchema } from '@org/validation';
 import { EMPTY, catchError, from, interval, map, merge, type Observable } from 'rxjs';
-import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
-import { RealtimeService } from './realtime.service';
-import { NotificationsService } from './notifications.service';
+import { AuthGuard, CurrentIdentity } from '../common/auth.guard.js';
+import { RealtimeService } from './realtime.service.js';
+import { NotificationsService } from './notifications.service.js';
 
 @ApiTags('Notifications')
 @ApiBearerAuth()

@@ -25,9 +25,9 @@ import {
   updateLaundryServiceSchema,
 } from '@org/validation';
 import { z } from 'zod';
-import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
-import { ZodValidationPipe } from '../common/zod-validation.pipe';
-import { LaundryService } from './laundry.service';
+import { AuthGuard, CurrentIdentity } from '../common/auth.guard.js';
+import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
+import { LaundryService } from './laundry.service.js';
 
 @ApiTags('Laundry')
 @Controller('laundry')

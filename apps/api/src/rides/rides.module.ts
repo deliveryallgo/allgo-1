@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
-import { WalletModule } from '../wallet/wallet.module';
-import { RidesController } from './rides.controller';
-import { RidesService } from './rides.service';
+import { WalletModule } from '../wallet/wallet.module.js';
+import { RidesController } from './rides.controller.js';
+import { RidesService } from './rides.service.js';
 
 @Module({
   imports: [WalletModule],

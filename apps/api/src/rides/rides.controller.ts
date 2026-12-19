@@ -14,9 +14,9 @@ import {
   tipRideTripSchema,
 } from '@org/validation';
 import { z } from 'zod';
-import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
-import { ZodValidationPipe } from '../common/zod-validation.pipe';
-import { type RideInvoiceReceiptData, RidesService } from './rides.service';
+import { AuthGuard, CurrentIdentity } from '../common/auth.guard.js';
+import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
+import { type RideInvoiceReceiptData, RidesService } from './rides.service.js';
 
 const safetyEventSchema = z.object({
   eventType: z.enum(['sos', 'route_deviation', 'support_alert']),

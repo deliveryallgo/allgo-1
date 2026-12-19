@@ -13,9 +13,9 @@ import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import type { AuthenticatedIdentity } from '@org/types';
 import { customerOnboardingSchema, toggleFavoriteSchema } from '@org/validation';
 import { z } from 'zod';
-import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
-import { ZodValidationPipe } from '../common/zod-validation.pipe';
-import { UsersService } from './users.service';
+import { AuthGuard, CurrentIdentity } from '../common/auth.guard.js';
+import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
+import { UsersService } from './users.service.js';
 
 const createAddressSchema = z.object({
   label: z.string().trim().min(1).max(40),

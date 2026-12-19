@@ -88,19 +88,19 @@ import {
   updateCartItemSchema,
 } from '@org/validation';
 import { z } from 'zod';
-import { EventBusService } from '../events/event-bus.interface';
-import { RealtimeService } from '../notifications/realtime.service';
-import { scopeIdempotencyKey } from './idempotency.util';
-import { WalletService } from '../wallet/wallet.service';
+import { EventBusService } from '../events/event-bus.interface.js';
+import { RealtimeService } from '../notifications/realtime.service.js';
+import { scopeIdempotencyKey } from './idempotency.util.js';
+import { WalletService } from '../wallet/wallet.service.js';
 import {
   clearSubmittedOrderCartLinesInTx,
   deductCapturedInventoryInTx,
   lockEntityInTx,
   resolveOrderPaymentTarget,
   restockOrReleaseOrderInventoryInTx,
-} from './order-transaction.helpers';
+} from './order-transaction.helpers.js';
 
-export { scopeIdempotencyKey } from './idempotency.util';
+export { scopeIdempotencyKey } from './idempotency.util.js';
 
 export async function assertOfferRedemptionLimits(
   dbOrTx: Pick<ReturnType<typeof getDb>, 'select'>,

@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
-import { MerchantsController } from './merchants.controller';
-import { MerchantsService } from './merchants.service';
+import { MerchantsController } from './merchants.controller.js';
+import { MerchantsService } from './merchants.service.js';
 
 @Module({
   controllers: [MerchantsController],

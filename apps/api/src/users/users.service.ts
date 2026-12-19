@@ -21,7 +21,7 @@ import type {
   CreateAddressPayload,
   UpdateAddressPayload,
   UpdateCustomerProfilePayload,
-} from './users.controller';
+} from './users.controller.js';
 
 @Injectable()
 export class UsersService {

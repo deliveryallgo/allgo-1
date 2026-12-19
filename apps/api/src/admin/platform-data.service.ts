@@ -38,7 +38,7 @@ import {
   upsertPricingRuleSchema,
 } from '@org/validation';
 import { z } from 'zod';
-import { WalletService } from '../wallet/wallet.service';
+import { WalletService } from '../wallet/wallet.service.js';
 
 type CreatePlatformService = z.infer<typeof createPlatformServiceSchema>;
 type UpdatePlatformService = z.infer<typeof updatePlatformServiceSchema>;

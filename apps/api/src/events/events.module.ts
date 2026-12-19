@@ -1,9 +1,9 @@
 import { Global, Module } from '@nestjs/common';
-import { EventBusService } from './event-bus.interface';
-import { EventsController } from './events.controller';
-import { EventsService } from './events.service';
-import { InMemoryEventBusService } from './in-memory-event-bus.service';
-import { RedisEventBusService } from './redis-event-bus.service';
+import { EventBusService } from './event-bus.interface.js';
+import { EventsController } from './events.controller.js';
+import { EventsService } from './events.service.js';
+import { InMemoryEventBusService } from './in-memory-event-bus.service.js';
+import { RedisEventBusService } from './redis-event-bus.service.js';
 
 @Global()
 @Module({

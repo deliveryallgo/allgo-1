@@ -7,9 +7,9 @@ import { initAuthServer } from '@org/auth';
 import { buildCorsConfig, getServerEnv } from '@org/env';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
-import { AppModule } from './app/app.module';
-import { GlobalExceptionFilter } from './common/http-exception.filter';
-import { ResponseEnvelopeInterceptor } from './common/response.interceptor';
+import { AppModule } from './app/app.module.js';
+import { GlobalExceptionFilter } from './common/http-exception.filter.js';
+import { ResponseEnvelopeInterceptor } from './common/response.interceptor.js';
 
 async function bootstrap() {
   const env = getServerEnv();
@@ -94,7 +94,7 @@ async function bootstrap() {
     const document = SwaggerModule.createDocument(app, swaggerConfig);
 
     // Resolve swagger-ui-dist at runtime via Node require so static UI assets load reliably
-    const runtimeRequire = createRequire(__filename);
+    const runtimeRequire = createRequire(import.meta.url);
     const swaggerPkgDir = dirname(runtimeRequire.resolve('@nestjs/swagger/package.json'));
     const swaggerUiDistDir = dirname(
       runtimeRequire.resolve('swagger-ui-dist/package.json', { paths: [swaggerPkgDir] }),

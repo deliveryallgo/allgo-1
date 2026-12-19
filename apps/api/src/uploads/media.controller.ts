@@ -23,8 +23,8 @@ import {
 import { hasPlatformPermission } from '@org/permissions';
 import type { PlatformRole } from '@org/constants';
 import type { Response as ExpressResponse } from 'express';
-import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
-import { StorageService } from './storage.service';
+import { AuthGuard, CurrentIdentity } from '../common/auth.guard.js';
+import { StorageService } from './storage.service.js';
 
 const SAFE_USER_ID = /^[a-zA-Z0-9_-]{4,64}$/;
 const SAFE_FILENAME = /^[a-f0-9-]{8,64}\.(png|jpg|webp)$/;

@@ -22,12 +22,12 @@ import {
 } from '@org/database';
 import type { AuthenticatedIdentity } from '@org/types';
 import { isPlaceholderEmail } from '@org/utils';
-import { getAuthServer } from './server.js';
+import { initAuthServer } from './server.js';
 
 export async function resolveAuthenticatedIdentity(
   headers: Headers,
 ): Promise<AuthenticatedIdentity | null> {
-  const auth = getAuthServer();
+  const auth = await initAuthServer();
   const sessionResult = await auth.api.getSession({ headers });
   if (!sessionResult?.user || !sessionResult.session) {
     return null;

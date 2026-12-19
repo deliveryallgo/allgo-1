@@ -23,9 +23,9 @@ import {
   upsertServiceAreasSchema,
 } from '@org/validation';
 import { z } from 'zod';
-import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
-import { ZodValidationPipe } from '../common/zod-validation.pipe';
-import { MerchantsService } from './merchants.service';
+import { AuthGuard, CurrentIdentity } from '../common/auth.guard.js';
+import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
+import { MerchantsService } from './merchants.service.js';
 
 @ApiTags('Merchants')
 @ApiBearerAuth()

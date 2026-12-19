@@ -12,7 +12,7 @@ import {
   userDevices,
 } from '@org/database';
 import type { AuthenticatedIdentity } from '@org/types';
-import type { RegisterPushTokenPayload } from './devices.controller';
+import type { RegisterPushTokenPayload } from './devices.controller.js';
 
 @Injectable()
 export class DevicesService {

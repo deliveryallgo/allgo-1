@@ -2,8 +2,8 @@ import { Controller, Headers, Sse, UseGuards, type MessageEvent } from '@nestjs/
 import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import type { AuthenticatedIdentity } from '@org/types';
 import type { Observable } from 'rxjs';
-import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
-import { EventsService } from './events.service';
+import { AuthGuard, CurrentIdentity } from '../common/auth.guard.js';
+import { EventsService } from './events.service.js';
 
 @ApiTags('Events')
 @ApiBearerAuth()

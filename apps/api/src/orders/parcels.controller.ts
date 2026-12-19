@@ -11,8 +11,8 @@ import {
 } from '@nestjs/common';
 import type { AuthenticatedIdentity } from '@org/types';
 import { z } from 'zod';
-import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
-import { ZodValidationPipe } from '../common/zod-validation.pipe';
+import { AuthGuard, CurrentIdentity } from '../common/auth.guard.js';
+import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
 import {
   createParcelSchema,
   parcelEstimateSchema,
@@ -20,8 +20,8 @@ import {
   parcelInvoiceQuerySchema,
   rateParcelSchema,
   triggerRtoSchema,
-} from './parcels/parcel.schema';
-import { ParcelService } from './parcels/parcel.service';
+} from './parcels/parcel.schema.js';
+import { ParcelService } from './parcels/parcel.service.js';
 
 @ApiTags('Parcels')
 @Controller('parcels')

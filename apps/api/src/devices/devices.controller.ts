@@ -2,9 +2,9 @@ import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import { Body, Controller, Delete, Get, Param, Post, UseGuards } from '@nestjs/common';
 import type { AuthenticatedIdentity } from '@org/types';
 import { z } from 'zod';
-import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
-import { ZodValidationPipe } from '../common/zod-validation.pipe';
-import { DevicesService } from './devices.service';
+import { AuthGuard, CurrentIdentity } from '../common/auth.guard.js';
+import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
+import { DevicesService } from './devices.service.js';
 
 const registerPushTokenSchema = z.object({
   installationId: z.string().min(4).max(128),

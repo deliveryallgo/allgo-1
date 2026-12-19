@@ -56,8 +56,8 @@ import {
   updateLaundryServiceSchema,
 } from '@org/validation';
 import { z } from 'zod';
-import { EventBusService } from '../events/event-bus.interface';
-import { WalletService } from '../wallet/wallet.service';
+import { EventBusService } from '../events/event-bus.interface.js';
+import { WalletService } from '../wallet/wallet.service.js';
 
 @Injectable()
 export class LaundryService {

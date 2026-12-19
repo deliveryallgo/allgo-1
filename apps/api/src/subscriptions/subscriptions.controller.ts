@@ -12,9 +12,9 @@ import {
 import type { AuthenticatedIdentity } from '@org/types';
 import { customerSubscribeSchema } from '@org/validation';
 import { z } from 'zod';
-import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
-import { ZodValidationPipe } from '../common/zod-validation.pipe';
-import { SubscriptionsService } from './subscriptions.service';
+import { AuthGuard, CurrentIdentity } from '../common/auth.guard.js';
+import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
+import { SubscriptionsService } from './subscriptions.service.js';
 
 const merchantPlanSubscribeSchema = z.object({
   planId: z.string().uuid(),

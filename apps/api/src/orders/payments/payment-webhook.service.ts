@@ -36,14 +36,14 @@ import { verifyProviderWebhookSignature } from '@org/payments';
 import { toMoneyString } from '@org/utils';
 import { paymentWebhookSchema } from '@org/validation';
 import { z } from 'zod';
-import { EventBusService } from '../../events/event-bus.interface';
+import { EventBusService } from '../../events/event-bus.interface.js';
 import {
   clearSubmittedOrderCartLinesInTx,
   deductCapturedInventoryInTx,
   lockEntityInTx,
   resolveOrderPaymentTarget,
   restockOrReleaseOrderInventoryInTx,
-} from '../order-transaction.helpers';
+} from '../order-transaction.helpers.js';
 
 @Injectable()
 export class PaymentWebhookService {

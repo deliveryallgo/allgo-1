@@ -11,7 +11,7 @@ import { customerProfiles, deliveryJobs, eq, getDb, user } from '@org/database';
 import { assertPartnerOwnership } from '@org/permissions';
 import type { AuthenticatedIdentity } from '@org/types';
 import { randomUUID } from 'node:crypto';
-import { StorageService } from './storage.service';
+import { StorageService } from './storage.service.js';
 
 const ALLOWED_IMAGE_MIME_TYPES = new Map<string, string>([
   ['image/png', 'png'],

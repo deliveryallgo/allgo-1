@@ -79,9 +79,9 @@ import {
 } from '@org/validation';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { EventBusService } from '../events/event-bus.interface';
-import { RealtimeService } from '../notifications/realtime.service';
-import { WalletService } from '../wallet/wallet.service';
+import { EventBusService } from '../events/event-bus.interface.js';
+import { RealtimeService } from '../notifications/realtime.service.js';
+import { WalletService } from '../wallet/wallet.service.js';
 
 const safetyEventSchema = z.object({
   eventType: z.enum(['sos', 'route_deviation', 'support_alert']),

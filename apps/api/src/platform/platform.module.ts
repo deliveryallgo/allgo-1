@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { PlatformController } from './platform.controller';
+import { PlatformController } from './platform.controller.js';
 
 @Module({
   controllers: [PlatformController],

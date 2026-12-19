@@ -37,10 +37,10 @@ import {
 } from '@org/validation';
 import type { Request as ExpressRequest } from 'express';
 import { z } from 'zod';
-import { AuthGuard, CurrentIdentity, RequirePlatformPermission } from '../common/auth.guard';
-import { ZodValidationPipe } from '../common/zod-validation.pipe';
-import { AdminService } from './admin.service';
-import { PlatformDataService } from './platform-data.service';
+import { AuthGuard, CurrentIdentity, RequirePlatformPermission } from '../common/auth.guard.js';
+import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
+import { AdminService } from './admin.service.js';
+import { PlatformDataService } from './platform-data.service.js';
 
 const verifyEntitySchema = z.object({
   status: z.enum(['approved', 'rejected', 'suspended']),

@@ -5,7 +5,7 @@ import {
   type DomainStatusEvent,
   EventBusService,
   type PublishStatusEventInput,
-} from './event-bus.interface';
+} from './event-bus.interface.js';
 
 @Injectable()
 export class InMemoryEventBusService extends EventBusService implements OnModuleDestroy {

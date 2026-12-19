@@ -1,8 +1,8 @@
 import { Module } from '@nestjs/common';
-import { MediaController } from './media.controller';
-import { StorageService } from './storage.service';
-import { UploadsController } from './uploads.controller';
-import { UploadsService } from './uploads.service';
+import { MediaController } from './media.controller.js';
+import { StorageService } from './storage.service.js';
+import { UploadsController } from './uploads.controller.js';
+import { UploadsService } from './uploads.service.js';
 
 @Module({
   controllers: [UploadsController, MediaController],

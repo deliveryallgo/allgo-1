@@ -25,9 +25,9 @@ import {
   uploadPartnerDocumentSchema,
 } from '@org/validation';
 import { z } from 'zod';
-import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
-import { ZodValidationPipe } from '../common/zod-validation.pipe';
-import { PartnersService } from './partners.service';
+import { AuthGuard, CurrentIdentity } from '../common/auth.guard.js';
+import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
+import { PartnersService } from './partners.service.js';
 
 const locationUpdateSchema = z.object({
   latitude: z.number().min(-90).max(90),

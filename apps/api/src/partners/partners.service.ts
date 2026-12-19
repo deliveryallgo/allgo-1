@@ -68,8 +68,8 @@ import {
   uploadPartnerDocumentSchema,
 } from '@org/validation';
 import { z } from 'zod';
-import { EventBusService } from '../events/event-bus.interface';
-import { RealtimeService } from '../notifications/realtime.service';
+import { EventBusService } from '../events/event-bus.interface.js';
+import { RealtimeService } from '../notifications/realtime.service.js';
 
 const locationUpdateSchema = z.object({
   latitude: z.number().min(-90).max(90),

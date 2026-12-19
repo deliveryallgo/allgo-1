@@ -43,7 +43,7 @@ import {
   upsertServiceAreasSchema,
 } from '@org/validation';
 import { z } from 'zod';
-import { RealtimeService } from '../notifications/realtime.service';
+import { RealtimeService } from '../notifications/realtime.service.js';
 
 const normalizePhone = (val: string | null | undefined) =>
   (val ?? '').replace(/\D/g, '').slice(-10);

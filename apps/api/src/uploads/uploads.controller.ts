@@ -11,8 +11,8 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import type { AuthenticatedIdentity } from '@org/types';
 import type { Request as ExpressRequest } from 'express';
-import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
-import { MAX_AVATAR_BYTES, UploadsService, type UploadedAvatarImage } from './uploads.service';
+import { AuthGuard, CurrentIdentity } from '../common/auth.guard.js';
+import { MAX_AVATAR_BYTES, UploadsService, type UploadedAvatarImage } from './uploads.service.js';
 
 @ApiTags('Uploads')
 @Controller('uploads')

@@ -22,8 +22,8 @@ import {
 import type { AuthenticatedIdentity } from '@org/types';
 import { createSupportMessageSchema, createSupportTicketSchema } from '@org/validation';
 import { z } from 'zod';
-import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
-import { ZodValidationPipe } from '../common/zod-validation.pipe';
+import { AuthGuard, CurrentIdentity } from '../common/auth.guard.js';
+import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
 
 @ApiTags('Support')
 @ApiBearerAuth()

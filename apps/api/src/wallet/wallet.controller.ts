@@ -1,6 +1,6 @@
 import { Controller, Get, InternalServerErrorException, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
-import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
+import { AuthGuard, CurrentIdentity } from '../common/auth.guard.js';
 import type { AuthenticatedIdentity } from '@org/types';
 import { getDb, walletLedger, wallets, eq, desc } from '@org/database';
 

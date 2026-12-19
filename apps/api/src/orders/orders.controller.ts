@@ -21,9 +21,9 @@ import {
   reportOrderIssueSchema,
 } from '@org/validation';
 import { z } from 'zod';
-import { AuthGuard, CurrentIdentity } from '../common/auth.guard';
-import { ZodValidationPipe } from '../common/zod-validation.pipe';
-import { OrdersService } from './orders.service';
+import { AuthGuard, CurrentIdentity } from '../common/auth.guard.js';
+import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
+import { OrdersService } from './orders.service.js';
 
 const cancelOrderSchema = z.object({
   reason: z.string().trim().max(500).optional(),

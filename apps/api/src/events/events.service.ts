@@ -2,7 +2,7 @@ import { Injectable, type MessageEvent } from '@nestjs/common';
 import { APP_IDS } from '@org/constants';
 import type { AuthenticatedIdentity } from '@org/types';
 import { filter, interval, map, merge, type Observable, of } from 'rxjs';
-import { type DomainStatusEvent, EventBusService } from './event-bus.interface';
+import { type DomainStatusEvent, EventBusService } from './event-bus.interface.js';
 
 export interface PublicStatusEventData {
   id: string;

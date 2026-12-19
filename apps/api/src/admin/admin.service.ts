@@ -59,7 +59,7 @@ import type {
   UpdateUserPayload,
   UpsertSettingPayload,
   VerifyEntityPayload,
-} from './admin.controller';
+} from './admin.controller.js';
 
 const PLATFORM_ROLE_SET = new Set<string>(Object.values(PLATFORM_ROLES));
 const PAYOUT_ALLOWED_FROM: Record<'processing' | 'paid' | 'failed', string[]> = {

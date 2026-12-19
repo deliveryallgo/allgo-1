@@ -7,7 +7,7 @@ import {
   type DomainStatusEvent,
   EventBusService,
   type PublishStatusEventInput,
-} from './event-bus.interface';
+} from './event-bus.interface.js';
 
 const DEFAULT_CHANNEL = 'allgo:events';
 

@@ -37,17 +37,17 @@ import { createMockOrProviderPaymentIntent } from '@org/payments';
 import type { AuthenticatedIdentity, GeoPoint } from '@org/types';
 import { haversineDistanceKm, roundMoney, toMoneyString } from '@org/utils';
 import { z } from 'zod';
-import { EventBusService } from '../../events/event-bus.interface';
-import { RealtimeService } from '../../notifications/realtime.service';
-import { WalletService } from '../../wallet/wallet.service';
-import { scopeIdempotencyKey } from '../idempotency.util';
+import { EventBusService } from '../../events/event-bus.interface.js';
+import { RealtimeService } from '../../notifications/realtime.service.js';
+import { WalletService } from '../../wallet/wallet.service.js';
+import { scopeIdempotencyKey } from '../idempotency.util.js';
 import {
   createParcelSchema,
   parcelEstimateSchema,
   parcelHandoverProofSchema,
   rateParcelSchema,
   triggerRtoSchema,
-} from './parcel.schema';
+} from './parcel.schema.js';
 
 const MAX_PARCEL_DISTANCE_KM = 50;
 const MAX_PARCEL_DROPOFF_STOPS = 5;

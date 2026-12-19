@@ -2,8 +2,8 @@ import { Controller, Get, Query, ServiceUnavailableException, UseGuards } from '
 import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import { getServerEnv } from '@org/env';
 import { z } from 'zod';
-import { AuthGuard } from '../common/auth.guard';
-import { ZodValidationPipe } from '../common/zod-validation.pipe';
+import { AuthGuard } from '../common/auth.guard.js';
+import { ZodValidationPipe } from '../common/zod-validation.pipe.js';
 
 const searchSchema = z.object({ query: z.string().trim().min(2).max(200) });
 const reverseSchema = z.object({

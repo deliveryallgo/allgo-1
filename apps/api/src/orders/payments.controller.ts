@@ -15,7 +15,7 @@ import { SkipThrottle } from '@nestjs/throttler';
 import { normalizeProviderWebhookPayload } from '@org/payments';
 import { paymentWebhookSchema } from '@org/validation';
 import { z } from 'zod';
-import { PaymentWebhookService } from './payments/payment-webhook.service';
+import { PaymentWebhookService } from './payments/payment-webhook.service.js';
 
 const extendedPaymentWebhookSchema = paymentWebhookSchema.extend({
   rideTripId: z.string().uuid().optional(),
