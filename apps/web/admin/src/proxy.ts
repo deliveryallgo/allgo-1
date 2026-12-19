@@ -44,7 +44,7 @@ async function checkAdminSession(request: NextRequest): Promise<SessionCheckStat
   }
 
   try {
-    const res = await fetch(`${apiBase}/api/me`, {
+    const res = await fetch(new URL('/api/me', apiBase), {
       method: 'GET',
       headers: {
         cookie: request.headers.get('cookie') ?? '',

@@ -39,8 +39,8 @@ workflows:
     # https://nx.dev/docs/reference/nx-cloud/ci-config#jobsjobworkers
     workers:
       workers: '3 linux-medium-js'
-      # Workers stop once the step running export has no tasks left for them, instead of at the end of the job.
-      stop-after: [export]
+      # Workers stop once the step running e2e has no tasks left for them, instead of at the end of the job.
+      stop-after: [e2e]
     env:
       NODE_VERSION: '24'
       ADMIN_APP_URL: http://localhost:3100
@@ -52,11 +52,7 @@ workflows:
       - name: Check formatting
         script: |
           pnpm exec nx format:check
-      # From .github/workflows/ci.yml (job main)
-      - name: Run lint, test, build, typecheck, e2e
+      # Run only web and API projects (matches .github/workflows/ci.yml)
+      - name: Run lint, test, build, typecheck, e2e (web & api)
         script: |
-          pnpm exec nx run-many -t lint test build typecheck e2e
-      # From .github/workflows/ci.yml (job main)
-      - name: Run export for mobile-customer, mobile-driver, mobile-merchant
-        script: |
-          pnpm exec nx run-many -t export -p mobile-customer,mobile-driver,mobile-merchant
+          pnpm exec nx run-many -t lint test build typecheck e2e -p tag:scope:api,tag:scope:web,web-*-e2e

@@ -28,7 +28,7 @@ export async function getServerIdentity(
     throw new Error('API_INTERNAL_URL or NEXT_PUBLIC_API_URL must be configured in production');
   }
 
-  const res = await fetch(`${apiBase}/api/me`, {
+  const res = await fetch(new URL('/api/me', apiBase), {
     method: 'GET',
     headers: {
       cookie: cookieStore.toString(),
@@ -77,7 +77,7 @@ export async function serverAdminGet<T>(path: string): Promise<T | null> {
 
   try {
     const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-    const res = await fetch(`${apiBase}/api${normalizedPath}`, {
+    const res = await fetch(new URL(`/api${normalizedPath}`, apiBase), {
       method: 'GET',
       headers: {
         cookie: cookieStore.toString(),
