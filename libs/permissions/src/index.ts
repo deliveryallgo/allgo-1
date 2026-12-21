@@ -2,6 +2,7 @@ import {
   MERCHANT_ROLES,
   PLATFORM_ROLES,
   type MerchantRole,
+  type MerchantVertical,
   type PlatformRole,
 } from '@org/constants';
 import type { AuthenticatedIdentity } from '@org/types';
@@ -35,6 +36,7 @@ export type PlatformPermission =
 export type MerchantPermission =
   | 'merchant:read'
   | 'merchant:update'
+  | 'compliance:submit'
   | 'brand:manage'
   | 'store:create'
   | 'store:manage'
@@ -141,6 +143,7 @@ const MERCHANT_ROLE_PERMISSIONS: Record<MerchantRole, readonly MerchantPermissio
   [MERCHANT_ROLES.BUSINESS_OWNER]: [
     'merchant:read',
     'merchant:update',
+    'compliance:submit',
     'brand:manage',
     'store:create',
     'store:manage',
@@ -156,6 +159,7 @@ const MERCHANT_ROLE_PERMISSIONS: Record<MerchantRole, readonly MerchantPermissio
   ],
   [MERCHANT_ROLES.BRAND_MANAGER]: [
     'merchant:read',
+    'compliance:submit',
     'brand:manage',
     'store:create',
     'store:manage',
@@ -168,6 +172,7 @@ const MERCHANT_ROLE_PERMISSIONS: Record<MerchantRole, readonly MerchantPermissio
   ],
   [MERCHANT_ROLES.STORE_MANAGER]: [
     'merchant:read',
+    'compliance:submit',
     'store:manage',
     'staff:manage',
     'catalog:manage',
@@ -182,6 +187,12 @@ const MERCHANT_ROLE_PERMISSIONS: Record<MerchantRole, readonly MerchantPermissio
     'inventory:manage',
     'orders:read',
   ],
+  [MERCHANT_ROLES.CHEF]: ['merchant:read', 'orders:read', 'orders:fulfill', 'inventory:manage'],
+  [MERCHANT_ROLES.PACKER]: ['merchant:read', 'orders:read', 'orders:fulfill', 'inventory:manage'],
+  [MERCHANT_ROLES.LAUNDRY_OPERATOR]: ['merchant:read', 'orders:read', 'orders:fulfill'],
+  [MERCHANT_ROLES.PARCEL_CLERK]: ['merchant:read', 'orders:read', 'orders:fulfill'],
+  [MERCHANT_ROLES.CASHIER]: ['merchant:read', 'orders:read'],
+  [MERCHANT_ROLES.ACCOUNTANT]: ['merchant:read', 'analytics:read', 'settlements:read'],
   [MERCHANT_ROLES.STAFF]: ['merchant:read', 'orders:read', 'orders:fulfill'],
 };
 
@@ -235,7 +246,12 @@ export function assertMerchantAccess(
   identity: AuthenticatedIdentity,
   merchantAccountId: string,
   permission: MerchantPermission,
-  options?: { storeId?: string | null; brandId?: string | null },
+  options?: {
+    storeId?: string | null;
+    brandId?: string | null;
+    vertical?: MerchantVertical | null;
+    allowUnverified?: boolean;
+  },
 ): void {
   if (identity.banned) {
     throw new AuthorizationError('Account is suspended');
@@ -260,6 +276,14 @@ export function assertMerchantAccess(
     if (options?.brandId && m.brandId && m.brandId !== options.brandId) {
       return false;
     }
+    if (
+      options?.vertical &&
+      Array.isArray(m.verticalScopes) &&
+      m.verticalScopes.length > 0 &&
+      !m.verticalScopes.includes(options.vertical)
+    ) {
+      return false;
+    }
     return true;
   });
 
@@ -267,7 +291,12 @@ export function assertMerchantAccess(
     throw new AuthorizationError(`Missing merchant permission (${permission}) for this resource`);
   }
 
-  if (permission !== 'merchant:read' && matching.verificationStatus !== 'approved') {
+  const canBypassApproval =
+    permission === 'merchant:read' ||
+    permission === 'compliance:submit' ||
+    options?.allowUnverified === true;
+
+  if (!canBypassApproval && matching.verificationStatus !== 'approved') {
     throw new AuthorizationError(
       'Merchant account must be approved before performing operational actions',
     );

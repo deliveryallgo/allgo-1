@@ -7,6 +7,12 @@ const STATUS_CONFIG: Record<
   VerificationStatus,
   { title: string; containerClass: string; textClass: string; dotClass: string }
 > = {
+  not_started: {
+    title: 'Not Started',
+    containerClass: 'border-border bg-surface-secondary',
+    textClass: 'text-muted',
+    dotClass: 'bg-muted',
+  },
   pending: {
     title: 'Verification Pending',
     containerClass: 'border-warning/35 bg-warning/10',
@@ -27,6 +33,18 @@ const STATUS_CONFIG: Record<
   },
   rejected: {
     title: 'Verification Rejected',
+    containerClass: 'border-danger/35 bg-danger/10',
+    textClass: 'text-danger',
+    dotClass: 'bg-danger',
+  },
+  re_verify_required: {
+    title: 'Re-verification Required',
+    containerClass: 'border-warning/35 bg-warning/10',
+    textClass: 'text-warning',
+    dotClass: 'bg-warning',
+  },
+  expired: {
+    title: 'Verification Expired',
     containerClass: 'border-danger/35 bg-danger/10',
     textClass: 'text-danger',
     dotClass: 'bg-danger',

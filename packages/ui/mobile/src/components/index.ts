@@ -69,6 +69,7 @@ export * from './onboarding/store-form';
 export * from './orders/order-items-list';
 export * from './orders/order-detail-header';
 export * from './orders/order-action-bar';
+export * from './orders/vertical-action-panel';
 export * from './orders/order-review-prompt';
 export * from './delivery/delivery-action-bar';
 export * from './delivery/proof-of-delivery-form';

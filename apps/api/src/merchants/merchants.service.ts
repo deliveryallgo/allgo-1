@@ -9,6 +9,12 @@ import {
   MERCHANT_BUSINESS_TYPES,
   MERCHANT_ROLES,
   NOTIFICATION_CHANNELS,
+  VERIFICATION_STATUSES,
+  VERTICAL_OPERATIONAL_STATUSES,
+  type MerchantVertical,
+  type MerchantVerticalSubType,
+  type VerificationStatus,
+  type VerticalOperationalStatus,
 } from '@org/constants';
 import {
   and,
@@ -17,6 +23,7 @@ import {
   eq,
   getDb,
   homeKitchenProfiles,
+  inArray,
   merchantAccounts,
   merchantContent,
   merchantInvitations,
@@ -24,12 +31,24 @@ import {
   merchantVerificationDocuments,
   serviceAreas,
   storeLocations,
+  storeVerticals,
   stores,
   userAppAccess,
 } from '@org/database';
+import {
+  VERTICAL_REGISTRY,
+  inferDefaultVerticalsForBusinessType,
+  resolveAccessibleApprovedVerticals,
+  resolveDashboardMode,
+} from '@org/domain';
 import { dispatchNotification } from '@org/notifications';
 import { assertMerchantAccess } from '@org/permissions';
-import type { AuthenticatedIdentity } from '@org/types';
+import type {
+  AuthenticatedIdentity,
+  StoreVerticalSummary,
+  StudioBootstrapResponse,
+  StudioStoreSummary,
+} from '@org/types';
 import { slugify } from '@org/utils';
 import {
   acceptInvitationSchema,
@@ -38,6 +57,8 @@ import {
   createStoreSchema,
   inviteMerchantMemberSchema,
   merchantOnboardingSchema,
+  submitStoreVerticalKycSchema,
+  updateStoreVerticalStatusSchema,
   uploadMerchantDocumentSchema,
   upsertBusinessHoursSchema,
   upsertServiceAreasSchema,
@@ -139,6 +160,30 @@ export class MerchantsService {
           fssaiRegistrationNumber: body.fssaiLicenseNumber ?? null,
           maxDailyOrders: body.maxDailyOrders ?? 20,
         });
+      }
+
+      const initialVerticals =
+        body.verticals && body.verticals.length > 0
+          ? body.verticals
+          : inferDefaultVerticalsForBusinessType(body.businessType);
+      const uniqueVerticals = Array.from(
+        new Map(initialVerticals.map((v) => [v.verticalType, v])).values(),
+      );
+      if (uniqueVerticals.length > 0) {
+        await tx.insert(storeVerticals).values(
+          uniqueVerticals.map((v) => {
+            const def = VERTICAL_REGISTRY[v.verticalType];
+            return {
+              storeId: store.id,
+              verticalType: v.verticalType,
+              verticalSubType: v.verticalSubType ?? null,
+              kycStatus: VERIFICATION_STATUSES.PENDING,
+              operationalStatus: VERTICAL_OPERATIONAL_STATUSES.OFFLINE,
+              capabilities: [...def.defaultCapabilities],
+              schemaVersion: def.schemaVersion,
+            };
+          }),
+        );
       }
 
       await tx.insert(merchantMembers).values({
@@ -262,6 +307,28 @@ export class MerchantsService {
         longitude: body.longitude,
       });
 
+      const storeVerticalSelections =
+        body.verticals && body.verticals.length > 0 ? body.verticals : [];
+      if (storeVerticalSelections.length > 0) {
+        const uniqueVerticals = Array.from(
+          new Map(storeVerticalSelections.map((v) => [v.verticalType, v])).values(),
+        );
+        await tx.insert(storeVerticals).values(
+          uniqueVerticals.map((v) => {
+            const def = VERTICAL_REGISTRY[v.verticalType];
+            return {
+              storeId: store.id,
+              verticalType: v.verticalType,
+              verticalSubType: v.verticalSubType ?? null,
+              kycStatus: VERIFICATION_STATUSES.PENDING,
+              operationalStatus: VERTICAL_OPERATIONAL_STATUSES.OFFLINE,
+              capabilities: [...def.defaultCapabilities],
+              schemaVersion: def.schemaVersion,
+            };
+          }),
+        );
+      }
+
       return store;
     });
   }
@@ -308,6 +375,7 @@ export class MerchantsService {
         role: body.role,
         brandId: body.brandId ?? null,
         storeId: body.storeId ?? null,
+        verticalScopes: body.verticalScopes ?? [],
         invitedBy: identity.userId,
         expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24 * 7),
       })
@@ -368,6 +436,7 @@ export class MerchantsService {
           role: inv.role,
           brandId: inv.brandId,
           storeId: inv.storeId,
+          verticalScopes: Array.isArray(inv.verticalScopes) ? inv.verticalScopes : [],
           status: 'active',
         })
         .onConflictDoUpdate({
@@ -376,7 +445,11 @@ export class MerchantsService {
             merchantMembers.userId,
             merchantMembers.storeId,
           ],
-          set: { role: inv.role, status: 'active' },
+          set: {
+            role: inv.role,
+            verticalScopes: Array.isArray(inv.verticalScopes) ? inv.verticalScopes : [],
+            status: 'active',
+          },
         });
 
       await tx
@@ -401,19 +474,268 @@ export class MerchantsService {
     merchantId: string,
     body: z.infer<typeof uploadMerchantDocumentSchema>,
   ) {
-    assertMerchantAccess(identity, merchantId, 'merchant:update');
+    assertMerchantAccess(identity, merchantId, 'compliance:submit');
     const db = getDb();
     const [doc] = await db
       .insert(merchantVerificationDocuments)
       .values({
         merchantAccountId: merchantId,
+        storeVerticalId: body.storeVerticalId ?? null,
         documentType: body.documentType,
         documentNumber: body.documentNumber ?? null,
         documentUrl: body.documentUrl,
+        expiresAt: body.expiresAt ? new Date(body.expiresAt) : null,
         status: 'pending',
       })
       .returning();
     return doc;
+  }
+
+  async getStudioBootstrap(identity: AuthenticatedIdentity): Promise<StudioBootstrapResponse> {
+    const activeMemberships = identity.merchantMemberships.filter((m) => m.status === 'active');
+    if (activeMemberships.length === 0) {
+      return {
+        activeMerchantAccountId: null,
+        activeStoreId: null,
+        stores: [],
+        verticalScopes: [],
+      };
+    }
+
+    const db = getDb();
+    const merchantAccountIds = Array.from(
+      new Set(activeMemberships.map((m) => m.merchantAccountId)),
+    );
+    const allStores = await db
+      .select()
+      .from(stores)
+      .where(inArray(stores.merchantAccountId, merchantAccountIds));
+
+    const authorizedStores = allStores.filter((s) => {
+      const memberships = activeMemberships.filter(
+        (m) => m.merchantAccountId === s.merchantAccountId,
+      );
+      const hasOrgWideAccess = memberships.some((m) => !m.storeId && !m.brandId);
+      if (hasOrgWideAccess) return true;
+      return memberships.some(
+        (m) => m.storeId === s.id || (Boolean(s.brandId) && m.brandId === s.brandId),
+      );
+    });
+
+    const storeIds = authorizedStores.map((s) => s.id);
+    const verticalRows =
+      storeIds.length > 0
+        ? await db.select().from(storeVerticals).where(inArray(storeVerticals.storeId, storeIds))
+        : [];
+
+    const verticalsByStore = new Map<string, StoreVerticalSummary[]>();
+    for (const row of verticalRows) {
+      const summary: StoreVerticalSummary = {
+        id: row.id,
+        storeId: row.storeId,
+        verticalType: row.verticalType as MerchantVertical,
+        verticalSubType: (row.verticalSubType as MerchantVerticalSubType | null) ?? null,
+        kycStatus: row.kycStatus as VerificationStatus,
+        operationalStatus: row.operationalStatus as VerticalOperationalStatus,
+        operatingHours:
+          row.operatingHours && typeof row.operatingHours === 'object' ? row.operatingHours : {},
+        capabilities: Array.isArray(row.capabilities) ? row.capabilities : [],
+        schemaVersion: row.schemaVersion,
+        rejectionReason: row.rejectionReason ?? null,
+        expiresAt: row.expiresAt ? new Date(row.expiresAt).toISOString() : null,
+      };
+      const existing = verticalsByStore.get(row.storeId) ?? [];
+      existing.push(summary);
+      verticalsByStore.set(row.storeId, existing);
+    }
+
+    const studioStores: StudioStoreSummary[] = authorizedStores.map((s) => {
+      const storeMemberships = activeMemberships.filter(
+        (m) =>
+          m.merchantAccountId === s.merchantAccountId &&
+          (!m.storeId || m.storeId === s.id) &&
+          (!m.brandId || m.brandId === s.brandId),
+      );
+      const hasUnrestrictedScope = storeMemberships.some(
+        (m) =>
+          m.role === MERCHANT_ROLES.BUSINESS_OWNER ||
+          !Array.isArray(m.verticalScopes) ||
+          m.verticalScopes.length === 0,
+      );
+      const mergedScopes = hasUnrestrictedScope
+        ? null
+        : Array.from(new Set(storeMemberships.flatMap((m) => m.verticalScopes ?? [])));
+
+      const verticals = verticalsByStore.get(s.id) ?? [];
+      const approvedVerticals = verticals
+        .filter((v) => v.kycStatus === VERIFICATION_STATUSES.APPROVED)
+        .map((v) => v.verticalType);
+      const pendingVerticals = verticals
+        .filter((v) => v.kycStatus !== VERIFICATION_STATUSES.APPROVED)
+        .map((v) => v.verticalType);
+      const accessibleApprovedVerticals = resolveAccessibleApprovedVerticals(
+        approvedVerticals,
+        mergedScopes,
+      );
+      const modeResult = resolveDashboardMode(accessibleApprovedVerticals);
+      const capabilities = Array.from(
+        new Set(
+          verticals
+            .filter((v) => accessibleApprovedVerticals.includes(v.verticalType))
+            .flatMap((v) => v.capabilities),
+        ),
+      );
+
+      return {
+        id: s.id,
+        merchantAccountId: s.merchantAccountId,
+        brandId: s.brandId ?? null,
+        name: s.name,
+        isOpen: s.isOpen,
+        verificationStatus: s.verificationStatus as VerificationStatus,
+        verticals,
+        approvedVerticals,
+        pendingVerticals,
+        accessibleApprovedVerticals,
+        dashboardMode: modeResult.mode,
+        capabilities,
+      };
+    });
+
+    const primaryMembership = activeMemberships[0];
+    const primaryScopes = Array.isArray(primaryMembership?.verticalScopes)
+      ? primaryMembership.verticalScopes
+      : [];
+
+    return {
+      activeMerchantAccountId: primaryMembership?.merchantAccountId ?? null,
+      activeStoreId: studioStores[0]?.id ?? null,
+      stores: studioStores,
+      verticalScopes: primaryScopes,
+    };
+  }
+
+  async updateStoreVerticalStatus(
+    identity: AuthenticatedIdentity,
+    storeId: string,
+    vertical: MerchantVertical,
+    body: z.infer<typeof updateStoreVerticalStatusSchema>,
+  ) {
+    const db = getDb();
+    const [store] = await db.select().from(stores).where(eq(stores.id, storeId)).limit(1);
+    if (!store) {
+      throw new NotFoundException('Store not found');
+    }
+    assertMerchantAccess(identity, store.merchantAccountId, 'store:manage', {
+      storeId: store.id,
+      brandId: store.brandId,
+      vertical,
+    });
+
+    const [existingVertical] = await db
+      .select()
+      .from(storeVerticals)
+      .where(and(eq(storeVerticals.storeId, storeId), eq(storeVerticals.verticalType, vertical)))
+      .limit(1);
+
+    if (!existingVertical) {
+      throw new NotFoundException(`Vertical "${vertical}" is not enabled for this store`);
+    }
+
+    if (
+      (body.operationalStatus === VERTICAL_OPERATIONAL_STATUSES.ONLINE ||
+        body.operationalStatus === VERTICAL_OPERATIONAL_STATUSES.BUSY) &&
+      existingVertical.kycStatus !== VERIFICATION_STATUSES.APPROVED
+    ) {
+      throw new ForbiddenException(
+        `Vertical "${vertical}" must pass mandatory KYC verification before going online`,
+      );
+    }
+
+    const [updated] = await db
+      .update(storeVerticals)
+      .set({
+        operationalStatus: body.operationalStatus,
+        ...(body.operatingHours !== undefined ? { operatingHours: body.operatingHours } : {}),
+      })
+      .where(eq(storeVerticals.id, existingVertical.id))
+      .returning();
+
+    this.realtime.emitToUser({
+      userId: identity.userId,
+      appId: APP_IDS.MERCHANT,
+      eventType: 'store.vertical_status_changed',
+      title: `${VERTICAL_REGISTRY[vertical].shortLabel} Status Updated`,
+      body: `${store.name} (${VERTICAL_REGISTRY[vertical].shortLabel}) is now ${updated.operationalStatus}.`,
+      payload: {
+        storeId: store.id,
+        verticalType: vertical,
+        operationalStatus: updated.operationalStatus,
+      },
+    });
+
+    return updated;
+  }
+
+  async submitStoreVerticalKyc(
+    identity: AuthenticatedIdentity,
+    storeId: string,
+    vertical: MerchantVertical,
+    body: z.infer<typeof submitStoreVerticalKycSchema>,
+  ) {
+    const db = getDb();
+    const [store] = await db.select().from(stores).where(eq(stores.id, storeId)).limit(1);
+    if (!store) {
+      throw new NotFoundException('Store not found');
+    }
+    assertMerchantAccess(identity, store.merchantAccountId, 'compliance:submit', {
+      storeId: store.id,
+      brandId: store.brandId,
+    });
+
+    const def = VERTICAL_REGISTRY[vertical];
+    return db.transaction(async (tx) => {
+      const [verticalRecord] = await tx
+        .insert(storeVerticals)
+        .values({
+          storeId,
+          verticalType: vertical,
+          verticalSubType: body.verticalSubType ?? null,
+          kycStatus: VERIFICATION_STATUSES.PENDING,
+          operationalStatus: VERTICAL_OPERATIONAL_STATUSES.OFFLINE,
+          capabilities: [...def.defaultCapabilities],
+          schemaVersion: def.schemaVersion,
+        })
+        .onConflictDoUpdate({
+          target: [storeVerticals.storeId, storeVerticals.verticalType],
+          set: {
+            ...(body.verticalSubType !== undefined
+              ? { verticalSubType: body.verticalSubType }
+              : {}),
+            kycStatus: VERIFICATION_STATUSES.PENDING,
+            operationalStatus: VERTICAL_OPERATIONAL_STATUSES.OFFLINE,
+            rejectionReason: null,
+          },
+        })
+        .returning();
+
+      const insertedDocs = await tx
+        .insert(merchantVerificationDocuments)
+        .values(
+          body.documents.map((doc) => ({
+            merchantAccountId: store.merchantAccountId,
+            storeVerticalId: verticalRecord.id,
+            documentType: doc.documentType,
+            documentNumber: doc.documentNumber ?? null,
+            documentUrl: doc.documentUrl,
+            expiresAt: doc.expiresAt ? new Date(doc.expiresAt) : null,
+            status: 'pending',
+          })),
+        )
+        .returning();
+
+      return { vertical: verticalRecord, documents: insertedDocs };
+    });
   }
 
   async upsertBusinessHours(

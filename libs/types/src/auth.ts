@@ -3,6 +3,7 @@ import type {
   AppId,
   MerchantBusinessType,
   MerchantRole,
+  MerchantVertical,
   PartnerCapability,
   PlatformRole,
   VerificationStatus,
@@ -39,6 +40,7 @@ export interface MerchantMembershipSummary {
   role: MerchantRole;
   brandId: string | null;
   storeId: string | null;
+  verticalScopes?: MerchantVertical[] | null;
   status: AccountStatus;
   verificationStatus: VerificationStatus;
 }

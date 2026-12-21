@@ -1,14 +1,42 @@
 import { View } from 'react-native';
-import { ORDER_STATUSES, type OrderStatus } from '@org/constants';
+import { ORDER_STATUSES, type OrderStatus, type VerticalOrderActionDef } from '@org/constants';
 import { Button } from 'heroui-native/button';
 
 export interface OrderActionBarProps {
   status: OrderStatus;
   onTransition: (nextStatus: OrderStatus) => void;
   isUpdating?: boolean;
+  actions?: readonly VerticalOrderActionDef[];
 }
 
-export function OrderActionBar({ status, onTransition, isUpdating = false }: OrderActionBarProps) {
+export function OrderActionBar({
+  status,
+  onTransition,
+  isUpdating = false,
+  actions,
+}: OrderActionBarProps) {
+  if (actions) {
+    if (actions.length === 0) {
+      return null;
+    }
+    return (
+      <View className="flex-row gap-2">
+        {actions.map((action) => (
+          <Button
+            key={action.key}
+            size="sm"
+            variant={action.variant}
+            isDisabled={isUpdating}
+            className={action.variant === 'primary' ? 'flex-1' : undefined}
+            onPress={() => onTransition(action.nextStatus as OrderStatus)}
+          >
+            {action.label}
+          </Button>
+        ))}
+      </View>
+    );
+  }
+
   if (status === ORDER_STATUSES.CONFIRMED) {
     return (
       <View className="flex-row gap-2">

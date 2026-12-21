@@ -305,7 +305,7 @@ export function calculateBundledDeliveryFee(
   const extraStops = Math.max(0, orderedPickupLocations.length - 1);
   const deliveryFee = roundMoney(
     Math.max(pricing.baseDeliveryFee, routeDistanceKm * pricing.perKmFee) +
-      extraStops * pricing.extraStopFee,
+    extraStops * pricing.extraStopFee,
   );
   return { routeDistanceKm, deliveryFee };
 }
@@ -422,3 +422,5 @@ export function isRideHandoffWindowActive(
   if (!expiresAt) return false;
   return now.getTime() <= expiresAt.getTime();
 }
+
+export * from './vertical-registry';

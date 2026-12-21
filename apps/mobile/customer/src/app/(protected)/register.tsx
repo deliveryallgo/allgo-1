@@ -1,21 +1,26 @@
 import {
+  Alert,
+  Button,
   Input,
-  PressableFeedback } from 'heroui-native';
-import { useEffect,
-  useRef,
-  useState } from 'react';
-import {
-  ScrollView,
-  Text,
-  View,
-} from 'react-native';
+  Label,
+  PressableFeedback,
+  Surface,
+  TextField,
+} from 'heroui-native';
+import { useEffect, useRef, useState } from 'react';
+import { ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { ApiClientError } from '@org/api-client';
 import { getCurrentDevicePosition, isValidGeoPoint, type MobileFileAsset } from '@org/app-core';
 import { resolveIdentityRoute, type IdentityRouteState } from '@org/auth/client';
-import { FileUpload, SkeletonCard, useToast, VerificationStatusBanner ,  AppLoader,
+import {
+  AppLoader,
+  FileUpload,
+  SkeletonCard,
+  VerificationStatusBanner,
+  WizardShell,
+  useToast,
 } from '@org/ui-mobile';
-import { Button } from 'heroui-native/button';
 import { mobileCustomerApi } from '../../lib/auth';
 import {
   reverseCustomerAddress,
@@ -24,11 +29,17 @@ import {
 } from '../../lib/geocoder';
 import { useSession } from '../../store/session';
 
+const CUSTOMER_ONBOARDING_STEPS = [
+  { id: 'profile', label: 'Profile' },
+  { id: 'address', label: 'Address' },
+];
+
 export default function CustomerRegisterScreen() {
   const router = useRouter();
   const { showToast } = useToast();
   const { refreshIdentity, signOut } = useSession();
 
+  const [step, setStep] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [routeState, setRouteState] = useState<IdentityRouteState>('onboarding');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -389,125 +400,150 @@ export default function CustomerRegisterScreen() {
   return (
     <ScrollView
       className="flex-1 bg-background"
-      contentContainerClassName="flex-grow justify-center gap-5 p-6"
+      contentContainerClassName="flex-grow gap-4 p-6"
       keyboardShouldPersistTaps="handled"
     >
-      <View className="gap-1">
-        <Text className="text-2xl font-bold text-foreground">Complete Your Profile</Text>
-        <Text className="text-sm text-muted">
-          Tell us a bit about yourself to start ordering and riding with Allgo.
-        </Text>
-      </View>
-
-      <View className="gap-3">
-        <FileUpload
-          label="Profile Photo *"
-          accept="image/jpeg"
-          maxSizeMb={5}
-          value={avatarUrl}
-          isUploading={uploadingAvatar}
-          onUpload={(file) => handleUploadAvatar(file as MobileFileAsset)}
-        />
-
-        <View className="gap-1">
-          <Text className="text-sm font-medium text-foreground">Display Name *</Text>
-          <Input
-            className="rounded-lg border border-border bg-surface px-3 py-2.5 text-foreground"
-            placeholder="Your full name"
-            value={displayName}
-            onChangeText={setDisplayName}
-            editable={!isSubmitting}
-          />
-        </View>
-
-        <View className="gap-1">
-          <Text className="text-sm font-medium text-foreground">Contact Email (Optional)</Text>
-          <Input
-            className="rounded-lg border border-border bg-surface px-3 py-2.5 text-foreground"
-            placeholder="you@example.com"
-            keyboardType="email-address"
-            autoCapitalize="none"
-            value={contactEmail}
-            onChangeText={setContactEmail}
-            editable={!isSubmitting}
-          />
-        </View>
-
-        <View className="mt-2 gap-2">
-          <View className="flex-row items-center justify-between gap-2">
-            <Text className="text-sm font-medium text-foreground">Default Address (Optional)</Text>
-            <Button
-              size="sm"
-              variant="secondary"
-              onPress={() => void handleUseCurrentLocation()}
-              isDisabled={isSubmitting || locating}
-            >
-              <Button.Label>{locating ? 'Locating...' : 'Use Current Location'}</Button.Label>
-            </Button>
-          </View>
-          <Input
-            className="rounded-lg border border-border bg-surface px-3 py-2.5 text-foreground"
-            placeholder="Street address"
-            value={addressLine1}
-            onChangeText={(value) => {
-              setAddressLine1(value);
-              setSelectedCoords(null);
-            }}
-            editable={!isSubmitting}
-          />
-          {searchingSuggestions ? (
-            <View className="flex-row items-center gap-2">
-              <AppLoader size="sm" />
-              <Text className="text-xs text-muted">Searching addresses...</Text>
-            </View>
-          ) : null}
-          {suggestionError ? <Text className="text-xs text-warning">{suggestionError}</Text> : null}
-          {suggestions.slice(0, 5).map((suggestion) => (
-            <PressableFeedback
-              key={suggestion.id}
-              onPress={() => handleSelectSuggestion(suggestion)}
-              className="rounded-xl border border-border bg-surface p-3"
-            >
-              <Text className="text-xs font-medium text-foreground">{suggestion.displayName}</Text>
-            </PressableFeedback>
-          ))}
-        </View>
-
-        {addressLine1.trim().length > 0 && (
-          <View className="gap-3">
-            <Input
-              className="rounded-lg border border-border bg-surface px-3 py-2.5 text-foreground"
-              placeholder="City"
-              value={city}
-              onChangeText={setCity}
-              editable={!isSubmitting}
+      <WizardShell
+        title="Complete Your Profile"
+        subtitle="Tell us a bit about yourself to start ordering and riding with Allgo."
+        steps={CUSTOMER_ONBOARDING_STEPS}
+        currentStep={step}
+        isSubmitting={isSubmitting}
+        isNextDisabled={step === 0 ? !displayName.trim() : false}
+        onBack={step > 0 ? () => setStep((s) => Math.max(s - 1, 0)) : undefined}
+        onNext={() => {
+          if (step === 0) {
+            if (!displayName.trim()) {
+              showToast({
+                title: 'Name Required',
+                description: 'Please enter your display name.',
+                tone: 'warning',
+              });
+              return;
+            }
+            setStep(1);
+            return;
+          }
+          void handleOnboard();
+        }}
+        nextLabel={step === 0 ? 'Continue' : isSubmitting ? 'Saving...' : 'Complete Setup'}
+      >
+        {step === 0 ? (
+          <View className="gap-4">
+            <FileUpload
+              label="Profile Photo *"
+              accept="image/jpeg"
+              maxSizeMb={5}
+              value={avatarUrl}
+              isUploading={uploadingAvatar}
+              onUpload={(file) => handleUploadAvatar(file as MobileFileAsset)}
             />
-            <View className="flex-row gap-3">
-              <Input
-                className="flex-1 rounded-lg border border-border bg-surface px-3 py-2.5 text-foreground"
-                placeholder="State"
-                value={stateName}
-                onChangeText={setStateName}
-                editable={!isSubmitting}
-              />
-              <Input
-                className="flex-1 rounded-lg border border-border bg-surface px-3 py-2.5 text-foreground"
-                placeholder="Postal Code"
-                value={postalCode}
-                onChangeText={setPostalCode}
-                editable={!isSubmitting}
-              />
-            </View>
-          </View>
-        )}
-      </View>
 
-      <Button onPress={handleOnboard} isDisabled={isSubmitting || !displayName.trim()}>
-        {isSubmitting ? 'Saving...' : 'Continue'}
-      </Button>
+            <TextField isRequired isDisabled={isSubmitting}>
+              <Label>Display Name</Label>
+              <Input
+                placeholder="Your full name"
+                value={displayName}
+                onChangeText={setDisplayName}
+              />
+            </TextField>
+
+            <TextField isDisabled={isSubmitting}>
+              <Label>Contact Email (Optional)</Label>
+              <Input
+                placeholder="you@example.com"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                value={contactEmail}
+                onChangeText={setContactEmail}
+              />
+            </TextField>
+          </View>
+        ) : null}
+
+        {step === 1 ? (
+          <View className="gap-4">
+            <View className="flex-row items-center justify-between gap-2">
+              <Label>Default Address (Optional)</Label>
+              <Button
+                size="sm"
+                variant="secondary"
+                onPress={() => void handleUseCurrentLocation()}
+                isDisabled={isSubmitting || locating}
+              >
+                <Button.Label>{locating ? 'Locating...' : 'Use Current Location'}</Button.Label>
+              </Button>
+            </View>
+
+            <TextField isDisabled={isSubmitting}>
+              <Label>Street Address</Label>
+              <Input
+                placeholder="Street address"
+                value={addressLine1}
+                onChangeText={(value) => {
+                  setAddressLine1(value);
+                  setSelectedCoords(null);
+                }}
+              />
+            </TextField>
+
+            {searchingSuggestions ? (
+              <View className="flex-row items-center gap-2">
+                <AppLoader size="sm" />
+                <Text className="text-xs text-muted">Searching addresses...</Text>
+              </View>
+            ) : null}
+
+            {suggestionError ? (
+              <Alert status="warning" className="rounded-2xl">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Description className="text-xs">{suggestionError}</Alert.Description>
+                </Alert.Content>
+              </Alert>
+            ) : null}
+
+            {suggestions.slice(0, 5).map((suggestion) => (
+              <PressableFeedback
+                key={suggestion.id}
+                onPress={() => handleSelectSuggestion(suggestion)}
+              >
+                <Surface variant="default" className="rounded-2xl border border-border p-3">
+                  <Text className="text-xs font-medium text-foreground">
+                    {suggestion.displayName}
+                  </Text>
+                </Surface>
+              </PressableFeedback>
+            ))}
+
+            {addressLine1.trim().length > 0 ? (
+              <View className="gap-3">
+                <TextField isDisabled={isSubmitting}>
+                  <Label>City</Label>
+                  <Input placeholder="City" value={city} onChangeText={setCity} />
+                </TextField>
+                <View className="flex-row gap-3">
+                  <TextField isDisabled={isSubmitting} className="flex-1">
+                    <Label>State</Label>
+                    <Input placeholder="State" value={stateName} onChangeText={setStateName} />
+                  </TextField>
+                  <TextField isDisabled={isSubmitting} className="flex-1">
+                    <Label>Postal Code</Label>
+                    <Input
+                      placeholder="Postal Code"
+                      value={postalCode}
+                      onChangeText={setPostalCode}
+                    />
+                  </TextField>
+                </View>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+      </WizardShell>
 
       <Button variant="ghost" onPress={handleSignOut} isDisabled={isSubmitting}>
-        Sign Out
+        <Button.Label>Sign Out</Button.Label>
       </Button>
     </ScrollView>
   );

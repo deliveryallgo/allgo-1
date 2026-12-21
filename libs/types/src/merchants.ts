@@ -1,7 +1,11 @@
 import type {
   MerchantBusinessType,
+  MerchantVertical,
+  MerchantVerticalSubType,
   SubscriptionPlanTier,
   SubscriptionTargetType,
+  VerificationStatus,
+  VerticalOperationalStatus,
 } from '@org/constants';
 
 export interface NearbyStoreResult {
@@ -94,4 +98,40 @@ export interface MerchantContentSummary {
   mediaUrls: string[];
   isPublished: boolean;
   createdAt: string;
+}
+
+export interface StoreVerticalSummary {
+  id: string;
+  storeId: string;
+  verticalType: MerchantVertical;
+  verticalSubType: MerchantVerticalSubType | null;
+  kycStatus: VerificationStatus;
+  operationalStatus: VerticalOperationalStatus;
+  operatingHours: Record<string, unknown>;
+  capabilities: string[];
+  schemaVersion: number;
+  rejectionReason: string | null;
+  expiresAt: string | null;
+}
+
+export interface StudioStoreSummary {
+  id: string;
+  merchantAccountId: string;
+  brandId: string | null;
+  name: string;
+  isOpen: boolean;
+  verificationStatus: VerificationStatus;
+  verticals: StoreVerticalSummary[];
+  approvedVerticals: MerchantVertical[];
+  pendingVerticals: MerchantVertical[];
+  accessibleApprovedVerticals: MerchantVertical[];
+  dashboardMode: 'none' | 'single' | 'multi';
+  capabilities: string[];
+}
+
+export interface StudioBootstrapResponse {
+  activeMerchantAccountId: string | null;
+  activeStoreId: string | null;
+  stores: StudioStoreSummary[];
+  verticalScopes: MerchantVertical[];
 }

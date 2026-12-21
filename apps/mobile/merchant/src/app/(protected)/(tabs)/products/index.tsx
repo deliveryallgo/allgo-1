@@ -1,35 +1,37 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState } from 'react';
-import {
-  Image,
-  Pressable,
-  ScrollView,
-  Text,
-  View,
-} from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Image, Pressable, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Button, Card, Input } from 'heroui-native';
 import {
+  VERTICAL_REGISTRY,
+  mapCatalogItemTypeToVertical,
+  resolveCreateTargetVertical,
+  type MerchantVertical,
+  type StudioDashboardMode,
+} from '@org/constants';
+import {
   AppEmptyState,
+  AppLoader,
+  AppRefreshControl,
+  BottomSheet,
+  BrandHeader,
   ItemForm,
   MerchantItemRow,
   SearchBar,
+  SegmentedControl,
   isGroceryStoreBusinessType,
   useToast,
   type ComboItemInput,
   type ExistingStoreItemOption,
-  AppLoader,
 } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../../lib/auth';
+import { useOfflineOutbox } from '../../../../lib/offline-outbox';
 import { useSession } from '../../../../store/session';
 
 interface MerchantCatalogItem {
   id: string;
   name: string;
+  itemType?: string;
   basePrice?: string | number;
   pricePaise?: number;
   compareAtPrice?: string | number | null;
@@ -38,6 +40,16 @@ interface MerchantCatalogItem {
   isAvailable?: boolean;
   isCombo?: boolean;
   comboItems?: ComboItemInput[];
+}
+
+interface LaundryServiceItem {
+  id: string;
+  name: string;
+  category?: string;
+  unitType?: string;
+  price?: number | string | null;
+  estimatedHours?: number;
+  isAvailable?: boolean;
 }
 
 interface MerchantStoreSummary {
@@ -72,10 +84,19 @@ function formatComboSummary(comboItems?: ComboItemInput[]): string | undefined {
 export default function MerchantProductsScreen() {
   const router = useRouter();
   const { showToast } = useToast();
-  const { identity, refreshIdentity } = useSession();
+  const { identity, refreshIdentity, activeStore, activeMode, setActiveMode } = useSession();
+  const {
+    pendingCount: outboxPendingCount,
+    failedCount: outboxFailedCount,
+    isReplaying: outboxReplaying,
+    replayNow,
+  } = useOfflineOutbox();
+
   const initialMembership = identity?.merchantMemberships[0] as
     { storeId?: string | null; businessType?: string | null } | undefined;
-  const [storeId, setStoreId] = useState<string | null>(initialMembership?.storeId ?? null);
+  const [storeId, setStoreId] = useState<string | null>(
+    activeStore?.id ?? initialMembership?.storeId ?? null,
+  );
   const [storeBusinessType, setStoreBusinessType] = useState<string | null>(
     initialMembership?.businessType ?? null,
   );
@@ -86,14 +107,39 @@ export default function MerchantProductsScreen() {
   const storeDetailsLoadedRef = useRef(false);
 
   const [items, setItems] = useState<MerchantCatalogItem[]>([]);
+  const [laundryServices, setLaundryServices] = useState<LaundryServiceItem[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [availabilityFilter, setAvailabilityFilter] = useState<CatalogFilter>('all');
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [productImageUrl, setProductImageUrl] = useState('');
   const [imageError, setImageError] = useState<string | null>(null);
   const [creatingItem, setCreatingItem] = useState(false);
   const [formKey, setFormKey] = useState(0);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createVertical, setCreateVertical] = useState<MerchantVertical | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+
+  const accessibleVerticals = useMemo(() => {
+    const approved = activeStore?.accessibleApprovedVerticals ?? [];
+    if (approved.length > 0) return approved;
+    return (activeStore?.verticals ?? []).map((v) => v.verticalType);
+  }, [activeStore?.accessibleApprovedVerticals, activeStore?.verticals]);
+  const hasStudioVerticals = Boolean(activeStore && activeStore.verticals.length > 0);
+  const effectiveMode: StudioDashboardMode = activeMode ?? 'all';
+  const isGroceryStore = isGroceryStoreBusinessType(storeBusinessType);
+
+  const modeSwitcherOptions = useMemo(() => {
+    if (accessibleVerticals.length <= 1) return [];
+    return [
+      { value: 'all' as StudioDashboardMode, label: 'All' },
+      ...accessibleVerticals.map((vertical) => ({
+        value: vertical as StudioDashboardMode,
+        label: VERTICAL_REGISTRY[vertical].shortLabel,
+      })),
+    ];
+  }, [accessibleVerticals]);
 
   const loadItems = useCallback(async () => {
     try {
@@ -107,7 +153,7 @@ export default function MerchantProductsScreen() {
             businessType?: string | null;
           }
         | undefined;
-      let sid = storeIdRef.current ?? membership?.storeId ?? null;
+      let sid = activeStore?.id ?? storeIdRef.current ?? membership?.storeId ?? null;
       let resolvedBusinessType = storeBusinessTypeRef.current ?? membership?.businessType ?? null;
       const accountId = membership?.merchantAccountId ?? membership?.merchantId;
 
@@ -139,12 +185,21 @@ export default function MerchantProductsScreen() {
 
       if (!sid) {
         setItems([]);
+        setLaundryServices([]);
         return;
       }
-      const list = await mobileMerchantApi.request<MerchantCatalogItem[]>(
-        `/catalog/stores/${sid}/items`,
-      );
+
+      const shouldFetchLaundry = accessibleVerticals.includes('laundry');
+      const [list, services] = await Promise.all([
+        mobileMerchantApi.request<MerchantCatalogItem[]>(`/catalog/stores/${sid}/items`),
+        shouldFetchLaundry
+          ? mobileMerchantApi
+              .request<LaundryServiceItem[]>(`/laundry/shops/${sid}/services`)
+              .catch(() => [])
+          : Promise.resolve([]),
+      ]);
       setItems(list);
+      setLaundryServices(services);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to fetch items';
       setLoadError(msg);
@@ -154,14 +209,31 @@ export default function MerchantProductsScreen() {
         tone: 'danger',
       });
     }
-  }, [identity, refreshIdentity, showToast]);
+  }, [accessibleVerticals, activeStore?.id, identity, refreshIdentity, showToast]);
 
   useEffect(() => {
     setLoading(true);
     void loadItems().finally(() => setLoading(false));
   }, [loadItems]);
 
-  const isGroceryStore = isGroceryStoreBusinessType(storeBusinessType);
+  const handleOpenCreate = () => {
+    if (hasStudioVerticals) {
+      const resolution = resolveCreateTargetVertical(accessibleVerticals, activeMode);
+      if (resolution.needsPicker) {
+        setPickerOpen(true);
+        return;
+      }
+      if (resolution.target) {
+        setCreateVertical(resolution.target);
+        setCreateOpen(true);
+        setFormKey((prev) => prev + 1);
+      }
+      return;
+    }
+    setCreateVertical(isGroceryStore ? 'grocery' : 'food');
+    setCreateOpen(true);
+    setFormKey((prev) => prev + 1);
+  };
 
   const existingStoreItems = useMemo<ExistingStoreItemOption[]>(
     () =>
@@ -178,10 +250,21 @@ export default function MerchantProductsScreen() {
   );
 
   const comboCount = useMemo(() => items.filter((item) => Boolean(item.isCombo)).length, [items]);
+  const showCombosChip =
+    comboCount > 0 ||
+    effectiveMode === 'grocery' ||
+    (effectiveMode === 'all' && (accessibleVerticals.includes('grocery') || isGroceryStore));
 
-  const filteredItems = useMemo(() => {
+  const filteredCatalogItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return items.filter((item) => {
+      const itemVertical = mapCatalogItemTypeToVertical(item.itemType);
+      if (effectiveMode !== 'all') {
+        if (effectiveMode === 'laundry' || itemVertical !== effectiveMode) return false;
+      } else if (accessibleVerticals.length > 0 && !accessibleVerticals.includes(itemVertical)) {
+        return false;
+      }
+
       if (q && !item.name.toLowerCase().includes(q)) return false;
       const available = item.isAvailable ?? true;
       if (availabilityFilter === 'available' && !available) return false;
@@ -189,7 +272,21 @@ export default function MerchantProductsScreen() {
       if (availabilityFilter === 'combos' && !item.isCombo) return false;
       return true;
     });
-  }, [availabilityFilter, items, searchQuery]);
+  }, [accessibleVerticals, availabilityFilter, effectiveMode, items, searchQuery]);
+
+  const filteredLaundryServices = useMemo(() => {
+    if (effectiveMode !== 'all' && effectiveMode !== 'laundry') return [];
+    if (!accessibleVerticals.includes('laundry')) return [];
+    if (availabilityFilter === 'combos') return [];
+    const q = searchQuery.trim().toLowerCase();
+    return laundryServices.filter((svc) => {
+      if (q && !svc.name.toLowerCase().includes(q)) return false;
+      const available = svc.isAvailable ?? true;
+      if (availabilityFilter === 'available' && !available) return false;
+      if (availabilityFilter === 'unavailable' && available) return false;
+      return true;
+    });
+  }, [accessibleVerticals, availabilityFilter, effectiveMode, laundryServices, searchQuery]);
 
   if (loading) {
     return (
@@ -199,242 +296,417 @@ export default function MerchantProductsScreen() {
     );
   }
 
+  const activeCreateVertical: MerchantVertical =
+    createVertical ?? (isGroceryStore ? 'grocery' : 'food');
+  const activeCreateConfig = VERTICAL_REGISTRY[activeCreateVertical];
+  const totalCount = filteredCatalogItems.length + filteredLaundryServices.length;
+
   return (
-    <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-5 p-4 pb-8">
-      <Card className="rounded-3xl border border-border bg-surface p-4">
-        <View className="gap-3">
-          <View className="flex-row items-start justify-between gap-2">
-            <View className="flex-1 gap-0.5">
-              <Text className="text-lg font-semibold text-foreground">
-                {isGroceryStore ? 'Add Item or Grocery Combo' : 'Add Catalog Item'}
-              </Text>
-              <Text className="text-xs text-muted">
-                {isGroceryStore
-                  ? 'Add a single grocery item or bundle store items into a Grocery Combo pack.'
-                  : 'Add a new item with pricing, stock, and a product image.'}
-              </Text>
-            </View>
-            {isGroceryStore ? (
-              <View className="rounded-full border border-accent/30 bg-accent/10 px-3 py-1">
-                <Text className="text-[11px] font-bold text-accent">Grocery Mode</Text>
-              </View>
-            ) : null}
-          </View>
-
-          <View className="gap-2">
-            <Input
-              value={productImageUrl}
-              onChangeText={(text) => {
-                setProductImageUrl(text);
-                if (imageError) setImageError(null);
-              }}
-              placeholder="Product image URL (required, https://...)"
-              autoCapitalize="none"
-              keyboardType="url"
-            />
-            {isValidHttpsUrl(productImageUrl) ? (
-              <Image
-                source={{ uri: productImageUrl.trim() }}
-                accessibilityLabel="New item image preview"
-                className="h-28 w-full rounded-2xl border border-border bg-background"
-                resizeMode="cover"
-              />
-            ) : null}
-            {imageError ? <Text className="text-xs text-danger">{imageError}</Text> : null}
-          </View>
-
-          <ItemForm
-            key={formKey}
-            storeBusinessType={storeBusinessType}
-            existingStoreItems={existingStoreItems}
-            enableComboMode={isGroceryStore}
-            isSubmitting={creatingItem}
-            onSubmit={async (values) => {
-              if (!storeId) {
-                showToast({
-                  title: 'Store not found',
-                  description: 'Complete store setup before adding catalog items.',
-                  tone: 'danger',
-                });
-                return;
-              }
-              const img = productImageUrl.trim();
-              if (!isValidHttpsUrl(img)) {
-                const msg = 'A valid https:// product image URL is required.';
-                setImageError(msg);
-                showToast({ title: 'Product image required', description: msg, tone: 'danger' });
-                return;
-              }
-              if (values.isCombo) {
-                const totalUnits = (values.comboItems ?? []).reduce(
-                  (sum, entry) => sum + entry.quantity,
-                  0,
-                );
-                if (totalUnits < 2) {
-                  showToast({
-                    title: 'Combo needs more items',
-                    description: 'Include at least 2 total item units in a Grocery Combo.',
-                    tone: 'danger',
-                  });
-                  return;
-                }
-              }
-              setImageError(null);
-              setCreatingItem(true);
-              try {
-                await mobileMerchantApi.request('/catalog/items', {
-                  method: 'POST',
-                  body: JSON.stringify({
-                    storeId,
-                    name: values.name,
-                    description: values.description || undefined,
-                    itemType: values.itemType,
-                    imageUrl: img,
-                    basePrice: values.price,
-                    stockQuantity: values.stockQuantity,
-                    ...(values.compareAtPrice !== undefined
-                      ? { compareAtPrice: values.compareAtPrice }
-                      : {}),
-                    isCombo: Boolean(values.isCombo),
-                    ...(values.isCombo ? { comboItems: values.comboItems ?? [] } : {}),
-                  }),
-                });
-                setProductImageUrl('');
-                setFormKey((prev) => prev + 1);
-                showToast({
-                  title: values.isCombo ? 'Grocery combo created' : 'Item created',
-                  tone: 'success',
-                });
-                await loadItems();
-              } catch (err) {
-                showToast({
-                  title: 'Create failed',
-                  description: err instanceof Error ? err.message : 'Unable to create item',
-                  tone: 'danger',
-                });
-              } finally {
-                setCreatingItem(false);
-              }
+    <>
+      <ScrollView
+        className="flex-1 bg-background"
+        contentContainerClassName="gap-4 p-4 pb-8"
+        refreshControl={
+          <AppRefreshControl
+            refreshing={refreshing}
+            onRefresh={async () => {
+              setRefreshing(true);
+              await loadItems();
+              setRefreshing(false);
             }}
           />
-        </View>
-      </Card>
-
-      <Text className="text-lg font-semibold text-foreground">Catalog Items</Text>
-      <SearchBar
-        value={searchQuery}
-        onChangeText={setSearchQuery}
-        placeholder="Search catalog items..."
-      />
-      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-        <View className="flex-row gap-2">
-          {(
-            [
-              { key: 'all', label: `All (${items.length})` },
-              { key: 'available', label: 'Available' },
-              { key: 'unavailable', label: 'Unavailable' },
-              { key: 'combos', label: `Combos (${comboCount})` },
-            ] as const
-          ).map((chip) => {
-            const active = availabilityFilter === chip.key;
-            return (
-              <Pressable
-                key={chip.key}
-                onPress={() => setAvailabilityFilter(chip.key)}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                className={`min-h-9 items-center justify-center rounded-full border px-4 ${
-                  active ? 'border-accent bg-accent' : 'border-border bg-surface'
-                }`}
-              >
-                <Text
-                  className={`text-xs font-semibold ${active ? 'text-white' : 'text-foreground'}`}
-                >
-                  {chip.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </ScrollView>
-
-      {loadError ? (
-        <AppEmptyState
-          title="Could not load catalog"
-          description={loadError}
-          action={
-            <Button
-              size="sm"
-              variant="secondary"
-              onPress={() => {
-                setLoading(true);
-                void loadItems().finally(() => setLoading(false));
-              }}
-            >
-              <Button.Label>Retry</Button.Label>
+        }
+      >
+        <BrandHeader
+          roleLabel={
+            effectiveMode !== 'all'
+              ? `${VERTICAL_REGISTRY[effectiveMode].shortLabel} Catalog`
+              : 'Merchant Catalog'
+          }
+          subtitle={activeStore?.name ? activeStore.name.toUpperCase() : 'PRODUCTS & SERVICES'}
+          rightSlot={
+            <Button size="sm" className="rounded-full" onPress={handleOpenCreate}>
+              <Button.Label>+ Create</Button.Label>
             </Button>
           }
         />
-      ) : filteredItems.length === 0 ? (
-        <AppEmptyState
-          title={
-            items.length === 0
-              ? 'No items yet'
-              : availabilityFilter === 'combos'
-                ? 'No combos yet'
-                : 'No matching items'
-          }
-          description={
-            items.length === 0
-              ? 'Add your first item above.'
-              : availabilityFilter === 'combos'
-                ? 'Switch to Grocery Combo mode above to bundle items into a value pack.'
-                : 'Try adjusting your search or filter.'
-          }
-        />
-      ) : (
-        filteredItems.map((item) => (
-          <Pressable
-            key={item.id}
-            onPress={() => router.push(`/products/${item.id}`)}
-            accessibilityRole="button"
-            accessibilityLabel={`Open ${item.name}`}
-          >
-            <MerchantItemRow
-              id={item.id}
-              name={item.name}
-              price={
-                item.basePrice !== undefined && item.basePrice !== null
-                  ? item.basePrice
-                  : ((item.pricePaise ?? 0) / 100).toFixed(2)
-              }
-              compareAtPrice={item.compareAtPrice ?? null}
-              stock={item.quantityOnHand ?? item.stockQuantity ?? 0}
-              isAvailable={item.isAvailable ?? true}
-              isCombo={Boolean(item.isCombo)}
-              comboItemsCount={item.comboItems?.length}
-              comboSummary={formatComboSummary(item.comboItems)}
-              onToggleAvailability={async (id, next) => {
-                try {
-                  await mobileMerchantApi.request(`/catalog/items/${id}`, {
-                    method: 'PATCH',
-                    body: JSON.stringify({ isAvailable: next }),
-                  });
-                  setItems((prev) =>
-                    prev.map((i) => (i.id === id ? { ...i, isAvailable: next } : i)),
-                  );
-                } catch (err) {
-                  showToast({
-                    title: 'Update failed',
-                    description: err instanceof Error ? err.message : 'Unable to update item',
-                    tone: 'danger',
-                  });
-                }
-              }}
+
+        {outboxPendingCount > 0 || outboxFailedCount > 0 ? (
+          <Card className="flex-row items-center justify-between gap-3 rounded-2xl border border-warning/35 bg-warning/10 p-3">
+            <Text className="flex-1 text-xs font-semibold text-warning">
+              Offline queue: {outboxPendingCount} pending, {outboxFailedCount} failed.
+            </Text>
+            <Button
+              size="sm"
+              variant="secondary"
+              isDisabled={outboxReplaying}
+              onPress={() => void replayNow()}
+            >
+              <Button.Label>{outboxReplaying ? 'Syncing…' : 'Sync Now'}</Button.Label>
+            </Button>
+          </Card>
+        ) : null}
+
+        {modeSwitcherOptions.length > 1 ? (
+          <SegmentedControl
+            options={modeSwitcherOptions}
+            value={effectiveMode}
+            onChange={setActiveMode}
+          />
+        ) : null}
+
+        <>
+          {createOpen ? (
+              <Card className="rounded-3xl border border-border bg-surface p-4">
+                <View className="gap-3">
+                  <View className="flex-row items-start justify-between gap-2">
+                    <View className="flex-1 gap-0.5">
+                      <Text className="text-lg font-semibold text-foreground">
+                        Add {activeCreateConfig.shortLabel} Offering
+                      </Text>
+                      <Text className="text-xs text-muted">{activeCreateConfig.description}</Text>
+                    </View>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="rounded-full"
+                      onPress={() => setCreateOpen(false)}
+                    >
+                      <Button.Label>Close</Button.Label>
+                    </Button>
+                  </View>
+
+                  <View className="gap-2">
+                    <Input
+                      value={productImageUrl}
+                      onChangeText={(text) => {
+                        setProductImageUrl(text);
+                        if (imageError) setImageError(null);
+                      }}
+                      placeholder="Image URL (required, https://...)"
+                      autoCapitalize="none"
+                      keyboardType="url"
+                    />
+                    {isValidHttpsUrl(productImageUrl) ? (
+                      <Image
+                        source={{ uri: productImageUrl.trim() }}
+                        accessibilityLabel="New item image preview"
+                        className="h-28 w-full rounded-2xl border border-border bg-background"
+                        resizeMode="cover"
+                      />
+                    ) : null}
+                    {imageError ? <Text className="text-xs text-danger">{imageError}</Text> : null}
+                  </View>
+
+                  <ItemForm
+                    key={formKey}
+                    vertical={activeCreateVertical}
+                    storeBusinessType={storeBusinessType}
+                    existingStoreItems={existingStoreItems}
+                    enableComboMode={activeCreateVertical === 'grocery'}
+                    isSubmitting={creatingItem}
+                    onSubmit={async (values) => {
+                      if (!storeId) {
+                        showToast({
+                          title: 'Store not found',
+                          description: 'Complete store setup before adding catalog items.',
+                          tone: 'danger',
+                        });
+                        return;
+                      }
+                      const img = productImageUrl.trim();
+                      if (!isValidHttpsUrl(img)) {
+                        const msg = 'A valid https:// image URL is required.';
+                        setImageError(msg);
+                        showToast({
+                          title: 'Image required',
+                          description: msg,
+                          tone: 'danger',
+                        });
+                        return;
+                      }
+                      if (values.isCombo) {
+                        const totalUnits = (values.comboItems ?? []).reduce(
+                          (sum, entry) => sum + entry.quantity,
+                          0,
+                        );
+                        if (totalUnits < 2) {
+                          showToast({
+                            title: 'Combo needs more items',
+                            description: 'Include at least 2 total item units in a Grocery Combo.',
+                            tone: 'danger',
+                          });
+                          return;
+                        }
+                      }
+                      setImageError(null);
+                      setCreatingItem(true);
+                      try {
+                        const extra = values.extraFieldValues ?? {};
+                        if (activeCreateVertical === 'laundry') {
+                          await mobileMerchantApi.request('/laundry/services', {
+                            method: 'POST',
+                            body: JSON.stringify({
+                              storeId,
+                              name: values.name,
+                              category: String(extra['category'] || 'wash_fold'),
+                              unitType: String(extra['unitType'] || 'piece'),
+                              price: values.price,
+                              imageUrl: img,
+                              description: values.description || undefined,
+                              estimatedHours: Number(extra['estimatedHours']) || 24,
+                              isAvailable: true,
+                            }),
+                          });
+                        } else {
+                          const parsedMrp = Number(extra['mrp']);
+                          const parsedPrep = Number(extra['preparationTimeMinutes']);
+                          await mobileMerchantApi.request('/catalog/items', {
+                            method: 'POST',
+                            body: JSON.stringify({
+                              storeId,
+                              name: values.name,
+                              description: values.description || undefined,
+                              itemType: values.itemType,
+                              imageUrl: img,
+                              basePrice: values.price,
+                              stockQuantity: values.stockQuantity,
+                              ...(values.compareAtPrice !== undefined
+                                ? { compareAtPrice: values.compareAtPrice }
+                                : {}),
+                              ...(extra['sku'] ? { sku: String(extra['sku']) } : {}),
+                              ...(extra['unitLabel']
+                                ? { unitLabel: String(extra['unitLabel']) }
+                                : {}),
+                              ...(Number.isFinite(parsedMrp) && parsedMrp >= 0
+                                ? { mrp: parsedMrp }
+                                : {}),
+                              ...(Number.isFinite(parsedPrep) && parsedPrep >= 1
+                                ? { preparationTimeMinutes: Math.round(parsedPrep) }
+                                : {}),
+                              ...(extra['isVegetarian'] !== undefined
+                                ? { isVegetarian: Boolean(extra['isVegetarian']) }
+                                : {}),
+                              isCombo: Boolean(values.isCombo),
+                              ...(values.isCombo ? { comboItems: values.comboItems ?? [] } : {}),
+                            }),
+                          });
+                        }
+                        setProductImageUrl('');
+                        setFormKey((prev) => prev + 1);
+                        setCreateOpen(false);
+                        showToast({
+                          title: values.isCombo
+                            ? 'Grocery combo created'
+                            : `${activeCreateConfig.shortLabel} offering created`,
+                          tone: 'success',
+                        });
+                        await loadItems();
+                      } catch (err) {
+                        showToast({
+                          title: 'Create failed',
+                          description: err instanceof Error ? err.message : 'Unable to create item',
+                          tone: 'danger',
+                        });
+                      } finally {
+                        setCreatingItem(false);
+                      }
+                    }}
+                  />
+                </View>
+              </Card>
+            ) : null}
+
+            <Text className="text-lg font-semibold text-foreground">
+              {effectiveMode !== 'all'
+                ? `${VERTICAL_REGISTRY[effectiveMode].shortLabel} Offerings`
+                : 'Catalog Offerings'}
+            </Text>
+            <SearchBar
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="Search items or services..."
             />
-          </Pressable>
-        ))
-      )}
-    </ScrollView>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <View className="flex-row gap-2">
+                {(
+                  [
+                    { key: 'all', label: `All (${totalCount})` },
+                    { key: 'available', label: 'Available' },
+                    { key: 'unavailable', label: 'Unavailable' },
+                    ...(showCombosChip
+                      ? [{ key: 'combos' as const, label: `Combos (${comboCount})` }]
+                      : []),
+                  ] as const
+                ).map((chip) => {
+                  const active = availabilityFilter === chip.key;
+                  return (
+                    <Pressable
+                      key={chip.key}
+                      onPress={() => setAvailabilityFilter(chip.key)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      className={`min-h-9 items-center justify-center rounded-full border px-4 ${
+                        active ? 'border-accent bg-accent' : 'border-border bg-surface'
+                      }`}
+                    >
+                      <Text
+                        className={`text-xs font-semibold ${
+                          active ? 'text-accent-foreground' : 'text-foreground'
+                        }`}
+                      >
+                        {chip.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </ScrollView>
+
+            {loadError ? (
+              <AppEmptyState
+                title="Could not load catalog"
+                description={loadError}
+                action={
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => {
+                      setLoading(true);
+                      void loadItems().finally(() => setLoading(false));
+                    }}
+                  >
+                    <Button.Label>Retry</Button.Label>
+                  </Button>
+                }
+              />
+            ) : totalCount === 0 ? (
+              <AppEmptyState
+                title={
+                  items.length === 0 && laundryServices.length === 0
+                    ? 'No offerings yet'
+                    : availabilityFilter === 'combos'
+                      ? 'No combos yet'
+                      : 'No matching offerings'
+                }
+                description={
+                  items.length === 0 && laundryServices.length === 0
+                    ? 'Tap + Create to publish your first item or service.'
+                    : 'Try adjusting your search or filter.'
+                }
+              />
+            ) : (
+              <>
+                {filteredCatalogItems.map((item) => (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => router.push(`/products/${item.id}`)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open ${item.name}`}
+                  >
+                    <MerchantItemRow
+                      id={item.id}
+                      name={item.name}
+                      price={
+                        item.basePrice !== undefined && item.basePrice !== null
+                          ? item.basePrice
+                          : ((item.pricePaise ?? 0) / 100).toFixed(2)
+                      }
+                      compareAtPrice={item.compareAtPrice ?? null}
+                      stock={item.quantityOnHand ?? item.stockQuantity ?? 0}
+                      isAvailable={item.isAvailable ?? true}
+                      isCombo={Boolean(item.isCombo)}
+                      comboItemsCount={item.comboItems?.length}
+                      comboSummary={formatComboSummary(item.comboItems)}
+                      onToggleAvailability={async (id, next) => {
+                        try {
+                          await mobileMerchantApi.request(`/catalog/items/${id}`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({ isAvailable: next }),
+                          });
+                          setItems((prev) =>
+                            prev.map((i) => (i.id === id ? { ...i, isAvailable: next } : i)),
+                          );
+                        } catch (err) {
+                          showToast({
+                            title: 'Update failed',
+                            description:
+                              err instanceof Error ? err.message : 'Unable to update item',
+                            tone: 'danger',
+                          });
+                        }
+                      }}
+                    />
+                  </Pressable>
+                ))}
+
+                {filteredLaundryServices.map((svc) => (
+                  <Pressable
+                    key={`laundry-${svc.id}`}
+                    onPress={() => router.push('/laundry' as never)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open ${svc.name}`}
+                  >
+                    <MerchantItemRow
+                      id={svc.id}
+                      name={svc.name}
+                      price={String(svc.price ?? '0')}
+                      stock={svc.estimatedHours ?? 24}
+                      isAvailable={svc.isAvailable ?? true}
+                      onToggleAvailability={async (id, next) => {
+                        try {
+                          await mobileMerchantApi.request(`/laundry/services/${id}`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({ isAvailable: next }),
+                          });
+                          setLaundryServices((prev) =>
+                            prev.map((s) => (s.id === id ? { ...s, isAvailable: next } : s)),
+                          );
+                        } catch (err) {
+                          showToast({
+                            title: 'Update failed',
+                            description:
+                              err instanceof Error ? err.message : 'Unable to update service',
+                            tone: 'danger',
+                          });
+                        }
+                      }}
+                    />
+                  </Pressable>
+                ))}
+              </>
+            )}
+        </>
+      </ScrollView>
+
+      <BottomSheet
+        visible={pickerOpen}
+        title="Choose Service Vertical"
+        onClose={() => setPickerOpen(false)}
+      >
+        <View className="gap-2">
+          <Text className="text-xs text-muted">
+            Select which vertical you want to add a new item or service to:
+          </Text>
+          {accessibleVerticals.map((vertical) => {
+            const def = VERTICAL_REGISTRY[vertical];
+            return (
+              <Button
+                key={vertical}
+                variant="secondary"
+                onPress={() => {
+                  setPickerOpen(false);
+                  setCreateVertical(vertical);
+                  setCreateOpen(true);
+                  setFormKey((prev) => prev + 1);
+                }}
+              >
+                <Button.Label>{def.label}</Button.Label>
+              </Button>
+            );
+          })}
+        </View>
+      </BottomSheet>
+    </>
   );
 }

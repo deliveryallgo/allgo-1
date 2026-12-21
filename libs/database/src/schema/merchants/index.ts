@@ -167,9 +167,10 @@ export const merchantMembers = pgTable(
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
-    role: text('role').notNull(), // business_owner | brand_manager | store_manager | inventory_manager | staff
+    role: text('role').notNull(), // business_owner | brand_manager | store_manager | inventory_manager | chef | packer | laundry_operator | parcel_clerk | cashier | accountant | staff
     brandId: uuid('brand_id').references(() => brands.id, { onDelete: 'cascade' }),
     storeId: uuid('store_id').references(() => stores.id, { onDelete: 'cascade' }),
+    verticalScopes: jsonb('vertical_scopes').$type<string[]>().notNull().default([]),
     status: text('status').notNull().default('active'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
@@ -195,6 +196,7 @@ export const merchantInvitations = pgTable(
     role: text('role').notNull(),
     brandId: uuid('brand_id').references(() => brands.id, { onDelete: 'set null' }),
     storeId: uuid('store_id').references(() => stores.id, { onDelete: 'set null' }),
+    verticalScopes: jsonb('vertical_scopes').$type<string[]>().notNull().default([]),
     invitedBy: text('invited_by')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -205,6 +207,34 @@ export const merchantInvitations = pgTable(
   (t) => [index('merchant_invitations_phone_idx').on(t.phoneNumber)],
 );
 
+export const storeVerticals = pgTable(
+  'store_verticals',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    storeId: uuid('store_id')
+      .notNull()
+      .references(() => stores.id, { onDelete: 'cascade' }),
+    verticalType: text('vertical_type').notNull(), // food | grocery | laundry | parcel
+    verticalSubType: text('vertical_sub_type'), // restaurant | cloud_kitchen | home_kitchen | supermarket | kirana | retail_product
+    kycStatus: text('kyc_status').notNull().default('pending'),
+    operationalStatus: text('operational_status').notNull().default('offline'), // online | busy | offline
+    operatingHours: jsonb('operating_hours').$type<Record<string, unknown>>().notNull().default({}),
+    capabilities: jsonb('capabilities').$type<string[]>().notNull().default([]),
+    schemaVersion: integer('schema_version').notNull().default(1),
+    rejectionReason: text('rejection_reason'),
+    expiresAt: timestamp('expires_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex('store_verticals_store_type_uidx').on(t.storeId, t.verticalType),
+    index('store_verticals_type_kyc_idx').on(t.verticalType, t.kycStatus),
+  ],
+);
+
 export const merchantVerificationDocuments = pgTable(
   'merchant_verification_documents',
   {
@@ -212,10 +242,14 @@ export const merchantVerificationDocuments = pgTable(
     merchantAccountId: uuid('merchant_account_id')
       .notNull()
       .references(() => merchantAccounts.id, { onDelete: 'cascade' }),
-    documentType: text('document_type').notNull(), // gst | fssai | pan | trade_license | hygiene_cert
+    storeVerticalId: uuid('store_vertical_id').references(() => storeVerticals.id, {
+      onDelete: 'set null',
+    }),
+    documentType: text('document_type').notNull(), // gst | fssai | pan | trade_license | hygiene_cert | bank_proof
     documentNumber: text('document_number'),
     documentUrl: text('document_url').notNull(),
     status: text('status').notNull().default('pending'),
+    expiresAt: timestamp('expires_at'),
     reviewedBy: text('reviewed_by').references(() => user.id, { onDelete: 'set null' }),
     reviewedAt: timestamp('reviewed_at'),
     reviewNotes: text('review_notes'),

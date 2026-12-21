@@ -1,7 +1,6 @@
-import { Input } from 'heroui-native';
+import { Button, Input, Label, TextField } from 'heroui-native';
 import { useState } from 'react';
-import { Text, View } from 'react-native';
-import { Button } from 'heroui-native/button';
+import { View } from 'react-native';
 import { SelectField } from '../primitives/select-field';
 
 export interface VehicleFormValues {
@@ -41,38 +40,28 @@ export function VehicleForm({ initialValues, onSubmit, isSubmitting = false }: V
           { label: 'Van', value: 'van' },
         ]}
       />
-      <View className="gap-1">
-        <Text className="text-xs font-medium text-muted">Make</Text>
-        <Input
-          value={make}
-          onChangeText={setMake}
-          placeholder="Honda"
-          className="border-border min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
-        />
-      </View>
-      <View className="gap-1">
-        <Text className="text-xs font-medium text-muted">Model</Text>
-        <Input
-          value={model}
-          onChangeText={setModel}
-          placeholder="Activa 6G"
-          className="border-border min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
-        />
-      </View>
-      <View className="gap-1">
-        <Text className="text-xs font-medium text-muted">Registration Number</Text>
+      <TextField isRequired isDisabled={isSubmitting}>
+        <Label>Make</Label>
+        <Input value={make} onChangeText={setMake} placeholder="Honda" />
+      </TextField>
+      <TextField isRequired isDisabled={isSubmitting}>
+        <Label>Model</Label>
+        <Input value={model} onChangeText={setModel} placeholder="Activa 6G" />
+      </TextField>
+      <TextField isRequired isDisabled={isSubmitting}>
+        <Label>Registration Number</Label>
         <Input
           value={registrationNumber}
           onChangeText={setRegistrationNumber}
           placeholder="KA01AB1234"
-          className="border-border min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
+          autoCapitalize="characters"
         />
-      </View>
+      </TextField>
       <Button
         isDisabled={isSubmitting || !make.trim() || !model.trim() || !registrationNumber.trim()}
         onPress={() => onSubmit({ vehicleType, make, model, registrationNumber })}
       >
-        Save Vehicle
+        <Button.Label>Save Vehicle</Button.Label>
       </Button>
     </View>
   );

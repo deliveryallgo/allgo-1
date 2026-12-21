@@ -3,7 +3,15 @@ import { Add01Icon, Delete02Icon, Remove01Icon, Tag01Icon } from '@hugeicons/cor
 import { Input, PressableFeedback, useThemeColor } from 'heroui-native';
 import { useEffect, useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
+import {
+  VERTICAL_REGISTRY,
+  getCatalogFieldsForVertical,
+  getDefaultItemTypeForVertical,
+  type MerchantVertical,
+  type VerticalFieldDef,
+} from '@org/constants';
 import { Button } from 'heroui-native/button';
+import { VerticalActionPanel } from '../orders/vertical-action-panel';
 import { SegmentedControl } from '../primitives/segmented-control';
 import { SelectField } from '../primitives/select-field';
 
@@ -31,6 +39,7 @@ export interface ItemFormValues {
   compareAtPrice?: number;
   isCombo?: boolean;
   comboItems?: ComboItemInput[];
+  extraFieldValues?: Record<string, string | number | boolean>;
 }
 
 export interface ItemFormProps {
@@ -40,6 +49,8 @@ export interface ItemFormProps {
   storeBusinessType?: string | null;
   existingStoreItems?: ExistingStoreItemOption[];
   enableComboMode?: boolean;
+  vertical?: MerchantVertical;
+  extraFields?: readonly VerticalFieldDef[];
 }
 
 const GROCERY_STORE_BUSINESS_TYPES = new Set([
@@ -88,6 +99,8 @@ export function ItemForm({
   storeBusinessType,
   existingStoreItems = [],
   enableComboMode = false,
+  vertical,
+  extraFields,
 }: ItemFormProps) {
   const [accent, danger, foreground, success] = useThemeColor([
     'accent',
@@ -96,6 +109,13 @@ export function ItemForm({
     'success',
   ]);
   const isGroceryStore = isGroceryStoreBusinessType(storeBusinessType);
+  const resolvedExtraFields = useMemo(
+    () =>
+      (extraFields ?? (vertical ? getCatalogFieldsForVertical(vertical) : [])).filter(
+        (field) => field.key !== 'stockQuantity',
+      ),
+    [extraFields, vertical],
+  );
 
   const [name, setName] = useState(initialValues?.name ?? '');
   const [price, setPrice] = useState(
@@ -108,9 +128,28 @@ export function ItemForm({
     initialValues?.compareAtPrice !== undefined,
   );
   const [itemType, setItemType] = useState<ItemFormValues['itemType']>(
-    initialValues?.itemType ?? (isGroceryStore ? 'grocery' : 'food'),
+    initialValues?.itemType ??
+      (vertical ? getDefaultItemTypeForVertical(vertical) : isGroceryStore ? 'grocery' : 'food'),
   );
   const [itemTypeTouched, setItemTypeTouched] = useState(Boolean(initialValues?.itemType));
+  const [extraValues, setExtraValues] = useState<Record<string, string | number | boolean>>(() => {
+    const initial: Record<string, string | number | boolean> = {
+      ...initialValues?.extraFieldValues,
+    };
+    const fields = extraFields ?? (vertical ? getCatalogFieldsForVertical(vertical) : []);
+    for (const field of fields) {
+      if (
+        field.key !== 'stockQuantity' &&
+        field.required &&
+        field.type === 'select' &&
+        field.options?.[0] &&
+        initial[field.key] === undefined
+      ) {
+        initial[field.key] = field.options[0].value;
+      }
+    }
+    return initial;
+  });
   const [description, setDescription] = useState(initialValues?.description ?? '');
   const [stockQuantity, setStockQuantity] = useState(String(initialValues?.stockQuantity ?? '20'));
   const [isCombo, setIsCombo] = useState(Boolean(initialValues?.isCombo));
@@ -137,10 +176,15 @@ export function ItemForm({
   const [customItemUnit, setCustomItemUnit] = useState('');
 
   useEffect(() => {
+    if (!itemTypeTouched && vertical) {
+      const next = getDefaultItemTypeForVertical(vertical);
+      if (itemType !== next) setItemType(next);
+      return;
+    }
     if (!itemTypeTouched && isGroceryStore && itemType !== 'grocery') {
       setItemType('grocery');
     }
-  }, [isGroceryStore, itemType, itemTypeTouched]);
+  }, [isGroceryStore, itemType, itemTypeTouched, vertical]);
 
   const showComboToggle =
     isGroceryStore || itemType === 'grocery' || enableComboMode || Boolean(initialValues?.isCombo);
@@ -701,6 +745,16 @@ export function ItemForm({
         </View>
       ) : null}
 
+      {resolvedExtraFields.length > 0 ? (
+        <VerticalActionPanel
+          title={`${vertical ? VERTICAL_REGISTRY[vertical].shortLabel : 'Additional'} Details`}
+          fields={resolvedExtraFields}
+          values={extraValues}
+          disabled={isSubmitting}
+          onChange={(key, value) => setExtraValues((prev) => ({ ...prev, [key]: value }))}
+        />
+      ) : null}
+
       <Button
         isDisabled={isSubmitDisabled}
         onPress={() =>
@@ -713,6 +767,7 @@ export function ItemForm({
             ...(parsedCompareAt !== undefined ? { compareAtPrice: parsedCompareAt } : {}),
             isCombo,
             ...(isCombo ? { comboItems } : {}),
+            ...(Object.keys(extraValues).length > 0 ? { extraFieldValues: extraValues } : {}),
           })
         }
       >

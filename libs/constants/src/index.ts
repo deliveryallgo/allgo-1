@@ -26,10 +26,67 @@ export const MERCHANT_ROLES = {
   BRAND_MANAGER: 'brand_manager',
   STORE_MANAGER: 'store_manager',
   INVENTORY_MANAGER: 'inventory_manager',
+  CHEF: 'chef',
+  PACKER: 'packer',
+  LAUNDRY_OPERATOR: 'laundry_operator',
+  PARCEL_CLERK: 'parcel_clerk',
+  CASHIER: 'cashier',
+  ACCOUNTANT: 'accountant',
   STAFF: 'staff',
 } as const;
 
 export type MerchantRole = (typeof MERCHANT_ROLES)[keyof typeof MERCHANT_ROLES];
+
+export const MERCHANT_VERTICALS = {
+  FOOD: 'food',
+  GROCERY: 'grocery',
+  LAUNDRY: 'laundry',
+  PARCEL: 'parcel',
+} as const;
+
+export type MerchantVertical = (typeof MERCHANT_VERTICALS)[keyof typeof MERCHANT_VERTICALS];
+
+export const ALL_MERCHANT_VERTICALS: readonly MerchantVertical[] =
+  Object.values(MERCHANT_VERTICALS);
+
+export const FOOD_SUB_TYPES = {
+  RESTAURANT: 'restaurant',
+  CLOUD_KITCHEN: 'cloud_kitchen',
+  HOME_KITCHEN: 'home_kitchen',
+} as const;
+
+export type FoodSubType = (typeof FOOD_SUB_TYPES)[keyof typeof FOOD_SUB_TYPES];
+
+export const GROCERY_SUB_TYPES = {
+  SUPERMARKET: 'supermarket',
+  KIRANA: 'kirana',
+  RETAIL_PRODUCT: 'retail_product',
+} as const;
+
+export type GrocerySubType = (typeof GROCERY_SUB_TYPES)[keyof typeof GROCERY_SUB_TYPES];
+
+export type MerchantVerticalSubType = FoodSubType | GrocerySubType;
+
+export const VERTICAL_OPERATIONAL_STATUSES = {
+  ONLINE: 'online',
+  BUSY: 'busy',
+  OFFLINE: 'offline',
+} as const;
+
+export type VerticalOperationalStatus =
+  (typeof VERTICAL_OPERATIONAL_STATUSES)[keyof typeof VERTICAL_OPERATIONAL_STATUSES];
+
+export const MERCHANT_DOCUMENT_TYPES = {
+  GST: 'gst',
+  FSSAI: 'fssai',
+  PAN: 'pan',
+  TRADE_LICENSE: 'trade_license',
+  HYGIENE_CERT: 'hygiene_cert',
+  BANK_PROOF: 'bank_proof',
+} as const;
+
+export type MerchantDocumentType =
+  (typeof MERCHANT_DOCUMENT_TYPES)[keyof typeof MERCHANT_DOCUMENT_TYPES];
 
 export const MERCHANT_BUSINESS_TYPES = {
   BRAND: 'brand',
@@ -44,10 +101,13 @@ export type MerchantBusinessType =
   (typeof MERCHANT_BUSINESS_TYPES)[keyof typeof MERCHANT_BUSINESS_TYPES];
 
 export const VERIFICATION_STATUSES = {
+  NOT_STARTED: 'not_started',
   PENDING: 'pending',
   UNDER_REVIEW: 'under_review',
   APPROVED: 'approved',
   REJECTED: 'rejected',
+  RE_VERIFY_REQUIRED: 're_verify_required',
+  EXPIRED: 'expired',
   SUSPENDED: 'suspended',
 } as const;
 
@@ -67,6 +127,7 @@ export const ORDER_TYPES = {
   GROCERY: 'grocery',
   PRODUCT: 'product',
   HOME_FOOD: 'home_food',
+  LAUNDRY: 'laundry',
   PARCEL: 'parcel',
 } as const;
 
@@ -115,6 +176,7 @@ export type DeliveryJobStatus = (typeof DELIVERY_JOB_STATUSES)[keyof typeof DELI
 
 export const PARTNER_CAPABILITIES = {
   DELIVERY: 'delivery',
+  PARCEL: 'parcel',
   RIDE: 'ride',
 } as const;
 
@@ -201,3 +263,5 @@ export type DeliveryStopStatus =
 export const RIDE_HANDOFF_WINDOW_SECONDS = 180;
 export const MAX_BUNDLE_STORES = 3;
 export const MAX_BUNDLE_DISTANCE_KM = 8;
+
+export * from './vertical-registry';

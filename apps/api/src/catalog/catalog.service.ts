@@ -598,6 +598,7 @@ export class CatalogService {
     assertMerchantAccess(identity, store.merchantAccountId, 'catalog:manage', {
       storeId: store.id,
       brandId: store.brandId,
+      allowUnverified: true,
     });
 
     if (body.categoryId) {
@@ -879,6 +880,7 @@ export class CatalogService {
     assertMerchantAccess(identity, store.merchantAccountId, 'catalog:manage', {
       storeId: store.id,
       brandId: store.brandId,
+      allowUnverified: true,
     });
 
     return db.transaction(async (tx) => {
@@ -1055,6 +1057,7 @@ export class CatalogService {
     assertMerchantAccess(identity, store.merchantAccountId, 'catalog:manage', {
       storeId: store.id,
       brandId: store.brandId,
+      allowUnverified: true,
     });
 
     if (body.parentId) {
@@ -1114,6 +1117,7 @@ export class CatalogService {
     assertMerchantAccess(identity, store.merchantAccountId, 'catalog:manage', {
       storeId: store.id,
       brandId: store.brandId,
+      allowUnverified: true,
     });
 
     const effectiveIsCombo = body.isCombo ?? item.isCombo;
@@ -1194,6 +1198,7 @@ export class CatalogService {
     assertMerchantAccess(identity, store.merchantAccountId, 'catalog:manage', {
       storeId: store.id,
       brandId: store.brandId,
+      allowUnverified: true,
     });
 
     await db
@@ -1228,6 +1233,7 @@ export class CatalogService {
     assertMerchantAccess(identity, store.merchantAccountId, 'catalog:manage', {
       storeId: store.id,
       brandId: store.brandId,
+      allowUnverified: true,
     });
 
     return db.transaction(async (tx) => {
@@ -1283,6 +1289,7 @@ export class CatalogService {
     assertMerchantAccess(identity, store.merchantAccountId, 'catalog:manage', {
       storeId: store.id,
       brandId: store.brandId,
+      allowUnverified: true,
     });
 
     const [image] = await db
@@ -1316,6 +1323,7 @@ export class CatalogService {
     assertMerchantAccess(identity, store.merchantAccountId, 'catalog:manage', {
       storeId: store.id,
       brandId: store.brandId,
+      allowUnverified: true,
     });
 
     return db.transaction(async (tx) => {
@@ -1388,6 +1396,7 @@ export class CatalogService {
     assertMerchantAccess(identity, store.merchantAccountId, 'catalog:manage', {
       storeId: store.id,
       brandId: store.brandId,
+      allowUnverified: true,
     });
 
     const startsAt = new Date(body.startsAt);
@@ -1434,6 +1443,7 @@ export class CatalogService {
     assertMerchantAccess(identity, store.merchantAccountId, 'catalog:manage', {
       storeId: store.id,
       brandId: store.brandId,
+      allowUnverified: true,
     });
 
     await db.update(offers).set({ isActive: false }).where(eq(offers.id, offerId));
@@ -1461,6 +1471,7 @@ export class CatalogService {
     assertMerchantAccess(identity, store.merchantAccountId, 'catalog:manage', {
       storeId: store.id,
       brandId: store.brandId,
+      allowUnverified: true,
     });
 
     const [promotion] = await db
@@ -1500,6 +1511,7 @@ export class CatalogService {
     assertMerchantAccess(identity, store.merchantAccountId, 'catalog:manage', {
       storeId: store.id,
       brandId: store.brandId,
+      allowUnverified: true,
     });
 
     const minSelect =
@@ -1569,6 +1581,7 @@ export class CatalogService {
     assertMerchantAccess(identity, store.merchantAccountId, 'catalog:manage', {
       storeId: store.id,
       brandId: store.brandId,
+      allowUnverified: true,
     });
 
     const now = new Date();

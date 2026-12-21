@@ -1,27 +1,29 @@
-import {
-  useCallback,
-  useEffect,
-  useState } from 'react';
-import { Alert,
-  ScrollView,
-  Text,
-  View,
-} from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, ScrollView, Text, View } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
-import { Button, Card, Chip, Input, Spinner, Typography } from 'heroui-native';
-import { ORDER_STATUSES, type OrderStatus } from '@org/constants';
+import { Button, Card, Chip, Input, Typography } from 'heroui-native';
+import { ApiClientError } from '@org/api-client';
+import {
+  ORDER_STATUSES,
+  getDetailPanelForVertical,
+  getOrderActionsForVertical,
+  mapOrderTypeToMerchantVertical,
+  type OrderStatus,
+} from '@org/constants';
 import type { OrderSummary } from '@org/types';
 import {
   AppEmptyState,
+  AppLoader,
+  AppRefreshControl,
   BottomSheet,
   OrderActionBar,
   OrderDetailHeader,
   OrderItemsList,
   OrderStatusTimeline,
+  VerticalActionPanel,
   useLivePolling,
   useToast,
   type OrderItemRow,
-  AppRefreshControl,
 } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../lib/auth';
 
@@ -61,8 +63,6 @@ const REJECTION_REASONS = [
   'Unable to fulfill delivery',
 ] as const;
 
-const PREP_TIME_OPTIONS = [15, 25, 40, 60] as const;
-
 export default function MerchantOrderDetailScreen() {
   const { orderId } = useLocalSearchParams<{ orderId: string }>();
   const { showToast } = useToast();
@@ -74,8 +74,10 @@ export default function MerchantOrderDetailScreen() {
   const [rejectSheetVisible, setRejectSheetVisible] = useState(false);
   const [selectedReason, setSelectedReason] = useState<string>(REJECTION_REASONS[0]);
   const [customReason, setCustomReason] = useState('');
-  const [selectedPrepMinutes, setSelectedPrepMinutes] = useState<number>(25);
-  const [kotSheetVisible, setKotSheetVisible] = useState(false);
+  const [panelValues, setPanelValues] = useState<Record<string, string | number | boolean>>({
+    estimatedPrepMinutes: '25',
+  });
+  const [ticketSheetVisible, setTicketSheetVisible] = useState(false);
 
   const loadOrder = useCallback(async () => {
     if (!orderId) return;
@@ -85,6 +87,12 @@ export default function MerchantOrderDetailScreen() {
         `/orders/${encodeURIComponent(orderId)}`,
       );
       setOrder(data);
+      if (typeof data.estimatedPrepMinutes === 'number') {
+        setPanelValues((prev) => ({
+          ...prev,
+          estimatedPrepMinutes: String(data.estimatedPrepMinutes),
+        }));
+      }
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to load order details');
     }
@@ -97,6 +105,16 @@ export default function MerchantOrderDetailScreen() {
 
   useLivePolling(loadOrder, 8_000, Boolean(orderId));
 
+  const orderVertical = useMemo(
+    () => (order ? mapOrderTypeToMerchantVertical(order.orderType) : null),
+    [order],
+  );
+  const detailPanel = useMemo(() => getDetailPanelForVertical(orderVertical), [orderVertical]);
+  const verticalActions = useMemo(
+    () => (order ? getOrderActionsForVertical(orderVertical, order.status) : []),
+    [order, orderVertical],
+  );
+
   const performTransition = useCallback(
     async (nextStatus: OrderStatus, reason?: string) => {
       if (!order) return;
@@ -105,17 +123,30 @@ export default function MerchantOrderDetailScreen() {
         const includePrep =
           nextStatus === ORDER_STATUSES.MERCHANT_ACCEPTED ||
           nextStatus === ORDER_STATUSES.PREPARING;
+        const parsedPrep = Number(panelValues['estimatedPrepMinutes']);
         await mobileMerchantApi.request(`/orders/${order.id}/status`, {
           method: 'PATCH',
           body: JSON.stringify({
             status: nextStatus,
             ...(reason ? { reason } : {}),
-            ...(includePrep ? { estimatedPrepMinutes: selectedPrepMinutes } : {}),
+            ...(order.version !== undefined ? { expectedVersion: order.version } : {}),
+            ...(includePrep && Number.isFinite(parsedPrep) && parsedPrep >= 5
+              ? { estimatedPrepMinutes: Math.round(parsedPrep) }
+              : {}),
           }),
         });
         showToast({ title: `Order updated to ${nextStatus}`, tone: 'success' });
         await loadOrder();
       } catch (err) {
+        if (err instanceof ApiClientError && err.statusCode === 409) {
+          showToast({
+            title: 'Order updated on another device',
+            description: 'Refreshing latest order state.',
+            tone: 'warning',
+          });
+          await loadOrder();
+          return;
+        }
         showToast({
           title: 'Status update failed',
           description: err instanceof Error ? err.message : 'Unable to update order',
@@ -125,7 +156,7 @@ export default function MerchantOrderDetailScreen() {
         setUpdating(false);
       }
     },
-    [loadOrder, order, selectedPrepMinutes, showToast],
+    [loadOrder, order, panelValues, showToast],
   );
 
   const handleTransition = useCallback(
@@ -135,14 +166,8 @@ export default function MerchantOrderDetailScreen() {
         return;
       }
 
-      const actionLabel =
-        nextStatus === ORDER_STATUSES.MERCHANT_ACCEPTED
-          ? 'Accept Order'
-          : nextStatus === ORDER_STATUSES.PREPARING
-            ? 'Start Preparing'
-            : nextStatus === ORDER_STATUSES.READY_FOR_PICKUP
-              ? 'Mark Ready for Pickup'
-              : `Update to ${nextStatus}`;
+      const matchingAction = verticalActions.find((a) => a.nextStatus === nextStatus);
+      const actionLabel = matchingAction?.label ?? `Update to ${nextStatus}`;
 
       Alert.alert(actionLabel, `Confirm status change to "${nextStatus}"?`, [
         { text: 'Cancel', style: 'cancel' },
@@ -154,7 +179,7 @@ export default function MerchantOrderDetailScreen() {
         },
       ]);
     },
-    [performTransition],
+    [performTransition, verticalActions],
   );
 
   const handleConfirmReject = () => {
@@ -168,7 +193,7 @@ export default function MerchantOrderDetailScreen() {
     return (
       <View className="flex-1 items-center justify-center bg-background">
         <Stack.Screen options={{ title: 'Order Details' }} />
-        <Spinner size="lg" accessibilityLabel="Loading order details" />
+        <AppLoader size="lg" />
       </View>
     );
   }
@@ -191,6 +216,8 @@ export default function MerchantOrderDetailScreen() {
     quantity: item.quantity,
     unitPrice: item.unitPrice,
   }));
+
+  const showDetailPanel = detailPanel.activeStatuses.includes(order.status);
 
   return (
     <>
@@ -241,45 +268,33 @@ export default function MerchantOrderDetailScreen() {
           </Card>
         ) : null}
 
-        {order.status === ORDER_STATUSES.CONFIRMED ||
-        order.status === ORDER_STATUSES.MERCHANT_ACCEPTED ? (
-          <Card variant="secondary" className="gap-2 rounded-3xl border border-border p-4">
-            <Text className="text-xs font-bold tracking-wide text-muted uppercase">
-              Kitchen Prep Time
-            </Text>
-            <View className="flex-row flex-wrap gap-2">
-              {PREP_TIME_OPTIONS.map((mins) => {
-                const selected = selectedPrepMinutes === mins;
-                return (
-                  <Button
-                    key={mins}
-                    size="sm"
-                    variant={selected ? 'primary' : 'secondary'}
-                    className="rounded-full"
-                    onPress={() => setSelectedPrepMinutes(mins)}
-                  >
-                    <Button.Label>{mins} min</Button.Label>
-                  </Button>
-                );
-              })}
-            </View>
-          </Card>
+        {showDetailPanel ? (
+          <VerticalActionPanel
+            title={detailPanel.title}
+            fields={detailPanel.fields}
+            values={panelValues}
+            disabled={updating}
+            onChange={(key, value) => setPanelValues((prev) => ({ ...prev, [key]: value }))}
+          />
         ) : null}
 
         <OrderActionBar
           status={order.status}
+          actions={verticalActions}
           isUpdating={updating}
           onTransition={handleTransition}
         />
 
-        <Button
-          size="sm"
-          variant="secondary"
-          className="rounded-full"
-          onPress={() => setKotSheetVisible(true)}
-        >
-          <Button.Label>View KOT (Kitchen Ticket)</Button.Label>
-        </Button>
+        {detailPanel.ticketButtonLabel ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            className="rounded-full"
+            onPress={() => setTicketSheetVisible(true)}
+          >
+            <Button.Label>{detailPanel.ticketButtonLabel}</Button.Label>
+          </Button>
+        ) : null}
 
         <OrderStatusTimeline status={order.status} />
 
@@ -391,9 +406,9 @@ export default function MerchantOrderDetailScreen() {
       </BottomSheet>
 
       <BottomSheet
-        visible={kotSheetVisible}
-        title={`KOT • #${order.orderNumber}`}
-        onClose={() => setKotSheetVisible(false)}
+        visible={ticketSheetVisible}
+        title={`${detailPanel.ticketSheetTitle} • #${order.orderNumber}`}
+        onClose={() => setTicketSheetVisible(false)}
       >
         <View className="gap-3">
           <View className="flex-row items-center justify-between rounded-2xl border border-border bg-surface p-3">
@@ -402,7 +417,9 @@ export default function MerchantOrderDetailScreen() {
                 Placed: {new Date(order.createdAt).toLocaleTimeString()}
               </Text>
               <Text className="text-xs text-muted">
-                Est. Prep: {order.estimatedPrepMinutes ?? selectedPrepMinutes} min
+                Est. Prep:{' '}
+                {order.estimatedPrepMinutes ?? Number(panelValues['estimatedPrepMinutes'] || 25)}{' '}
+                min
               </Text>
             </View>
             {order.cutleryRequested === false ? (
@@ -413,7 +430,7 @@ export default function MerchantOrderDetailScreen() {
           </View>
 
           <View className="gap-2 rounded-2xl border border-border bg-surface p-3.5">
-            <Text className="text-xs font-bold text-muted uppercase">Kitchen Items</Text>
+            <Text className="text-xs font-bold text-muted uppercase">Items</Text>
             {(order.items ?? []).map((item) => {
               const title = item.itemNameSnapshot ?? item.itemName ?? item.name ?? 'Item';
               const mods = Array.isArray(item.selectedModifiers) ? item.selectedModifiers : [];
@@ -437,12 +454,12 @@ export default function MerchantOrderDetailScreen() {
 
           {order.notes ? (
             <View className="gap-1 rounded-2xl border border-warning/30 bg-warning/10 p-3">
-              <Text className="text-xs font-bold text-warning">Cooking / Special Notes</Text>
+              <Text className="text-xs font-bold text-warning">Special Notes</Text>
               <Text className="text-xs text-foreground">{order.notes}</Text>
             </View>
           ) : null}
 
-          <Button className="rounded-full" onPress={() => setKotSheetVisible(false)}>
+          <Button className="rounded-full" onPress={() => setTicketSheetVisible(false)}>
             <Button.Label>Done</Button.Label>
           </Button>
         </View>

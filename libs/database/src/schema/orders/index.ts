@@ -149,6 +149,7 @@ export const orders = pgTable(
     deliveryLongitude: doublePrecision('delivery_longitude').notNull(),
     orderType: text('order_type').notNull(), // food | grocery | product | home_food
     status: text('status').notNull().default('created'),
+    version: integer('version').notNull().default(1),
     paymentStatus: text('payment_status').notNull().default('pending'),
     paymentMethod: text('payment_method').notNull().default('online'),
     subtotal: decimal('subtotal', { precision: 12, scale: 2 }).notNull(),

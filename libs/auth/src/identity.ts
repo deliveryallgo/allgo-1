@@ -3,6 +3,7 @@ import type {
   AppId,
   MerchantBusinessType,
   MerchantRole,
+  MerchantVertical,
   PartnerCapability,
   PlatformRole,
   VerificationStatus,
@@ -52,6 +53,7 @@ export async function resolveAuthenticatedIdentity(
           role: merchantMembers.role,
           brandId: merchantMembers.brandId,
           storeId: merchantMembers.storeId,
+          verticalScopes: merchantMembers.verticalScopes,
           status: merchantMembers.status,
           merchantName: merchantAccounts.businessName,
           businessType: merchantAccounts.businessType,
@@ -113,8 +115,7 @@ export async function resolveAuthenticatedIdentity(
       (authUser as { phoneNumberVerified?: boolean | null }).phoneNumberVerified,
     ),
     role: (authUser as { role?: string | null }).role ?? null,
-    avatarUrl:
-      customer?.avatarUrl ?? (authUser as { image?: string | null }).image ?? null,
+    avatarUrl: customer?.avatarUrl ?? (authUser as { image?: string | null }).image ?? null,
     banned: Boolean((authUser as { banned?: boolean | null }).banned),
     appAccess: appAccessRows.map((a) => ({
       appId: a.appId as AppId,
@@ -148,6 +149,9 @@ export async function resolveAuthenticatedIdentity(
       role: m.role as MerchantRole,
       brandId: m.brandId,
       storeId: m.storeId,
+      verticalScopes: Array.isArray(m.verticalScopes)
+        ? (m.verticalScopes as MerchantVertical[])
+        : [],
       status: m.status as AccountStatus,
       verificationStatus: m.verificationStatus as VerificationStatus,
     })),

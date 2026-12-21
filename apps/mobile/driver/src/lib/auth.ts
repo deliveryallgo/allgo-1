@@ -4,6 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 import { createApiClient } from '@org/api-client';
 import { createExpoAppAuthClient } from '@org/auth/expo-client';
 import { APP_IDS } from '@org/constants';
+import { registerApiGeocoder } from '@org/ui-mobile';
 
 const API_BASE =
   process.env['EXPO_PUBLIC_API_URL'] ||
@@ -64,3 +65,5 @@ export const mobileDriverApi = createApiClient({
     }
   },
 });
+
+registerApiGeocoder(mobileDriverApi);

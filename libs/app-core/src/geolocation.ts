@@ -41,6 +41,62 @@ export function getConfiguredGeocoder(): GeocoderAdapter | null {
   return configuredGeocoder;
 }
 
+interface ApiLocationItem {
+  id?: string;
+  displayName: string;
+  latitude: number;
+  longitude: number;
+  city?: string;
+  state?: string;
+  postalCode?: string;
+}
+
+function mapApiLocationItem(item: ApiLocationItem): GeocodedLocation {
+  return {
+    latitude: item.latitude,
+    longitude: item.longitude,
+    displayName: item.displayName,
+    addressLine1: item.displayName,
+    city: item.city || undefined,
+    state: item.state || undefined,
+    postalCode: item.postalCode || undefined,
+  };
+}
+
+/**
+ * Registers the shared backend `/locations/search` and `/locations/reverse` proxy
+ * as the active geocoder adapter for any mobile or web app.
+ */
+export function registerApiGeocoder(api: {
+  request<T>(path: string, init?: RequestInit): Promise<T>;
+}): void {
+  configureGeocoder({
+    search: async (query, limit = 5) => {
+      const trimmed = query.trim();
+      if (trimmed.length < 2) return [];
+      const res = await api.request<{ items: ApiLocationItem[] }>(
+        `/locations/search?query=${encodeURIComponent(trimmed)}`,
+      );
+      return (res.items ?? []).slice(0, limit).map(mapApiLocationItem);
+    },
+    reverse: async (point) => {
+      const res = await api.request<{ item: ApiLocationItem | null }>(
+        `/locations/reverse?latitude=${encodeURIComponent(point.latitude)}&longitude=${encodeURIComponent(point.longitude)}`,
+      );
+      return res.item ? mapApiLocationItem(res.item) : null;
+    },
+    forward: async (query) => {
+      const trimmed = query.trim();
+      if (trimmed.length < 2) return null;
+      const res = await api.request<{ items: ApiLocationItem[] }>(
+        `/locations/search?query=${encodeURIComponent(trimmed)}`,
+      );
+      const first = res.items?.[0];
+      return first ? mapApiLocationItem(first) : null;
+    },
+  });
+}
+
 function isProductionRuntime(): boolean {
   return typeof process !== 'undefined' && process.env?.['NODE_ENV'] === 'production';
 }
@@ -213,7 +269,30 @@ interface BrowserGeolocation {
   ): void;
 }
 
-export function getCurrentDevicePosition(timeoutMs = 10_000): Promise<GeoPoint | null> {
+type DevicePositionProvider = (timeoutMs?: number) => Promise<GeoPoint | null>;
+
+let configuredDevicePositionProvider: DevicePositionProvider | null = null;
+
+/**
+ * Registers a platform-specific native GPS provider (e.g. `expo-location` on React Native)
+ * so `@org/app-core` stays free of Expo/native imports on Next.js web apps.
+ */
+export function configureDevicePositionProvider(provider: DevicePositionProvider | null): void {
+  configuredDevicePositionProvider = provider;
+}
+
+export async function getCurrentDevicePosition(timeoutMs = 10_000): Promise<GeoPoint | null> {
+  if (configuredDevicePositionProvider) {
+    try {
+      const point = await configuredDevicePositionProvider(timeoutMs);
+      if (point && isValidGeoPoint(point.latitude, point.longitude)) {
+        return point;
+      }
+    } catch {
+      // Fall through to browser geolocation
+    }
+  }
+
   return new Promise((resolve) => {
     const geo =
       typeof navigator !== 'undefined'

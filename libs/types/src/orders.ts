@@ -5,6 +5,7 @@ export interface OrderSummary {
   orderNumber: string;
   orderType: OrderType;
   status: OrderStatus;
+  version?: number;
   paymentStatus: PaymentStatus;
   customerId: string;
   merchantAccountId: string;

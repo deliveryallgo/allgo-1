@@ -6,7 +6,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { PARTNER_CAPABILITIES } from '@org/constants';
+import { MERCHANT_VERTICALS, PARTNER_CAPABILITIES, VERIFICATION_STATUSES } from '@org/constants';
 import {
   and,
   customerProfiles,
@@ -30,6 +30,7 @@ import {
   pricingRules,
   sql,
   storeLocations,
+  storeVerticals,
   stores,
 } from '@org/database';
 import { getServerEnv } from '@org/env';
@@ -126,6 +127,14 @@ export class LaundryService {
         coverImageUrl: stores.coverImageUrl,
       })
       .from(stores)
+      .innerJoin(
+        storeVerticals,
+        and(
+          eq(storeVerticals.storeId, stores.id),
+          eq(storeVerticals.verticalType, MERCHANT_VERTICALS.LAUNDRY),
+          eq(storeVerticals.kycStatus, VERIFICATION_STATUSES.APPROVED),
+        ),
+      )
       .where(isNull(stores.deletedAt));
   }
 

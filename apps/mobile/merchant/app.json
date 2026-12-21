@@ -12,6 +12,11 @@
     },
     "ios": {
       "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "AllGo Merchant needs camera access to capture owner and shop verification photos.",
+        "NSPhotoLibraryUsageDescription": "AllGo Merchant needs photo library access to upload owner and shop verification photos.",
+        "NSLocationWhenInUseUsageDescription": "AllGo Merchant needs your location to pinpoint your store address on the map."
+      },
       "icon": {
         "light": "./assets/images/icon.png",
         "dark": "./assets/images/icon-dark.png"
@@ -22,7 +27,8 @@
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#ffffff"
       },
-      "package": "com.allgodeliverysteam.mobilemerchant"
+      "package": "com.allgodeliverysteam.mobilemerchant",
+      "permissions": ["CAMERA", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"]
     },
     "web": {
       "bundler": "metro",

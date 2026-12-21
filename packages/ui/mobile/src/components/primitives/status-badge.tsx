@@ -1,8 +1,4 @@
-import {
-  getDeliveryStatusLabel,
-  getOrderStatusLabel,
-  getRideStatusLabel,
-} from '@org/app-core';
+import { getDeliveryStatusLabel, getOrderStatusLabel, getRideStatusLabel } from '@org/app-core';
 import type {
   DeliveryJobStatus,
   OrderStatus,
@@ -30,6 +26,7 @@ function resolveTone(status: string): BadgeTone {
     status === 'failed' ||
     status === 'failed_delivery' ||
     status === 'rejected' ||
+    status === 'expired' ||
     status === 'suspended' ||
     status.startsWith('cancelled_')
   ) {
@@ -40,9 +37,13 @@ function resolveTone(status: string): BadgeTone {
     status === 'payment_pending' ||
     status === 'pending_assignment' ||
     status === 'under_review' ||
+    status === 're_verify_required' ||
     status === 'refunded'
   ) {
     return 'warning';
+  }
+  if (status === 'not_started') {
+    return 'neutral';
   }
   return 'info';
 }

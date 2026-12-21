@@ -65,6 +65,7 @@ import {
 import {
   assertOrderTransition,
   calculateBundleOrderPricing,
+  mapOrderTypeToMerchantVertical,
   type BundlePricingConfig,
 } from '@org/domain';
 import { getServerEnv } from '@org/env';
@@ -471,6 +472,7 @@ const transitionOrderSchema = z.object({
   ]),
   reason: z.string().max(300).optional(),
   estimatedPrepMinutes: z.number().int().min(5).max(180).optional(),
+  expectedVersion: z.number().int().positive().optional(),
 });
 
 const quoteOrderSchema = z.object({
@@ -3379,7 +3381,12 @@ export class OrdersService {
     assertMerchantAccess(identity, order.merchantAccountId, 'orders:fulfill', {
       storeId: order.storeId,
       brandId: orderStore?.brandId ?? null,
+      vertical: mapOrderTypeToMerchantVertical(order.orderType),
     });
+
+    if (body.expectedVersion !== undefined && (order.version ?? 1) !== body.expectedVersion) {
+      throw new ConflictException('Order was updated concurrently; please refresh');
+    }
 
     const MERCHANT_ALLOWED_STATUSES = new Set<OrderStatus>([
       ORDER_STATUSES.MERCHANT_ACCEPTED,
@@ -3420,6 +3427,7 @@ export class OrdersService {
           .update(orders)
           .set({
             status: body.status,
+            version: sql`${orders.version} + 1`,
             ...(body.estimatedPrepMinutes !== undefined
               ? { estimatedPrepMinutes: body.estimatedPrepMinutes }
               : {}),
@@ -3427,11 +3435,19 @@ export class OrdersService {
               ? { rejectionReason: body.reason ?? 'Cancelled by merchant' }
               : {}),
           })
-          .where(and(eq(orders.id, order.id), eq(orders.status, order.status)))
+          .where(
+            and(
+              eq(orders.id, order.id),
+              eq(orders.status, order.status),
+              ...(body.expectedVersion !== undefined
+                ? [eq(orders.version, body.expectedVersion)]
+                : []),
+            ),
+          )
           .returning();
 
         if (!updated) {
-          throw new BadRequestException('Order status changed concurrently; please refresh');
+          throw new ConflictException('Order status changed concurrently; please refresh');
         }
 
         await tx.insert(orderStatusHistory).values({

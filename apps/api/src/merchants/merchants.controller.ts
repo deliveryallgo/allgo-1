@@ -10,6 +10,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiCookieAuth, ApiTags } from '@nestjs/swagger';
+import type { MerchantVertical } from '@org/constants';
 import type { AuthenticatedIdentity } from '@org/types';
 import {
   acceptInvitationSchema,
@@ -18,6 +19,9 @@ import {
   createStoreSchema,
   inviteMerchantMemberSchema,
   merchantOnboardingSchema,
+  merchantVerticalEnum,
+  submitStoreVerticalKycSchema,
+  updateStoreVerticalStatusSchema,
   uploadMerchantDocumentSchema,
   upsertBusinessHoursSchema,
   upsertServiceAreasSchema,
@@ -38,6 +42,11 @@ export class MerchantsController {
   @Get('mine')
   getMyMerchants(@CurrentIdentity() identity: AuthenticatedIdentity) {
     return this.service.getMyMerchants(identity);
+  }
+
+  @Get('studio/bootstrap')
+  getStudioBootstrap(@CurrentIdentity() identity: AuthenticatedIdentity) {
+    return this.service.getStudioBootstrap(identity);
   }
 
   @Post('onboard')
@@ -134,6 +143,28 @@ export class MerchantsController {
     body: z.infer<typeof createMerchantContentSchema>,
   ) {
     return this.service.createContent(identity, merchantId, body);
+  }
+
+  @Patch('stores/:storeId/verticals/:vertical/status')
+  async updateStoreVerticalStatus(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('storeId', ParseUUIDPipe) storeId: string,
+    @Param('vertical', new ZodValidationPipe(merchantVerticalEnum)) vertical: MerchantVertical,
+    @Body(new ZodValidationPipe(updateStoreVerticalStatusSchema))
+    body: z.infer<typeof updateStoreVerticalStatusSchema>,
+  ) {
+    return this.service.updateStoreVerticalStatus(identity, storeId, vertical, body);
+  }
+
+  @Post('stores/:storeId/verticals/:vertical/kyc')
+  async submitStoreVerticalKyc(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('storeId', ParseUUIDPipe) storeId: string,
+    @Param('vertical', new ZodValidationPipe(merchantVerticalEnum)) vertical: MerchantVertical,
+    @Body(new ZodValidationPipe(submitStoreVerticalKycSchema))
+    body: z.infer<typeof submitStoreVerticalKycSchema>,
+  ) {
+    return this.service.submitStoreVerticalKyc(identity, storeId, vertical, body);
   }
 
   @Patch('stores/:storeId/status')

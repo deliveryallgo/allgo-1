@@ -117,6 +117,8 @@ export interface OrderCardProps {
   onSelect?: (orderId: string) => void;
   actionLabel?: string;
   onAction?: (orderId: string) => void;
+  verticalLabel?: string;
+  subtitle?: string;
 }
 
 export interface OrderStatusTimelineProps {

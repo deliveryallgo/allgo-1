@@ -1,12 +1,13 @@
-import { Input } from 'heroui-native';
+import { Alert, Button, Input, Label, TextField } from 'heroui-native';
 import { useState } from 'react';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
 import {
   detectCurrentLocation,
   resolveCoordinatesFromAddress,
+  reverseGeocode,
 } from '@org/app-core';
-import { Button } from 'heroui-native/button';
-import { MapPreview } from '../location/map-preview';
+import type { GeoPoint } from '@org/types';
+import { LocationPicker } from '../location-picker';
 
 export interface StoreFormValues {
   storeName: string;
@@ -34,7 +35,7 @@ export function StoreForm({ initialValues, onSubmit, isSubmitting = false }: Sto
   const [serviceRadiusKm, setServiceRadiusKm] = useState(
     initialValues?.serviceRadiusKm ? String(initialValues.serviceRadiusKm) : '',
   );
-  const [coordinates, setCoordinates] = useState<{ latitude: number; longitude: number } | null>(
+  const [coordinates, setCoordinates] = useState<GeoPoint | null>(
     initialValues?.latitude && initialValues?.longitude
       ? { latitude: initialValues.latitude, longitude: initialValues.longitude }
       : null,
@@ -49,16 +50,39 @@ export function StoreForm({ initialValues, onSubmit, isSubmitting = false }: Sto
     try {
       const detected = await detectCurrentLocation();
       if (!detected) {
-        setLocationError('Unable to detect GPS. Enter your store address manually.');
+        setLocationError('Unable to detect GPS. Search your store address above to pin it on the map.');
         return;
       }
       setCoordinates({ latitude: detected.latitude, longitude: detected.longitude });
-      if (detected.addressLine1) setAddressLine1(detected.addressLine1);
+      if (detected.addressLine1 || detected.displayName) {
+        setAddressLine1(detected.addressLine1 || detected.displayName);
+      }
       if (detected.city) setCity(detected.city);
       if (detected.state) setStateName(detected.state);
       if (detected.postalCode) setPostalCode(detected.postalCode);
     } finally {
       setLocating(false);
+    }
+  };
+
+  const handlePinChange = async (point: GeoPoint, label: string) => {
+    setCoordinates(point);
+    setLocationError(null);
+    if (label && label !== 'Pinned Location' && !addressLine1.trim()) {
+      setAddressLine1(label);
+    }
+    try {
+      const reversed = await reverseGeocode(point);
+      if (reversed) {
+        if (reversed.addressLine1 || reversed.displayName) {
+          setAddressLine1(reversed.addressLine1 || reversed.displayName);
+        }
+        if (reversed.city) setCity(reversed.city);
+        if (reversed.state) setStateName(reversed.state);
+        if (reversed.postalCode) setPostalCode(reversed.postalCode);
+      }
+    } catch {
+      // Keep pinned coordinates even if reverse lookup fails
     }
   };
 
@@ -75,7 +99,9 @@ export function StoreForm({ initialValues, onSubmit, isSubmitting = false }: Sto
           postalCode,
         });
         if (!geocoded) {
-          setLocationError('Could not locate this address. Tap Use Current GPS or check your city.');
+          setLocationError(
+            'Could not locate this address. Tap Find or Use Current GPS above to pin your store on the map.',
+          );
           return;
         }
         resolved = { latitude: geocoded.latitude, longitude: geocoded.longitude };
@@ -98,86 +124,80 @@ export function StoreForm({ initialValues, onSubmit, isSubmitting = false }: Sto
 
   return (
     <View className="gap-3">
-      <View className="gap-1">
-        <Text className="text-xs font-medium text-muted">Store Name</Text>
+      <TextField isRequired isDisabled={isSubmitting}>
+        <Label>Store Name</Label>
         <Input
           value={storeName}
           onChangeText={setStoreName}
           placeholder="Store branch name"
-          className="border-border min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
+        />
+      </TextField>
+
+      <View className="gap-1.5">
+        <Label>Pin Store Location on Map</Label>
+        <LocationPicker
+          value={coordinates}
+          address={addressLine1}
+          isLocating={locating}
+          onUseCurrentLocation={() => void handleDetectGps()}
+          onChange={(point, label) => {
+            void handlePinChange(point, label);
+          }}
         />
       </View>
 
-      <View className="flex-row items-center justify-between gap-2">
-        <Text className="text-xs font-medium text-muted">Store Location</Text>
-        <Button size="sm" variant="secondary" isDisabled={locating || isSubmitting} onPress={() => void handleDetectGps()}>
-          {locating ? 'Locating...' : 'Use Current GPS'}
-        </Button>
-      </View>
-
-      <View className="gap-1">
-        <Text className="text-xs font-medium text-muted">Address</Text>
+      <TextField isRequired isDisabled={isSubmitting}>
+        <Label>Address</Label>
         <Input
           value={addressLine1}
-          onChangeText={(val) => {
-            setAddressLine1(val);
-            setCoordinates(null);
-          }}
+          onChangeText={setAddressLine1}
           placeholder="Street address"
-          className="border-border min-h-11 rounded-xl border bg-surface px-3 text-sm text-foreground"
         />
-      </View>
+      </TextField>
+
       <View className="flex-row gap-2">
-        <Input
-          value={city}
-          onChangeText={(val) => {
-            setCity(val);
-            setCoordinates(null);
-          }}
-          placeholder="City"
-          className="border-border min-h-11 flex-1 rounded-xl border bg-surface px-3 text-sm text-foreground"
-        />
-        <Input
-          value={stateName}
-          onChangeText={(val) => {
-            setStateName(val);
-            setCoordinates(null);
-          }}
-          placeholder="State"
-          className="border-border min-h-11 flex-1 rounded-xl border bg-surface px-3 text-sm text-foreground"
-        />
-      </View>
-      <View className="flex-row gap-2">
-        <Input
-          value={postalCode}
-          onChangeText={setPostalCode}
-          placeholder="Postal code"
-          className="border-border min-h-11 flex-1 rounded-xl border bg-surface px-3 text-sm text-foreground"
-        />
-        <Input
-          value={serviceRadiusKm}
-          onChangeText={setServiceRadiusKm}
-          placeholder="Radius (km)"
-          keyboardType="numeric"
-          className="border-border min-h-11 w-32 rounded-xl border bg-surface px-3 text-sm text-foreground"
-        />
+        <TextField isRequired isDisabled={isSubmitting} className="flex-1">
+          <Label>City</Label>
+          <Input value={city} onChangeText={setCity} placeholder="City" />
+        </TextField>
+        <TextField isDisabled={isSubmitting} className="flex-1">
+          <Label>State</Label>
+          <Input value={stateName} onChangeText={setStateName} placeholder="State" />
+        </TextField>
       </View>
 
-      {locationError ? <Text className="text-xs text-danger">{locationError}</Text> : null}
+      <View className="flex-row gap-2">
+        <TextField isDisabled={isSubmitting} className="flex-1">
+          <Label>Postal Code</Label>
+          <Input value={postalCode} onChangeText={setPostalCode} placeholder="Postal code" />
+        </TextField>
+        <TextField isDisabled={isSubmitting} className="w-32">
+          <Label>Radius (km)</Label>
+          <Input
+            value={serviceRadiusKm}
+            onChangeText={setServiceRadiusKm}
+            placeholder="5"
+            keyboardType="numeric"
+          />
+        </TextField>
+      </View>
 
-      {coordinates ? (
-        <MapPreview
-          point={coordinates}
-          label={[storeName || addressLine1, city].filter(Boolean).join(', ') || 'Store Location'}
-          compact
-        />
+      {locationError ? (
+        <Alert status="danger" className="rounded-2xl">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description className="text-xs">{locationError}</Alert.Description>
+          </Alert.Content>
+        </Alert>
       ) : null}
 
       <Button
-        isDisabled={isSubmitting || resolving || !storeName.trim() || !addressLine1.trim() || !city.trim()}
+        isDisabled={
+          isSubmitting || resolving || !storeName.trim() || !addressLine1.trim() || !city.trim()
+        }
         onPress={() => void handleSave()}
       >
-        {resolving ? 'Locating store...' : 'Save Store'}
+        <Button.Label>{resolving ? 'Locating store...' : 'Save Store'}</Button.Label>
       </Button>
     </View>
   );

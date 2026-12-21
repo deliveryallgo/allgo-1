@@ -1,31 +1,23 @@
-import {
-  Input,
-  PressableFeedback } from 'heroui-native';
-import { useCallback,
-  useEffect,
-  useState } from 'react';
-import {
-  Image,
-  ScrollView,
-  Text,
-  View,
-} from 'react-native';
+import { Button, Chip, Input, Label, TextField } from 'heroui-native';
+import { useCallback, useEffect, useState } from 'react';
+import { ScrollView, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { resolveIdentityRoute } from '@org/auth/client';
 import { PARTNER_CAPABILITIES, type PartnerCapability, type VerificationStatus } from '@org/constants';
 import {
+  AppLoader,
   MapPreview,
+  PhotoUploadCard,
   SignOutButton,
-  detectCurrentLocation,
-  isValidGeoPoint,
-  resolveCoordinatesFromAddress,
   VehicleForm,
   VerificationStatusBanner,
   WizardShell,
+  detectCurrentLocation,
+  isValidGeoPoint,
+  resolveCoordinatesFromAddress,
   useToast,
   type VehicleFormValues,
-  AppLoader,
 } from '@org/ui-mobile';
 import { mobileDriverApi, mobileDriverAuthClient } from '../../lib/auth';
 import { useSession } from '../../store/session';
@@ -432,40 +424,42 @@ export default function DriverRegisterScreen() {
       >
         {currentStep === 0 && (
           <View className="gap-4">
-            <View className="gap-1">
-              <Text className="text-sm font-medium text-foreground">Full Name</Text>
+            <TextField isRequired isDisabled={isSubmitting}>
+              <Label>Full Name</Label>
               <Input
-                className="rounded-lg border border-border bg-surface px-3 py-2 text-foreground"
                 placeholder="Enter your full name"
                 value={fullName}
                 onChangeText={setFullName}
               />
-            </View>
-            <View className="gap-1">
-              <Text className="text-sm font-medium text-foreground">Email (Optional)</Text>
+            </TextField>
+
+            <TextField isDisabled={isSubmitting}>
+              <Label>Email (Optional)</Label>
               <Input
-                className="rounded-lg border border-border bg-surface px-3 py-2 text-foreground"
                 placeholder="driver@example.com"
                 keyboardType="email-address"
                 autoCapitalize="none"
                 value={email}
                 onChangeText={setEmail}
               />
-            </View>
-            <View className="gap-1">
-              <Text className="text-sm font-medium text-foreground">Emergency Contact (Optional)</Text>
+            </TextField>
+
+            <TextField isDisabled={isSubmitting}>
+              <Label>Emergency Contact (Optional)</Label>
               <Input
-                className="rounded-lg border border-border bg-surface px-3 py-2 text-foreground"
                 placeholder="Phone number or contact name"
                 value={emergencyContact}
                 onChangeText={setEmergencyContact}
               />
-            </View>
+            </TextField>
+
             <View className="gap-2">
               <View className="flex-row items-center justify-between gap-2">
-                <Text className="text-sm font-medium text-foreground">Service City & GPS</Text>
-                <PressableFeedback
-                  isDisabled={isLocating}
+                <Label>Service City & GPS</Label>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  isDisabled={isLocating || isSubmitting}
                   onPress={async () => {
                     setIsLocating(true);
                     try {
@@ -490,42 +484,36 @@ export default function DriverRegisterScreen() {
                       setIsLocating(false);
                     }
                   }}
-                  className="rounded-lg border border-accent bg-accent/10 px-3 py-1.5"
                 >
-                  <Text className="text-xs font-semibold text-accent">
-                    {isLocating ? 'Locating...' : 'Use Current GPS'}
-                  </Text>
-                </PressableFeedback>
+                  <Button.Label>{isLocating ? 'Locating...' : 'Use Current GPS'}</Button.Label>
+                </Button>
               </View>
-              <Input
-                className="rounded-lg border border-border bg-surface px-3 py-2 text-foreground"
-                placeholder="Enter your city"
-                value={city}
-                onChangeText={setCity}
-              />
+              <TextField isRequired isDisabled={isSubmitting}>
+                <Input placeholder="Enter your city" value={city} onChangeText={setCity} />
+              </TextField>
             </View>
+
             <View className="flex-row gap-3">
-              <View className="flex-1 gap-1">
-                <Text className="text-sm font-medium text-foreground">Service Latitude</Text>
+              <TextField isDisabled={isSubmitting} className="flex-1">
+                <Label>Service Latitude</Label>
                 <Input
-                  className="rounded-lg border border-border bg-surface px-3 py-2 text-foreground"
                   placeholder="Auto-resolved"
                   keyboardType="numeric"
                   value={serviceLatitude}
                   onChangeText={setServiceLatitude}
                 />
-              </View>
-              <View className="flex-1 gap-1">
-                <Text className="text-sm font-medium text-foreground">Service Longitude</Text>
+              </TextField>
+              <TextField isDisabled={isSubmitting} className="flex-1">
+                <Label>Service Longitude</Label>
                 <Input
-                  className="rounded-lg border border-border bg-surface px-3 py-2 text-foreground"
                   placeholder="Auto-resolved"
                   keyboardType="numeric"
                   value={serviceLongitude}
                   onChangeText={setServiceLongitude}
                 />
-              </View>
+              </TextField>
             </View>
+
             {isValidGeoPoint(Number(serviceLatitude), Number(serviceLongitude)) ? (
               <MapPreview
                 point={{ latitude: Number(serviceLatitude), longitude: Number(serviceLongitude) }}
@@ -533,46 +521,42 @@ export default function DriverRegisterScreen() {
                 compact
               />
             ) : null}
+
             <View className="gap-2">
-              <Text className="text-sm font-medium text-foreground">Capabilities</Text>
-              <View className="flex-row gap-3">
-                {([PARTNER_CAPABILITIES.DELIVERY, PARTNER_CAPABILITIES.RIDE] as PartnerCapability[]).map((cap) => {
+              <Label>Capabilities</Label>
+              <View className="flex-row flex-wrap gap-2">
+                {(
+                  [
+                    PARTNER_CAPABILITIES.DELIVERY,
+                    PARTNER_CAPABILITIES.RIDE,
+                    PARTNER_CAPABILITIES.PARCEL,
+                  ] as PartnerCapability[]
+                ).map((cap) => {
                   const selected = capabilities.includes(cap);
                   return (
-                    <PressableFeedback
+                    <Chip
                       key={cap}
+                      size="sm"
+                      variant={selected ? 'primary' : 'secondary'}
+                      color={selected ? 'accent' : 'default'}
                       onPress={() => toggleCapability(cap)}
-                      className={`rounded-lg border px-4 py-2 ${selected ? 'border-accent bg-accent/10' : 'border-border bg-surface'}`}
                     >
-                      <Text className="capitalize text-foreground">{cap}</Text>
-                    </PressableFeedback>
+                      <Chip.Label className="capitalize">{cap}</Chip.Label>
+                    </Chip>
                   );
                 })}
               </View>
             </View>
-            <View className="gap-2 rounded-lg border border-border bg-surface p-3">
-              <Text className="text-sm font-medium text-foreground">Profile Photo (Required)</Text>
-              {profilePhoto.previewUri ? (
-                <Image
-                  source={{ uri: profilePhoto.previewUri }}
-                  className="h-32 w-full rounded-lg bg-background"
-                  resizeMode="cover"
-                />
-              ) : null}
-              <PressableFeedback
-                isDisabled={profilePhoto.uploading}
-                onPress={() => void pickAndUploadPhoto('profile')}
-                className="items-center rounded-lg border border-accent bg-accent/10 px-3 py-2"
-              >
-                <Text className="text-xs font-semibold text-accent">
-                  {profilePhoto.uploading
-                    ? 'Uploading...'
-                    : profilePhoto.url
-                      ? 'Profile Photo Uploaded (Tap to Replace)'
-                      : 'Upload Profile Photo'}
-                </Text>
-              </PressableFeedback>
-            </View>
+
+            <PhotoUploadCard
+              title="Profile Photo (Required)"
+              previewUri={profilePhoto.previewUri}
+              uploaded={Boolean(profilePhoto.url)}
+              isUploading={Boolean(profilePhoto.uploading)}
+              uploadLabel="Upload Profile Photo"
+              replaceLabel="Profile Photo Uploaded (Tap to Replace)"
+              onPress={() => void pickAndUploadPhoto('profile')}
+            />
           </View>
         )}
 
@@ -586,29 +570,15 @@ export default function DriverRegisterScreen() {
                 setCurrentStep(2);
               }}
             />
-            <View className="gap-2 rounded-lg border border-border bg-surface p-3">
-              <Text className="text-sm font-medium text-foreground">Vehicle Photo (Required)</Text>
-              {vehiclePhoto.previewUri ? (
-                <Image
-                  source={{ uri: vehiclePhoto.previewUri }}
-                  className="h-32 w-full rounded-lg bg-background"
-                  resizeMode="cover"
-                />
-              ) : null}
-              <PressableFeedback
-                isDisabled={vehiclePhoto.uploading}
-                onPress={() => void pickAndUploadPhoto('vehicle')}
-                className="items-center rounded-lg border border-accent bg-accent/10 px-3 py-2"
-              >
-                <Text className="text-xs font-semibold text-accent">
-                  {vehiclePhoto.uploading
-                    ? 'Uploading...'
-                    : vehiclePhoto.url
-                      ? 'Vehicle Photo Uploaded (Tap to Replace)'
-                      : 'Upload Vehicle Photo'}
-                </Text>
-              </PressableFeedback>
-            </View>
+            <PhotoUploadCard
+              title="Vehicle Photo (Required)"
+              previewUri={vehiclePhoto.previewUri}
+              uploaded={Boolean(vehiclePhoto.url)}
+              isUploading={Boolean(vehiclePhoto.uploading)}
+              uploadLabel="Upload Vehicle Photo"
+              replaceLabel="Vehicle Photo Uploaded (Tap to Replace)"
+              onPress={() => void pickAndUploadPhoto('vehicle')}
+            />
           </View>
         )}
 
@@ -623,30 +593,16 @@ export default function DriverRegisterScreen() {
             ).map(({ type, label }) => {
               const doc = documents[type];
               return (
-                <View key={type} className="gap-2 rounded-xl border border-border bg-surface p-4">
-                  <View className="flex-row items-center justify-between">
-                    <Text className="text-sm font-semibold text-foreground">{label}</Text>
-                    <Text className="text-xs font-medium text-muted">
-                      {doc.uploading ? 'Uploading...' : doc.url ? 'Uploaded' : 'Pending'}
-                    </Text>
-                  </View>
-                  {doc.previewUri ? (
-                    <Image
-                      source={{ uri: doc.previewUri }}
-                      className="h-36 w-full rounded-lg bg-background"
-                      resizeMode="cover"
-                    />
-                  ) : null}
-                  <PressableFeedback
-                    isDisabled={Boolean(doc.uploading)}
-                    onPress={() => void pickAndUploadDocument(type)}
-                    className="items-center rounded-lg border border-accent bg-accent/10 px-4 py-2.5"
-                  >
-                    <Text className="text-sm font-semibold text-accent">
-                      {doc.uploading ? 'Uploading...' : doc.url ? 'Replace Image' : 'Select & Upload Image'}
-                    </Text>
-                  </PressableFeedback>
-                </View>
+                <PhotoUploadCard
+                  key={type}
+                  title={label}
+                  previewUri={doc.previewUri}
+                  uploaded={Boolean(doc.url)}
+                  isUploading={Boolean(doc.uploading)}
+                  uploadLabel="Select & Upload Image"
+                  replaceLabel="Replace Image"
+                  onPress={() => void pickAndUploadDocument(type)}
+                />
               );
             })}
           </View>

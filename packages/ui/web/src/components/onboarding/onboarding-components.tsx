@@ -1,48 +1,66 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import type {
-  FileUploadProps,
-  StepperProps,
-  VerificationStatusBannerProps,
-} from '@org/app-core';
+import type { FileUploadProps, StepperProps, VerificationStatusBannerProps } from '@org/app-core';
 import { Chip, Surface } from '@heroui/react';
 import { cn } from '../../utils';
 import { AppButton } from '../buttons/app-button';
 
 export function Stepper({ steps, currentStep }: StepperProps) {
   return (
-    <ol className="flex flex-wrap items-start gap-4" aria-label="Progress steps">
+    <ol className="flex w-full items-start py-2" aria-label="Progress steps">
       {steps.map((step, index) => {
         const isCompleted = index < currentStep;
         const isCurrent = index === currentStep;
+        const isFirst = index === 0;
+        const isLast = index === steps.length - 1;
+
         return (
-          <li key={step.id} className="flex min-w-[140px] flex-1 items-start gap-3">
-            <span
-              className={cn(
-                'flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-semibold',
-                isCompleted
-                  ? 'border-success bg-success text-white'
-                  : isCurrent
-                    ? 'border-accent bg-accent text-accent-foreground'
-                    : 'border-border bg-surface text-muted',
-              )}
-            >
-              {isCompleted ? '✓' : index + 1}
-            </span>
-            <div className="min-w-0">
-              <p
+          <li
+            key={step.id}
+            className="flex flex-1 flex-col items-center"
+            aria-current={isCurrent ? 'step' : undefined}
+          >
+            <div className="flex w-full items-center">
+              <span
+                aria-hidden="true"
                 className={cn(
-                  'text-sm font-medium',
-                  isCurrent || isCompleted ? 'text-foreground' : 'text-muted',
+                  'h-px flex-1',
+                  isFirst ? 'bg-transparent' : index <= currentStep ? 'bg-success' : 'bg-border',
+                )}
+              />
+              <span
+                className={cn(
+                  'flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-sm font-semibold',
+                  isCompleted
+                    ? 'border-success bg-success text-white'
+                    : isCurrent
+                      ? 'border-accent bg-accent text-accent-foreground'
+                      : 'border-border bg-surface text-muted',
                 )}
               >
-                {step.label}
-              </p>
-              {step.description ? (
-                <p className="text-xs text-muted">{step.description}</p>
-              ) : null}
+                {isCompleted ? '✓' : index + 1}
+              </span>
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'h-px flex-1',
+                  isLast ? 'bg-transparent' : index < currentStep ? 'bg-success' : 'bg-border',
+                )}
+              />
             </div>
+            <p
+              className={cn(
+                'mt-1.5 truncate px-1 text-center text-xs',
+                isCurrent
+                  ? 'font-semibold text-foreground'
+                  : isCompleted
+                    ? 'font-medium text-foreground'
+                    : 'font-medium text-muted',
+              )}
+            >
+              {step.label}
+            </p>
           </li>
         );
       })}
@@ -76,13 +94,14 @@ export function FileUpload({
   };
 
   return (
-    <Surface variant="default" className="space-y-2 rounded-2xl border border-dashed border-border p-4">
+    <Surface
+      variant="default"
+      className="space-y-2 rounded-2xl border border-dashed border-border p-4"
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-0.5">
           <p className="text-sm font-medium text-foreground">{label}</p>
-          <p className="text-xs text-muted">
-            {value ? 'Uploaded' : `Max size ${maxSizeMb} MB`}
-          </p>
+          <p className="text-xs text-muted">{value ? 'Uploaded' : `Max size ${maxSizeMb} MB`}</p>
         </div>
 
         <input
@@ -105,15 +124,18 @@ export function FileUpload({
         </AppButton>
       </div>
 
-      {value ? (
-        <p className="truncate text-xs text-success">Current file: {value}</p>
-      ) : null}
+      {value ? <p className="truncate text-xs text-success">Current file: {value}</p> : null}
       {error ? <p className="text-xs text-danger">{error}</p> : null}
     </Surface>
   );
 }
 
 const VERIFICATION_COPY = {
+  not_started: {
+    title: 'Not Started',
+    description: 'Submit your mandatory documents to begin verification.',
+    color: 'default' as const,
+  },
   pending: {
     title: 'Verification Pending',
     description: 'Your documents are queued for review.',
@@ -132,6 +154,16 @@ const VERIFICATION_COPY = {
   rejected: {
     title: 'Verification Rejected',
     description: 'Please update your submission and try again.',
+    color: 'danger' as const,
+  },
+  re_verify_required: {
+    title: 'Re-verification Required',
+    description: 'One or more documents need renewal to stay live.',
+    color: 'warning' as const,
+  },
+  expired: {
+    title: 'Verification Expired',
+    description: 'Your verification has expired. Upload renewed documents to resume.',
     color: 'danger' as const,
   },
   suspended: {

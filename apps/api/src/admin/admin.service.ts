@@ -5,12 +5,20 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { getAuthServer } from '@org/auth';
-import { APP_IDS, NOTIFICATION_CHANNELS, PLATFORM_ROLES, type PlatformRole } from '@org/constants';
+import {
+  APP_IDS,
+  NOTIFICATION_CHANNELS,
+  PLATFORM_ROLES,
+  resolveRequiredKycDocuments,
+  type MerchantVertical,
+  type PlatformRole,
+} from '@org/constants';
 import {
   adminInvitations,
   and,
   auditLogs,
   brands,
+  catalogItems,
   count,
   customerProfiles,
   desc,
@@ -19,9 +27,11 @@ import {
   getDb,
   ilike,
   inArray,
+  laundryServices,
   merchantAccounts,
   merchantMembers,
   merchantPlans,
+  merchantVerificationDocuments,
   mobilityPartnerProfiles,
   orders,
   or,
@@ -35,6 +45,7 @@ import {
   rideRequests,
   rideSafetyEvents,
   session,
+  storeVerticals,
   stores,
   user,
   userAppAccess,
@@ -724,6 +735,68 @@ export class AdminService {
   ) {
     const db = getDb();
     return db.transaction(async (tx) => {
+      if (body.status === 'approved') {
+        const merchantStores = await tx
+          .select({ id: stores.id })
+          .from(stores)
+          .where(eq(stores.merchantAccountId, merchantId));
+        const storeIds = merchantStores.map((s) => s.id);
+
+        if (storeIds.length === 0) {
+          throw new BadRequestException(
+            'Cannot approve merchant before store details, documents, and menu are submitted.',
+          );
+        }
+
+        const verticalRows = await tx
+          .select({
+            verticalType: storeVerticals.verticalType,
+            verticalSubType: storeVerticals.verticalSubType,
+          })
+          .from(storeVerticals)
+          .where(inArray(storeVerticals.storeId, storeIds));
+
+        const uploadedDocs = await tx
+          .select({ documentType: merchantVerificationDocuments.documentType })
+          .from(merchantVerificationDocuments)
+          .where(eq(merchantVerificationDocuments.merchantAccountId, merchantId));
+        const uploadedDocTypes = new Set(uploadedDocs.map((d) => d.documentType));
+
+        const requiredDocs = resolveRequiredKycDocuments(
+          verticalRows.map((v) => ({
+            verticalType: v.verticalType as MerchantVertical,
+            verticalSubType: v.verticalSubType,
+          })),
+        ).filter((d) => d.required);
+        const missingDocs = requiredDocs
+          .filter((d) => !uploadedDocTypes.has(d.documentType))
+          .map((d) => d.label);
+
+        const [catalogCountRow] = await tx
+          .select({ value: count() })
+          .from(catalogItems)
+          .where(inArray(catalogItems.storeId, storeIds));
+        const [laundryCountRow] = await tx
+          .select({ value: count() })
+          .from(laundryServices)
+          .where(inArray(laundryServices.storeId, storeIds));
+        const totalMenuItems =
+          Number(catalogCountRow?.value ?? 0) + Number(laundryCountRow?.value ?? 0);
+
+        const blockers: string[] = [];
+        if (missingDocs.length > 0) {
+          blockers.push(`missing required documents (${missingDocs.join(', ')})`);
+        }
+        if (totalMenuItems === 0) {
+          blockers.push('at least 1 menu/catalog item must be submitted');
+        }
+        if (blockers.length > 0) {
+          throw new BadRequestException(
+            `Cannot approve merchant yet: ${blockers.join('; ')}.`,
+          );
+        }
+      }
+
       const [updated] = await tx
         .update(merchantAccounts)
         .set({
@@ -741,14 +814,30 @@ export class AdminService {
       }
 
       // Make stores discoverable upon approval; close and hide stores on reject/suspend
-      await tx
+      const updatedStores = await tx
         .update(stores)
         .set({
           verificationStatus: body.status,
           isDiscoverable: body.status === 'approved',
           ...(body.status !== 'approved' ? { isOpen: false } : {}),
         })
-        .where(eq(stores.merchantAccountId, merchantId));
+        .where(eq(stores.merchantAccountId, merchantId))
+        .returning({ id: stores.id });
+
+      if (updatedStores.length > 0) {
+        await tx
+          .update(storeVerticals)
+          .set({
+            kycStatus: body.status,
+            ...(body.status !== 'approved' ? { operationalStatus: 'offline' } : {}),
+          })
+          .where(
+            inArray(
+              storeVerticals.storeId,
+              updatedStores.map((s) => s.id),
+            ),
+          );
+      }
 
       await tx.insert(auditLogs).values({
         actorUserId: identity.userId,

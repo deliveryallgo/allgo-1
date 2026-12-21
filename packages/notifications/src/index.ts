@@ -35,7 +35,7 @@ export async function sendOtpSms(
     if (env.NODE_ENV === 'production') {
       throw new Error('Console SMS provider is forbidden when NODE_ENV=production.');
     }
-    console.info(`[SMS:console] OTP dispatched to ${maskPhone(phoneNumber)}`);
+    console.info(`[SMS:console] OTP for ${maskPhone(phoneNumber)}: ${code}`);
     return {
       channel: NOTIFICATION_CHANNELS.SMS,
       delivered: true,

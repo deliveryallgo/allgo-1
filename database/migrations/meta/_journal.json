@@ -183,6 +183,13 @@
       "when": 1797239116000,
       "tag": "0025_notification_preferences",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797239117000,
+      "tag": "0026_store_verticals_and_studio",
+      "breakpoints": true
     }
   ]
 }

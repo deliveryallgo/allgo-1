@@ -22,7 +22,14 @@ function getOrderTone(status: string): { bg: string; text: string } {
  * Order summary card for customer and merchant order lists.
  * Styled in AllGo elevated rounded-3xl card layout with status badge pill and rounded-full CTA.
  */
-export function OrderCard({ order, onSelect, actionLabel, onAction }: OrderCardProps) {
+export function OrderCard({
+  order,
+  onSelect,
+  actionLabel,
+  onAction,
+  verticalLabel,
+  subtitle,
+}: OrderCardProps) {
   const tone = getOrderTone(order.status);
 
   return (
@@ -41,7 +48,13 @@ export function OrderCard({ order, onSelect, actionLabel, onAction }: OrderCardP
                 {getOrderStatusLabel(order.status)}
               </Text>
             </View>
+            {verticalLabel ? (
+              <View className="rounded-full bg-surface-secondary px-2.5 py-0.5">
+                <Text className="text-[11px] font-semibold text-muted">{verticalLabel}</Text>
+              </View>
+            ) : null}
           </View>
+          {subtitle ? <Text className="text-xs text-muted">{subtitle}</Text> : null}
 
           <Text className="text-lg font-extrabold text-foreground">
             {formatCurrency(order.totalAmount)}

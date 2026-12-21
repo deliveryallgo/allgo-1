@@ -54,5 +54,30 @@ module.exports = {
       generatePackageJson: false,
       sourceMap: process.env.NODE_ENV !== 'production',
     }),
+    {
+      apply(compiler) {
+        // @nx/webpack forces concatenateModules: true in applyBaseConfig, which hits a
+        // webpack 5.110.x ConcatenatedModule bug on the Node CJS __esModule root export.
+        if (compiler.options.optimization) {
+          compiler.options.optimization.concatenateModules = false;
+        }
+        // apps/api/package.json uses "type": "module" for Vercel NestJS 12 ESM, while webpack
+        // emits a CommonJS bundle in dist/main.js. Emit dist/package.json so Node treats dist/ as CJS.
+        compiler.hooks.thisCompilation.tap('EmitCommonJsPackageJson', (compilation) => {
+          compilation.hooks.processAssets.tap(
+            {
+              name: 'EmitCommonJsPackageJson',
+              stage: webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL,
+            },
+            () => {
+              compilation.emitAsset(
+                'package.json',
+                new webpack.sources.RawSource('{\n  "type": "commonjs"\n}\n'),
+              );
+            },
+          );
+        });
+      },
+    },
   ],
 };

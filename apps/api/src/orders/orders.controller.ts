@@ -39,6 +39,7 @@ const transitionOrderSchema = z.object({
   ]),
   reason: z.string().max(300).optional(),
   estimatedPrepMinutes: z.number().int().min(5).max(180).optional(),
+  expectedVersion: z.number().int().positive().optional(),
 });
 
 const quoteOrderSchema = z.object({
@@ -95,7 +96,7 @@ const substituteOrderItemSchema = z
 @Controller('orders')
 @UseGuards(AuthGuard)
 export class OrdersController {
-  constructor(private readonly service: OrdersService) {}
+  constructor(private readonly service: OrdersService) { }
 
   @Post('quote')
   async quoteOrder(

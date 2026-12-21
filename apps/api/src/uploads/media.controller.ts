@@ -27,7 +27,8 @@ import { AuthGuard, CurrentIdentity } from '../common/auth.guard.js';
 import { StorageService } from './storage.service.js';
 
 const SAFE_USER_ID = /^[a-zA-Z0-9_-]{4,64}$/;
-const SAFE_FILENAME = /^[a-f0-9-]{8,64}\.(png|jpg|webp)$/;
+const SAFE_FILENAME =
+  /^[a-f0-9-]{8,64}\.(png|jpg|jpeg|webp|heic|heif|avif|gif|bmp|tiff|jxl|jp2|ico)$/;
 
 @ApiTags('Media')
 @Controller('media')

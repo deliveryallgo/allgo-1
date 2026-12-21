@@ -26,6 +26,75 @@ export interface ApiClientConfig {
   timeoutMs?: number;
 }
 
+interface NativeXhrResult {
+  status: number;
+  responseText: string;
+}
+
+/**
+ * Native (iOS / Android) multipart FormData upload via XMLHttpRequest.
+ * Uses React Native's RCTNetworking multipart directly, avoiding Expo SDK 58's
+ * WinterCG fetch FormDataPart limitation and Hermes readonly File.name error
+ * (same proven transport used by customer profile avatar uploads).
+ */
+function sendFormDataNative(
+  method: string,
+  url: string,
+  formData: FormData,
+  headers: Headers,
+  timeoutMs: number,
+  signal?: AbortSignal | null,
+): Promise<NativeXhrResult> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, url);
+    headers.forEach((value, key) => {
+      if (key.toLowerCase() !== 'content-type') {
+        xhr.setRequestHeader(key, value);
+      }
+    });
+    xhr.timeout = Math.max(30_000, timeoutMs);
+
+    const onAbort = () => {
+      xhr.abort();
+      reject(new ApiClientError('Request aborted', 'REQUEST_ABORTED', 499));
+    };
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    const cleanup = () => {
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+    };
+
+    xhr.addEventListener('load', () => {
+      cleanup();
+      resolve({ status: xhr.status, responseText: xhr.responseText || '' });
+    });
+    xhr.addEventListener('error', () => {
+      cleanup();
+      reject(
+        new ApiClientError(
+          `Network error while uploading file (status ${xhr.status})`,
+          'NETWORK_ERROR',
+          xhr.status || 0,
+        ),
+      );
+    });
+    xhr.addEventListener('timeout', () => {
+      cleanup();
+      reject(new ApiClientError('Upload timed out', 'REQUEST_TIMEOUT', 408));
+    });
+    xhr.send(formData);
+  });
+}
+
 export function createApiClient(config: ApiClientConfig) {
   const baseUrl = config.baseUrl.replace(/\/+$/, '');
   const defaultTimeoutMs = config.timeoutMs ?? 15_000;
@@ -33,7 +102,8 @@ export function createApiClient(config: ApiClientConfig) {
   async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const headers = new Headers(init.headers);
     headers.set('x-app-id', config.appId);
-    if (!headers.has('Content-Type') && init.body) {
+    const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
+    if (!headers.has('Content-Type') && init.body && !isFormData) {
       headers.set('Content-Type', 'application/json');
     }
 
@@ -55,6 +125,53 @@ export function createApiClient(config: ApiClientConfig) {
     const deviceId = config.getDeviceId ? config.getDeviceId() : null;
     if (deviceId) {
       headers.set('x-device-id', deviceId);
+    }
+
+    if (
+      isFormData &&
+      !isBrowserRuntime &&
+      typeof XMLHttpRequest !== 'undefined' &&
+      init.body instanceof FormData
+    ) {
+      const xhrResult = await sendFormDataNative(
+        init.method ?? 'POST',
+        `${baseUrl}/api${path}`,
+        init.body,
+        headers,
+        defaultTimeoutMs,
+        init.signal,
+      );
+
+      if (xhrResult.status === 401 && config.onUnauthorized) {
+        await config.onUnauthorized();
+      }
+
+      const parsed = (() => {
+        try {
+          return JSON.parse(xhrResult.responseText || '{}') as ApiResponse<T> & {
+            message?: string;
+            code?: string;
+          };
+        } catch {
+          return null;
+        }
+      })();
+
+      if (xhrResult.status < 200 || xhrResult.status >= 300 || parsed?.success === false) {
+        throw new ApiClientError(
+          parsed?.error?.message ??
+            parsed?.message ??
+            `Upload failed (${xhrResult.status})`,
+          parsed?.error?.code ?? parsed?.code ?? 'HTTP_ERROR',
+          xhrResult.status,
+          parsed?.error?.details,
+        );
+      }
+
+      if (parsed && 'data' in parsed && parsed.data !== undefined) {
+        return parsed.data;
+      }
+      return (parsed ?? {}) as T;
     }
 
     const controller = new AbortController();

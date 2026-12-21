@@ -1,27 +1,33 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Text, View } from 'react-native';
+import { Button, Card, Chip } from 'heroui-native';
 import {
-  useCallback,
-  useEffect,
-  useState } from 'react';
-import {
-  Text,
-  View,
-} from 'react-native';
-import { Button, Card, Chip, Input } from 'heroui-native';
-import type { VerificationStatus } from '@org/constants';
+  ALL_MERCHANT_VERTICALS,
+  MERCHANT_VERTICALS,
+  VERTICAL_REGISTRY,
+  resolveRequiredKycDocuments,
+  type MerchantDocumentType,
+  type MerchantVertical,
+  type MerchantVerticalSubType,
+  type VerificationStatus,
+} from '@org/constants';
+import type { StudioBootstrapResponse, StudioStoreSummary } from '@org/types';
 import {
   AppEmptyState,
   AppKeyboardScrollView,
-  BrandHeader,
-  DocumentUploadCard,
-  VerificationStatusBanner,
-  useToast,
   AppLoader,
   AppRefreshControl,
+  BrandHeader,
+  KycChecklistCard,
+  SelectField,
+  StatusBadge,
+  VerificationStatusBanner,
+  useToast,
+  type MobileFileAsset,
 } from '@org/ui-mobile';
 import { mobileMerchantApi } from '../../../lib/auth';
+import { useOfflineOutbox } from '../../../lib/offline-outbox';
 import { useSession } from '../../../store/session';
-
-type MerchantDocumentType = 'gst' | 'fssai' | 'pan' | 'trade_license' | 'hygiene_cert';
 
 interface MerchantMembershipRecord {
   id?: string;
@@ -51,49 +57,72 @@ interface UploadedDocumentRecord {
   createdAt: string;
 }
 
-const DOCUMENT_TYPE_OPTIONS: Array<{ value: MerchantDocumentType; label: string; hint: string }> = [
-  { value: 'gst', label: 'GST', hint: 'GSTIN registration certificate' },
-  { value: 'fssai', label: 'FSSAI', hint: 'Food safety license (restaurants/kitchens)' },
-  { value: 'pan', label: 'PAN', hint: 'Business or proprietor PAN card' },
-  { value: 'trade_license', label: 'Trade License', hint: 'Municipal shop / establishment license' },
-  { value: 'hygiene_cert', label: 'Hygiene Cert', hint: 'Hygiene & safety inspection certificate' },
-];
+interface VerticalKycSubmitResponse {
+  vertical: { id: string; verticalType: MerchantVertical; kycStatus: VerificationStatus };
+  documents: UploadedDocumentRecord[];
+}
 
 export default function MerchantVerificationScreen() {
   const { showToast } = useToast();
   const { identity, refreshIdentity } = useSession();
+  const { pendingCount: outboxPendingCount, failedCount: outboxFailedCount } = useOfflineOutbox();
 
   const [merchantAccount, setMerchantAccount] = useState<MerchantMembershipRecord | null>(null);
   const [stores, setStores] = useState<MerchantStoreVerificationRecord[]>([]);
+  const [studioStores, setStudioStores] = useState<StudioStoreSummary[]>([]);
+  const [selectedStoreId, setSelectedStoreId] = useState<string | null>(null);
+  const [selectedVertical, setSelectedVertical] = useState<MerchantVertical>(
+    MERCHANT_VERTICALS.FOOD,
+  );
+  const [selectedSubType, setSelectedSubType] = useState<MerchantVerticalSubType | undefined>(
+    VERTICAL_REGISTRY[MERCHANT_VERTICALS.FOOD].subTypes[0]?.code,
+  );
   const [submittedDocs, setSubmittedDocs] = useState<UploadedDocumentRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [documentType, setDocumentType] = useState<MerchantDocumentType>('gst');
-  const [documentNumber, setDocumentNumber] = useState('');
-  const [documentUrl, setDocumentUrl] = useState('');
-  const [uploading, setUploading] = useState(false);
+  const [documentNumbers, setDocumentNumbers] = useState<
+    Partial<Record<MerchantDocumentType, string>>
+  >({});
+  const [uploadingDocTypes, setUploadingDocTypes] = useState<
+    Partial<Record<MerchantDocumentType, boolean>>
+  >({});
 
   const loadVerification = useCallback(async () => {
     setLoadError(null);
     try {
-      const [me, accounts] = await Promise.all([
+      const [me, accounts, bootstrap] = await Promise.all([
         refreshIdentity(),
         mobileMerchantApi.request<MerchantMembershipRecord[]>('/merchants/mine'),
+        mobileMerchantApi
+          .request<StudioBootstrapResponse>('/merchants/studio/bootstrap')
+          .catch(() => null),
       ]);
       const primary =
-        accounts[0] ??
-        (me?.merchantMemberships[0] as MerchantMembershipRecord | undefined) ??
-        null;
+        accounts[0] ?? (me?.merchantMemberships[0] as MerchantMembershipRecord | undefined) ?? null;
       setMerchantAccount(primary);
 
       const merchantId = primary?.merchantAccountId ?? primary?.id ?? null;
+      if (bootstrap && bootstrap.stores.length > 0) {
+        setStudioStores(bootstrap.stores);
+        setSelectedStoreId((prev) => prev ?? bootstrap.activeStoreId ?? bootstrap.stores[0].id);
+        const firstVertical = bootstrap.stores[0].verticals[0];
+        if (firstVertical) {
+          setSelectedVertical((prev) => prev || firstVertical.verticalType);
+        }
+      } else {
+        setStudioStores([]);
+      }
+
       if (merchantId) {
         const storeRows = await mobileMerchantApi.request<MerchantStoreVerificationRecord[]>(
           `/merchants/${merchantId}/stores`,
         );
         setStores(storeRows);
+        if (!bootstrap || bootstrap.stores.length === 0) {
+          setSelectedStoreId((prev) => prev ?? storeRows[0]?.id ?? null);
+        }
       } else {
         setStores([]);
       }
@@ -124,7 +153,35 @@ export default function MerchantVerificationScreen() {
     identity?.merchantMemberships[0]?.verificationStatus ??
     'pending';
 
-  const submitDocument = async (overrideUrl?: string) => {
+  const activeStudioStore = useMemo(
+    () => studioStores.find((s) => s.id === selectedStoreId) ?? studioStores[0] ?? null,
+    [selectedStoreId, studioStores],
+  );
+
+  const selectedVerticalConfig = VERTICAL_REGISTRY[selectedVertical];
+
+  const requiredDocRules = useMemo(
+    () =>
+      resolveRequiredKycDocuments([
+        {
+          verticalType: selectedVertical,
+          verticalSubType: selectedSubType ?? null,
+        },
+      ]),
+    [selectedSubType, selectedVertical],
+  );
+
+  const handleSelectVertical = (vertical: MerchantVertical) => {
+    setSelectedVertical(vertical);
+    const existing = activeStudioStore?.verticals.find((v) => v.verticalType === vertical);
+    const fallbackSub = VERTICAL_REGISTRY[vertical].subTypes[0]?.code;
+    setSelectedSubType(existing?.verticalSubType ?? fallbackSub);
+  };
+
+  const handleUploadAndSubmitDoc = async (
+    docType: MerchantDocumentType,
+    asset: MobileFileAsset,
+  ) => {
     if (!merchantId) {
       showToast({
         title: 'Merchant account not found',
@@ -134,34 +191,67 @@ export default function MerchantVerificationScreen() {
       return;
     }
 
-    const resolvedUrl = (overrideUrl ?? documentUrl).trim();
-    if (!resolvedUrl || !/^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(resolvedUrl)) {
+    const rule = requiredDocRules.find((d) => d.documentType === docType);
+    const docNum = documentNumbers[docType]?.trim();
+    if (rule?.requiresNumber && !docNum) {
       showToast({
-        title: 'Valid document URL required',
-        description: 'Enter a valid https:// document URL or use the file upload button below.',
+        title: `${rule.numberLabel ?? rule.label} required`,
+        description: `Enter your ${rule.numberLabel ?? rule.label} before uploading the photo.`,
         tone: 'warning',
       });
       return;
     }
 
-    setUploading(true);
+    setUploadingDocTypes((prev) => ({ ...prev, [docType]: true }));
     try {
-      const created = await mobileMerchantApi.post<UploadedDocumentRecord>(
-        `/merchants/${merchantId}/documents`,
+      const formData = new FormData();
+      formData.append('file', {
+        uri: asset.uri,
+        name: asset.name,
+        type: asset.type,
+      } as unknown as Blob);
+
+      const uploaded = await mobileMerchantApi.request<{ url: string }>(
+        '/uploads/partner-document',
         {
-          documentType,
-          documentNumber: documentNumber.trim() || undefined,
-          documentUrl: resolvedUrl,
+          method: 'POST',
+          body: formData,
         },
       );
-      setSubmittedDocs((prev) => [created, ...prev]);
-      setDocumentNumber('');
-      if (!overrideUrl) {
-        setDocumentUrl('');
+
+      const targetStoreId = activeStudioStore?.id ?? selectedStoreId;
+      let createdDocs: UploadedDocumentRecord[] = [];
+      if (targetStoreId) {
+        const res = await mobileMerchantApi.post<VerticalKycSubmitResponse>(
+          `/merchants/stores/${targetStoreId}/verticals/${selectedVertical}/kyc`,
+          {
+            ...(selectedSubType ? { verticalSubType: selectedSubType } : {}),
+            documents: [
+              {
+                documentType: docType,
+                ...(docNum ? { documentNumber: docNum } : {}),
+                documentUrl: uploaded.url,
+              },
+            ],
+          },
+        );
+        createdDocs = res.documents;
+      } else {
+        const created = await mobileMerchantApi.post<UploadedDocumentRecord>(
+          `/merchants/${merchantId}/documents`,
+          {
+            documentType: docType,
+            ...(docNum ? { documentNumber: docNum } : {}),
+            documentUrl: uploaded.url,
+          },
+        );
+        createdDocs = [created];
       }
+
+      setSubmittedDocs((prev) => [...createdDocs, ...prev]);
       showToast({
         title: 'Document submitted',
-        description: `${documentType.toUpperCase()} document uploaded for verification.`,
+        description: `${selectedVerticalConfig.shortLabel} ${rule?.label ?? docType.toUpperCase()} submitted.`,
         tone: 'success',
       });
       await loadVerification();
@@ -172,7 +262,7 @@ export default function MerchantVerificationScreen() {
         tone: 'danger',
       });
     } finally {
-      setUploading(false);
+      setUploadingDocTypes((prev) => ({ ...prev, [docType]: false }));
     }
   };
 
@@ -205,8 +295,6 @@ export default function MerchantVerificationScreen() {
     );
   }
 
-  const activeDocMeta = DOCUMENT_TYPE_OPTIONS.find((d) => d.value === documentType);
-
   return (
     <AppKeyboardScrollView
       className="flex-1 bg-background"
@@ -225,16 +313,25 @@ export default function MerchantVerificationScreen() {
         />
       }
     >
-      <BrandHeader roleLabel="Business KYC" subtitle="VERIFICATION & COMPLIANCE DOCUMENTS" />
+      <BrandHeader roleLabel="Compliance Center" subtitle="MANDATORY VERIFICATION & LICENSES" />
+
+      {outboxPendingCount > 0 || outboxFailedCount > 0 ? (
+        <Card className="rounded-3xl border border-warning/35 bg-warning/10 p-3">
+          <Text className="text-xs font-semibold text-warning">
+            Offline queue: {outboxPendingCount} pending, {outboxFailedCount} failed updates waiting
+            to sync.
+          </Text>
+        </Card>
+      ) : null}
 
       <VerificationStatusBanner
         status={verificationStatus}
         reason={
           verificationStatus === 'approved'
-            ? 'Your merchant account is verified. You can keep compliance certificates up to date below.'
+            ? 'Your merchant account is verified. Each vertical must also remain approved and unexpired to stay live.'
             : verificationStatus === 'rejected'
-              ? 'Verification needs updated documents. Upload clear business registration documents below.'
-              : 'Your documents are queued for compliance review. Pull down or tap Refresh Status to check updates.'
+              ? 'Verification needs updated documents. Resubmit clear compliance documents below.'
+              : 'Stores and newly added verticals stay hidden from customers until mandatory KYC is approved.'
         }
         actionLabel="Refresh Status"
         onAction={() => void loadVerification()}
@@ -242,18 +339,14 @@ export default function MerchantVerificationScreen() {
 
       {merchantAccount ? (
         <Card className="gap-2 rounded-3xl border border-border bg-surface p-4">
-          <Text className="text-xs font-semibold uppercase tracking-wide text-muted">
+          <Text className="text-xs font-semibold tracking-wide text-muted uppercase">
             Merchant Account Summary
           </Text>
           <View className="flex-row items-center justify-between gap-2">
             <Text className="flex-1 text-base font-bold text-foreground">
               {merchantAccount.merchantName || identity?.name || 'Merchant Business'}
             </Text>
-            <Chip size="sm" variant="soft">
-              <Chip.Label className="capitalize">
-                {verificationStatus.replaceAll('_', ' ')}
-              </Chip.Label>
-            </Chip>
+            <StatusBadge kind="verification" status={verificationStatus} />
           </View>
           {merchantAccount.businessType ? (
             <Text className="text-xs text-muted capitalize">
@@ -268,9 +361,69 @@ export default function MerchantVerificationScreen() {
         </Card>
       ) : null}
 
-      {stores.length > 0 ? (
+      {studioStores.length > 0 ? (
+        <Card className="gap-3 rounded-3xl border border-border bg-surface p-4">
+          <Text className="text-xs font-semibold tracking-wide text-muted uppercase">
+            Per-Vertical Compliance Status
+          </Text>
+          {studioStores.length > 1 ? (
+            <View className="flex-row flex-wrap gap-2">
+              {studioStores.map((store) => (
+                <Chip
+                  key={store.id}
+                  size="sm"
+                  variant={selectedStoreId === store.id ? 'primary' : 'secondary'}
+                  color={selectedStoreId === store.id ? 'accent' : 'default'}
+                  onPress={() => setSelectedStoreId(store.id)}
+                >
+                  <Chip.Label>{store.name}</Chip.Label>
+                </Chip>
+              ))}
+            </View>
+          ) : null}
+          {activeStudioStore && activeStudioStore.verticals.length > 0 ? (
+            activeStudioStore.verticals.map((vertical) => {
+              const def = VERTICAL_REGISTRY[vertical.verticalType];
+              const isApproved = vertical.kycStatus === 'approved';
+              return (
+                <View
+                  key={vertical.id}
+                  className="gap-1.5 rounded-2xl bg-surface-secondary px-3 py-2.5"
+                >
+                  <View className="flex-row items-center justify-between gap-2">
+                    <Text className="flex-1 text-sm font-semibold text-foreground">
+                      {def.label}
+                      {vertical.verticalSubType
+                        ? ` · ${vertical.verticalSubType.replaceAll('_', ' ')}`
+                        : ''}
+                    </Text>
+                    <StatusBadge kind="verification" status={vertical.kycStatus} />
+                  </View>
+                  <Text className="text-xs text-muted">
+                    {isApproved
+                      ? `Discoverable in ${def.shortLabel}`
+                      : `Locked until mandatory ${def.shortLabel} KYC is approved`}
+                  </Text>
+                  {vertical.rejectionReason ? (
+                    <Text className="text-xs text-danger">Reason: {vertical.rejectionReason}</Text>
+                  ) : null}
+                  {vertical.expiresAt ? (
+                    <Text className="text-xs text-muted">
+                      Expires: {new Date(vertical.expiresAt).toLocaleDateString()}
+                    </Text>
+                  ) : null}
+                </View>
+              );
+            })
+          ) : (
+            <Text className="text-xs text-muted">
+              No verticals submitted yet. Select a vertical below to submit mandatory KYC.
+            </Text>
+          )}
+        </Card>
+      ) : stores.length > 0 ? (
         <Card className="gap-2.5 rounded-3xl border border-border bg-surface p-4">
-          <Text className="text-xs font-semibold uppercase tracking-wide text-muted">
+          <Text className="text-xs font-semibold tracking-wide text-muted uppercase">
             Storefront Verification Status
           </Text>
           {stores.map((store) => (
@@ -284,106 +437,76 @@ export default function MerchantVerificationScreen() {
                   {store.isDiscoverable ? 'Discoverable by customers' : 'Hidden until approved'}
                 </Text>
               </View>
-              <Chip
-                size="sm"
-                variant="soft"
-                color={store.verificationStatus === 'approved' ? 'success' : 'warning'}
-              >
-                <Chip.Label className="capitalize">
-                  {(store.verificationStatus ?? 'pending').replaceAll('_', ' ')}
-                </Chip.Label>
-              </Chip>
+              <StatusBadge kind="verification" status={store.verificationStatus ?? 'pending'} />
             </View>
           ))}
         </Card>
       ) : null}
 
-      <Card className="gap-3 rounded-3xl border border-border bg-surface p-4">
-        <Text className="text-base font-bold text-foreground">Upload KYC Document</Text>
-        <Text className="text-xs text-muted">
-          Select document type and submit your certificate URL or attachment for review.
-        </Text>
+      <KycChecklistCard
+        title="Submit or Add Vertical Documents"
+        description="Choose a service vertical and take or upload clear photos of each document."
+        headerContent={
+          <View className="gap-3">
+            <View className="flex-row flex-wrap gap-1.5">
+              {ALL_MERCHANT_VERTICALS.map((vertical) => {
+                const selected = selectedVertical === vertical;
+                return (
+                  <Chip
+                    key={vertical}
+                    size="sm"
+                    variant={selected ? 'primary' : 'secondary'}
+                    color={selected ? 'accent' : 'default'}
+                    onPress={() => handleSelectVertical(vertical)}
+                  >
+                    <Chip.Label>{VERTICAL_REGISTRY[vertical].shortLabel}</Chip.Label>
+                  </Chip>
+                );
+              })}
+            </View>
 
-        <View className="flex-row flex-wrap gap-1.5">
-          {DOCUMENT_TYPE_OPTIONS.map((option) => {
-            const selected = documentType === option.value;
-            return (
-              <Chip
-                key={option.value}
-                size="sm"
-                variant={selected ? 'primary' : 'secondary'}
-                color={selected ? 'accent' : 'default'}
-                onPress={() => setDocumentType(option.value)}
-              >
-                <Chip.Label>{option.label}</Chip.Label>
-              </Chip>
-            );
-          })}
-        </View>
-
-        {activeDocMeta ? (
-          <Text className="text-xs text-muted">{activeDocMeta.hint}</Text>
-        ) : null}
-
-        <Input
-          value={documentNumber}
-          onChangeText={setDocumentNumber}
-          placeholder="Document / Registration Number (optional)"
-          autoCapitalize="characters"
-          accessibilityLabel="Document number"
-        />
-
-        <Input
-          value={documentUrl}
-          onChangeText={setDocumentUrl}
-          placeholder="Document URL (https://...)"
-          autoCapitalize="none"
-          keyboardType="url"
-          accessibilityLabel="Document URL"
-        />
-
-        <Button
-          isDisabled={uploading || !merchantId || !documentUrl.trim()}
-          onPress={() => void submitDocument()}
-        >
-          <Button.Label>{uploading ? 'Submitting…' : 'Submit Document URL'}</Button.Label>
-        </Button>
-
-        <DocumentUploadCard
-          label={`${activeDocMeta?.label ?? 'Business'} File Attachment`}
-          value={submittedDocs[0]?.documentUrl ?? null}
-          status={verificationStatus}
-          isUploading={uploading}
-          onUpload={async (asset) => {
-            const picked =
-              asset && typeof asset === 'object' ? (asset as { uri?: string }) : null;
-            const targetUrl =
-              documentUrl.trim() ||
-              picked?.uri ||
-              `https://cdn.allgo.app/merchant-kyc/${documentType}-${Date.now()}.pdf`;
-            await submitDocument(targetUrl);
-          }}
-        />
-      </Card>
+            {selectedVerticalConfig.subTypes.length > 0 ? (
+              <SelectField
+                label={`${selectedVerticalConfig.shortLabel} Type`}
+                value={selectedSubType ?? selectedVerticalConfig.subTypes[0].code}
+                onChange={(value) => setSelectedSubType(value as MerchantVerticalSubType)}
+                options={selectedVerticalConfig.subTypes.map((sub) => ({
+                  label: sub.label,
+                  value: sub.code,
+                }))}
+              />
+            ) : null}
+          </View>
+        }
+        documents={requiredDocRules}
+        documentNumbers={documentNumbers}
+        onChangeDocumentNumber={(docType, value) =>
+          setDocumentNumbers((prev) => ({ ...prev, [docType]: value }))
+        }
+        uploadedDocUrls={submittedDocs.reduce<Partial<Record<MerchantDocumentType, string>>>(
+          (acc, doc) => {
+            acc[doc.documentType as MerchantDocumentType] = doc.documentUrl;
+            return acc;
+          },
+          {},
+        )}
+        uploadingDocTypes={uploadingDocTypes}
+        onUploadFile={handleUploadAndSubmitDoc}
+      />
 
       {submittedDocs.length > 0 ? (
         <Card className="gap-2.5 rounded-3xl border border-border bg-surface p-4">
-          <Text className="text-xs font-semibold uppercase tracking-wide text-muted">
+          <Text className="text-xs font-semibold tracking-wide text-muted uppercase">
             Submitted This Session
           </Text>
           {submittedDocs.map((doc) => (
-            <View
-              key={doc.id}
-              className="gap-1 rounded-2xl bg-surface-secondary px-3 py-2.5"
-            >
+            <View key={doc.id} className="gap-1 rounded-2xl bg-surface-secondary px-3 py-2.5">
               <View className="flex-row items-center justify-between gap-2">
-                <Text className="text-xs font-bold uppercase text-foreground">
+                <Text className="text-xs font-bold text-foreground uppercase">
                   {doc.documentType.replaceAll('_', ' ')}
                   {doc.documentNumber ? ` · ${doc.documentNumber}` : ''}
                 </Text>
-                <Chip size="sm" variant="soft">
-                  <Chip.Label className="capitalize">{doc.status}</Chip.Label>
-                </Chip>
+                <StatusBadge kind="verification" status={doc.status as VerificationStatus} />
               </View>
               <Text className="text-xs text-muted" numberOfLines={1}>
                 {doc.documentUrl}
