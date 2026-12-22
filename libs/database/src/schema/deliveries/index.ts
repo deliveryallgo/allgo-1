@@ -141,6 +141,8 @@ export const deliveryStops = pgTable(
     stopType: text('stop_type').notNull(), // pickup | dropoff
     sequence: integer('sequence').notNull(),
     addressLabel: text('address_label').notNull(),
+    contactName: text('contact_name'),
+    contactPhone: text('contact_phone'),
     latitude: doublePrecision('latitude').notNull(),
     longitude: doublePrecision('longitude').notNull(),
     status: text('status').notNull().default('pending'), // pending | arrived | completed

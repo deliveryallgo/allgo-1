@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 import { I18nProvider, Toast } from '@heroui/react';
-import { ThemeProvider } from 'next-themes';
+import { ThemeProvider } from './theme-provider';
 
 export type AppBrand = 'admin' | 'customer' | 'merchant' | 'driver';
 
@@ -15,7 +15,7 @@ export interface ClientProvidersProps {
 }
 
 /**
- * Shared client-side HeroUI locale, toast, and next-themes providers for web apps.
+ * Shared client-side HeroUI locale, toast, and React 19-safe theme providers for web apps.
  */
 export function ClientProviders({
   lang,

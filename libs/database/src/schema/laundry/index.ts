@@ -61,6 +61,8 @@ export const laundryBookings = pgTable(
     deliveryWindowStart: timestamp('delivery_window_start', { withTimezone: true }),
     deliveryWindowEnd: timestamp('delivery_window_end', { withTimezone: true }),
     pickupAddress: text('pickup_address').notNull(),
+    pickupAddressSnapshot: jsonb('pickup_address_snapshot').$type<Record<string, unknown>>(),
+    deliveryAddressSnapshot: jsonb('delivery_address_snapshot').$type<Record<string, unknown>>(),
     instructions: text('instructions'),
     subtotalAmount: numeric('subtotal_amount', { precision: 10, scale: 2 }).notNull(),
     deliveryFee: numeric('delivery_fee', { precision: 10, scale: 2 }).notNull().default('0.00'),

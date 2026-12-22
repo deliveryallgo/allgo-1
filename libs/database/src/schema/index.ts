@@ -11,3 +11,4 @@ export * from './devices/index.js';
 export * from './admin/index.js';
 export * from './platform/index.js';
 export * from './laundry';
+export * from './compliance/index.js';

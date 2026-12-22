@@ -5,6 +5,7 @@
 - **ORM & Driver**: Drizzle ORM (`drizzle-orm/node-postgres`) over `pg.Pool` (`max: 20`, `idleTimeoutMillis: 30000`, `connectionTimeoutMillis: 5000`).
 - **Config & Migrations**: `drizzle.config.ts` points to `libs/database/src/schema/index.ts` and outputs SQL to `database/migrations/` (initial migration: `0000_jazzy_mentor.sql`).
 - **Conventions**: Uses `text` columns with domain/Zod validation instead of PostgreSQL `pgEnum`.
+- **ER Diagram**: See [database-er-diagram.md](./database-er-diagram.md) for Mermaid ER diagrams of all 128 tables across 14 modules.
 
 ### Schema Modules (`libs/database/src/schema/*`)
 

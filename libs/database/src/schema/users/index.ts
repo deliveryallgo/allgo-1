@@ -69,6 +69,10 @@ export const customerProfiles = pgTable(
     avatarUrl: text('avatar_url'),
     defaultLatitude: doublePrecision('default_latitude'),
     defaultLongitude: doublePrecision('default_longitude'),
+    adultConfirmedAt: timestamp('adult_confirmed_at', { withTimezone: true }),
+    language: text('language'),
+    emergencyName: text('emergency_name'),
+    emergencyPhone: text('emergency_phone'),
     status: text('status').notNull().default('active'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')

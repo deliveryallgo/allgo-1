@@ -3,7 +3,7 @@
 import { Button } from '@heroui/react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Moon02Icon, Sun01Icon } from '@hugeicons/core-free-icons';
-import { useTheme } from 'next-themes';
+import { useTheme } from '../lib/theme-provider';
 import { useMounted } from '../hooks/use-mounted';
 import { cn } from '../utils';
 

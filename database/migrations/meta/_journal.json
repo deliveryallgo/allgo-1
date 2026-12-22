@@ -190,6 +190,20 @@
       "when": 1797239117000,
       "tag": "0026_store_verticals_and_studio",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797932000000,
+      "tag": "0027_compliance_activity_and_stock",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1797932001000,
+      "tag": "0028_indexes_and_postgis",
+      "breakpoints": true
     }
   ]
 }

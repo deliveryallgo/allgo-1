@@ -20,6 +20,7 @@ import { WalletModule } from '../wallet/wallet.module.js';
 import { SupportModule } from '../support/support.module.js';
 import { LocationsModule } from '../locations/locations.module.js';
 import { LaundryModule } from '../laundry/laundry.module.js';
+import { ComplianceModule } from '../compliance/compliance.module.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 
@@ -43,6 +44,7 @@ import { AppService } from './app.service.js';
     SupportModule,
     LocationsModule,
     LaundryModule,
+    ComplianceModule,
   ],
   controllers: [AppController],
   providers: [AppService, { provide: APP_GUARD, useClass: RateLimitGuard }],

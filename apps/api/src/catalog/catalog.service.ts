@@ -127,6 +127,86 @@ export class CatalogService {
     }
   }
 
+  async listStoreItemsPage(
+    storeId: string,
+    query: { categoryId?: string; cursorName?: string; cursorId?: string; limit: number },
+  ) {
+    const db = getDb();
+    const cursorName = query.cursorName ?? '';
+    const cursorId = query.cursorId ?? '00000000-0000-0000-0000-000000000000';
+    const categoryFilter = query.categoryId
+      ? sql`AND ci.category_id = ${query.categoryId}::uuid`
+      : sql``;
+
+    const result = await db.execute(sql`
+      SELECT ci.id,
+             ci.store_id AS "storeId",
+             ci.category_id AS "categoryId",
+             ci.name,
+             ci.slug,
+             ci.item_type AS "itemType",
+             ci.base_price AS "basePrice",
+             ci.mrp,
+             ci.unit_label AS "unitLabel",
+             ci.is_available AS "isAvailable",
+             ci.is_featured AS "isFeatured",
+             EXISTS (
+               SELECT 1 FROM inventory i
+               WHERE i.catalog_item_id = ci.id
+                 AND i.quantity_on_hand > i.reserved_quantity
+             ) AS "inStock"
+      FROM catalog_items ci
+      WHERE ci.store_id = ${storeId}::uuid
+        ${categoryFilter}
+        AND ci.is_available = true
+        AND ci.deleted_at IS NULL
+        AND (ci.name, ci.id) > (${cursorName}, ${cursorId}::uuid)
+      ORDER BY ci.name, ci.id
+      LIMIT ${query.limit + 1}
+    `);
+
+    const rows = result.rows as Array<{ id: string; name: string } & Record<string, unknown>>;
+    const hasMore = rows.length > query.limit;
+    const items = hasMore ? rows.slice(0, query.limit) : rows;
+    const last = items[items.length - 1];
+
+    return {
+      items,
+      nextCursor:
+        hasMore && last
+          ? {
+              cursorName: String(last.name),
+              cursorId: String(last.id),
+            }
+          : null,
+    };
+  }
+
+  async searchStoreItems(storeId: string, q: string, limit: number) {
+    const db = getDb();
+    const result = await db.execute(sql`
+      SELECT ci.id,
+             ci.store_id AS "storeId",
+             ci.category_id AS "categoryId",
+             ci.name,
+             ci.slug,
+             ci.item_type AS "itemType",
+             ci.base_price AS "basePrice",
+             ci.mrp,
+             ci.unit_label AS "unitLabel",
+             similarity(ci.name, ${q}) AS "score"
+      FROM catalog_items ci
+      WHERE ci.store_id = ${storeId}::uuid
+        AND ci.is_available = true
+        AND ci.deleted_at IS NULL
+        AND ci.name ILIKE ${`%${q}%`}
+      ORDER BY similarity(ci.name, ${q}) DESC, ci.id
+      LIMIT ${limit}
+    `);
+
+    return result.rows;
+  }
+
   async listStoreItems(storeId: string) {
     const db = getDb();
     const rows = await db

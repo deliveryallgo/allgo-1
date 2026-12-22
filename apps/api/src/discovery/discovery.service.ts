@@ -18,6 +18,7 @@ import {
   offers,
   or,
   productImages,
+  sql,
   storeLocations,
   stores,
 } from '@org/database';
@@ -31,6 +32,46 @@ import { Injectable } from '@nestjs/common';
 
 @Injectable()
 export class DiscoveryService {
+  async findNearbyStoresPostGis(query: {
+    latitude: number;
+    longitude: number;
+    radiusMeters: number;
+    limit: number;
+  }) {
+    const db = getDb();
+    const result = await db.execute(sql`
+      SELECT s.id AS "storeId",
+             s.name AS "storeName",
+             s.slug,
+             s.cover_image_url AS "coverImageUrl",
+             s.is_open AS "isOpen",
+             s.rating_average AS "ratingAverage",
+             s.rating_count AS "ratingCount",
+             l.city,
+             l.latitude,
+             l.longitude,
+             round((ST_Distance(l.geog, ST_SetSRID(ST_MakePoint(${query.longitude}, ${query.latitude}), 4326)::geography) / 1000.0)::numeric, 2)::float AS "distanceKm"
+      FROM store_locations l
+      JOIN stores s ON s.id = l.store_id
+      WHERE s.is_discoverable = true
+        AND s.verification_status = 'approved'
+        AND s.deleted_at IS NULL
+        AND ST_DWithin(
+          l.geog,
+          ST_SetSRID(ST_MakePoint(${query.longitude}, ${query.latitude}), 4326)::geography,
+          ${query.radiusMeters}
+        )
+      ORDER BY "distanceKm" ASC, s.id ASC
+      LIMIT ${query.limit}
+    `);
+
+    return {
+      items: result.rows,
+      radiusMeters: query.radiusMeters,
+      limit: query.limit,
+    };
+  }
+
   async findNearbyStores(query: z.infer<typeof nearbyDiscoverySchema>) {
     const db = getDb();
     const businessTypesByService = {

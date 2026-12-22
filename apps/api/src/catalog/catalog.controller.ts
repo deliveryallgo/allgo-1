@@ -8,6 +8,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -33,6 +34,18 @@ const updateInventorySchema = z.object({
   reason: z.enum(['restock', 'adjustment']),
 });
 
+const catalogPageQuerySchema = z.object({
+  categoryId: z.string().uuid().optional(),
+  cursorName: z.string().max(200).optional(),
+  cursorId: z.string().uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+});
+
+const catalogSearchQuerySchema = z.object({
+  q: z.string().trim().min(2).max(120),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+
 export type UpdateInventoryPayload = z.infer<typeof updateInventorySchema>;
 
 @ApiTags('Catalog')
@@ -43,6 +56,24 @@ export class CatalogController {
   @Get('stores/:storeId/items')
   async listStoreItems(@Param('storeId', ParseUUIDPipe) storeId: string) {
     return this.service.listStoreItems(storeId);
+  }
+
+  @Get('stores/:storeId/items/page')
+  async listStoreItemsPage(
+    @Param('storeId', ParseUUIDPipe) storeId: string,
+    @Query(new ZodValidationPipe(catalogPageQuerySchema))
+    query: z.infer<typeof catalogPageQuerySchema>,
+  ) {
+    return this.service.listStoreItemsPage(storeId, query);
+  }
+
+  @Get('stores/:storeId/items/search')
+  async searchStoreItems(
+    @Param('storeId', ParseUUIDPipe) storeId: string,
+    @Query(new ZodValidationPipe(catalogSearchQuerySchema))
+    query: z.infer<typeof catalogSearchQuerySchema>,
+  ) {
+    return this.service.searchStoreItems(storeId, query.q, query.limit);
   }
 
   @Get('stores/:storeId/inventory')

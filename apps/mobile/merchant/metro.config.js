@@ -17,6 +17,7 @@ const { assetExts, sourceExts } = defaultConfig.resolver;
  */
 const customConfig = {
   cacheVersion: 'mobile-merchant',
+  maxWorkers: 2,
   transformer: {
     babelTransformerPath: require.resolve('react-native-svg-transformer'),
   },
@@ -93,9 +94,37 @@ function withConcurrencyLimit(store, maxConcurrent = 64) {
   };
 }
 
+const workspaceRoot = path.resolve(__dirname, '../../..');
+finalConfig.watchFolders = [
+  path.join(workspaceRoot, 'node_modules'),
+  path.join(workspaceRoot, 'libs'),
+  path.join(workspaceRoot, 'packages'),
+];
+
+const existingBlockList = finalConfig.resolver?.blockList;
+const extraBlockList = [
+  /[/\\]libs[/\\][^/\\]+[/\\]dist[/\\]/,
+  /[/\\]packages[/\\](?:ui[/\\])?[^/\\]+[/\\]dist[/\\]/,
+  /[/\\]packages[/\\]ui[/\\]web[/\\]/,
+  /[/\\]android[/\\](?:build|\.gradle)[/\\]/,
+  /[/\\]__tests__[/\\]/,
+  /\.(?:spec|test)\.[jt]sx?$/,
+];
+finalConfig.resolver = {
+  ...finalConfig.resolver,
+  blockList: [
+    ...(Array.isArray(existingBlockList)
+      ? existingBlockList
+      : existingBlockList
+        ? [existingBlockList]
+        : []),
+    ...extraBlockList,
+  ],
+};
+
 if (Array.isArray(finalConfig.cacheStores)) {
   finalConfig.cacheStores = finalConfig.cacheStores.map((store) =>
-    withConcurrencyLimit(store, 64),
+    withConcurrencyLimit(store, 12),
   );
 }
 

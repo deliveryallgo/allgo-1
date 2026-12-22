@@ -10,3 +10,4 @@ export * from './pricing';
 export * from './support';
 export * from './wallet';
 export * from './laundry';
+export * from './compliance';
