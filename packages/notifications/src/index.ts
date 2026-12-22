@@ -32,7 +32,8 @@ export async function sendOtpSms(
   const env = getServerEnv();
 
   if (env.SMS_PROVIDER === 'console') {
-    if (env.NODE_ENV === 'production') {
+    // TODO(pre-launch-otp): remove ALLOW_CONSOLE_SMS_IN_PROD opt-in once Twilio is configured
+    if (env.NODE_ENV === 'production' && !env.ALLOW_CONSOLE_SMS_IN_PROD) {
       throw new Error('Console SMS provider is forbidden when NODE_ENV=production.');
     }
     console.info(`[SMS:console] OTP for ${maskPhone(phoneNumber)}: ${code}`);
@@ -142,7 +143,8 @@ async function dispatchSmsNotification(
   env: ReturnType<typeof getServerEnv>,
 ): Promise<NotificationDeliveryResult> {
   if (env.SMS_PROVIDER === 'console') {
-    if (env.NODE_ENV === 'production') {
+    // TODO(pre-launch-otp): remove ALLOW_CONSOLE_SMS_IN_PROD opt-in once Twilio is configured
+    if (env.NODE_ENV === 'production' && !env.ALLOW_CONSOLE_SMS_IN_PROD) {
       return {
         channel: req.channel,
         delivered: false,
