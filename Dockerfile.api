@@ -17,10 +17,10 @@ RUN CI=true pnpm prune --prod
 FROM node:24-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
-ENV NODE_OPTIONS="--max-old-space-size=256"
+ENV NODE_OPTIONS="--max-old-space-size=512"
 ENV PORT=3000
 ENV SWAGGER_ENABLED=false
-ENV DB_POOL_MAX=5
+ENV DB_POOL_MAX=20
 
 RUN addgroup -S allgo && adduser -S allgo -G allgo
 COPY --from=builder --chown=allgo:allgo /app/node_modules ./node_modules

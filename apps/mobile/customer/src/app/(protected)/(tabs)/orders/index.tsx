@@ -13,6 +13,7 @@ import {
   SegmentedControl,
 } from '@org/ui-mobile';
 import { getApiErrorMessage } from '../../../../config/api';
+import { mobileCustomerApi } from '../../../../lib/auth';
 import { ordersApi } from '../../../../services/api/orders.api';
 import { parcelsApi, ridesApi } from '../../../../services/api/services.api';
 
@@ -43,17 +44,29 @@ interface ParcelSummary {
   orderNumber?: string;
 }
 
+interface UnifiedActivityRow {
+  activityType: 'order' | 'ride' | 'parcel' | 'laundry';
+  sourceId: string;
+  status: string;
+  title: string | null;
+  amountPaise: number | null;
+  createdAt: string;
+}
+
 type HistoryItem =
   | { kind: 'order'; item: OrderSummary }
   | { kind: 'ride'; item: RideTripSummary }
-  | { kind: 'parcel'; item: ParcelSummary };
+  | { kind: 'parcel'; item: ParcelSummary }
+  | { kind: 'laundry'; item: UnifiedActivityRow };
 
 export default function CustomerOrdersTab() {
   const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [rides, setRides] = useState<RideTripSummary[]>([]);
   const [parcels, setParcels] = useState<ParcelSummary[]>([]);
+  const [laundryItems, setLaundryItems] = useState<UnifiedActivityRow[]>([]);
   const ridesRef = useRef(rides);
   const parcelsRef = useRef(parcels);
+  const laundryRef = useRef(laundryItems);
   const [filter, setFilter] = useState('all');
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
@@ -65,17 +78,26 @@ export default function CustomerOrdersTab() {
   const loadOrders = useCallback(async (nextOffset = 0, append = false) => {
     setError(null);
     try {
-      const [page, rideRows, parcelRows] = await Promise.all([
+      const [page, rideRows, parcelRows, activityPage] = await Promise.all([
         ordersApi.listMine(PAGE_SIZE, nextOffset),
         append ? Promise.resolve(ridesRef.current) : ridesApi.listMine<RideTripSummary>(),
         append ? Promise.resolve(parcelsRef.current) : parcelsApi.listMine<ParcelSummary>(),
+        append
+          ? Promise.resolve({ items: laundryRef.current })
+          : mobileCustomerApi
+              .get<{ items: UnifiedActivityRow[] }>(
+                `/compliance/activity/mine?activityType=laundry&limit=${PAGE_SIZE}`,
+              )
+              .catch(() => ({ items: [] as UnifiedActivityRow[] })),
       ]);
       setOrders((current) => (append ? [...current, ...page] : page));
       if (!append) {
         ridesRef.current = rideRows;
         parcelsRef.current = parcelRows;
+        laundryRef.current = activityPage.items ?? [];
         setRides(rideRows);
         setParcels(parcelRows);
+        setLaundryItems(laundryRef.current);
       }
       setOffset(nextOffset + page.length);
       setHasMore(page.length === PAGE_SIZE);
@@ -98,6 +120,7 @@ export default function CustomerOrdersTab() {
       ...orders.map((item) => ({ kind: 'order' as const, item })),
       ...rides.map((item) => ({ kind: 'ride' as const, item })),
       ...parcels.map((item) => ({ kind: 'parcel' as const, item })),
+      ...laundryItems.map((item) => ({ kind: 'laundry' as const, item })),
     ];
     return entries
       .filter(({ item }) => {
@@ -111,7 +134,7 @@ export default function CustomerOrdersTab() {
       .slice()
       // oxlint-disable-next-line unicorn/no-array-sort
       .sort((a, b) => Date.parse(b.item.createdAt) - Date.parse(a.item.createdAt));
-  }, [filter, orders, rides, parcels]);
+  }, [filter, orders, rides, parcels, laundryItems]);
 
   const handleLoadMore = useCallback(() => {
     if (!hasMore || loadingMore || loading) return;
@@ -132,7 +155,11 @@ export default function CustomerOrdersTab() {
     <View className="flex-1 bg-background">
       <AppFlashList<HistoryItem>
         data={loading || error ? [] : history}
-        keyExtractor={(entry) => `${entry.kind}-${entry.item.id}`}
+        keyExtractor={(entry) =>
+          entry.kind === 'laundry'
+            ? `laundry-${entry.item.sourceId}`
+            : `${entry.kind}-${entry.item.id}`
+        }
         contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
         refreshing={refreshing}
         onRefresh={() => {
@@ -159,6 +186,19 @@ export default function CustomerOrdersTab() {
                 trip={entry.item}
                 onPress={() => router.push(`/rides/${entry.item.id}` as never)}
               />
+            );
+          }
+          if (entry.kind === 'laundry') {
+            return (
+              <Button
+                variant="secondary"
+                className="min-h-12 justify-start rounded-2xl"
+                onPress={() => router.push(`/laundry/bookings/${entry.item.sourceId}` as never)}
+              >
+                <Button.Label>
+                  {entry.item.title ?? 'Laundry'} · {entry.item.status}
+                </Button.Label>
+              </Button>
             );
           }
           return (

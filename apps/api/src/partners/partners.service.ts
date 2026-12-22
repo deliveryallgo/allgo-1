@@ -35,6 +35,7 @@ import {
   orderBundles,
   orders,
   orderStatusHistory,
+  partnerActiveJobs,
   partnerAvailability,
   partnerDocuments,
   partnerEarnings,
@@ -889,6 +890,16 @@ export class PartnersService {
 
     return db
       .transaction(async (tx) => {
+        const claimRes = await tx.execute(
+          sql`SELECT claim_partner(${partnerId}::uuid, 'delivery', ${jobId}::uuid) AS ok`,
+        );
+        const claimed = Boolean((claimRes.rows?.[0] as { ok?: boolean } | undefined)?.ok);
+        if (!claimed) {
+          throw new BadRequestException(
+            'You are currently busy on another ride or at max concurrent deliveries',
+          );
+        }
+
         const [job] = await tx
           .update(deliveryJobs)
           .set({
@@ -1353,6 +1364,15 @@ export class PartnersService {
           netAmount: job.payoutAmount,
           currency: job.currency,
         });
+
+        await tx
+          .delete(partnerActiveJobs)
+          .where(
+            and(
+              eq(partnerActiveJobs.jobType, 'delivery'),
+              eq(partnerActiveJobs.jobId, job.id),
+            ),
+          );
 
         return updated;
       })

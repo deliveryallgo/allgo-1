@@ -172,12 +172,36 @@ export class MediaController {
     }
 
     const key = `${folder}/${userId}/${filename}`;
-    const { buffer, contentType } = await this.storageService.readObject(key);
-
-    res.setHeader('Content-Type', contentType);
+    const hasStream = typeof this.storageService.readObjectStream === 'function';
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'");
     res.setHeader('Cache-Control', cacheControl);
+
+    if (hasStream) {
+      const { stream, contentType, contentLength } =
+        await this.storageService.readObjectStream(key);
+      res.setHeader('Content-Type', contentType);
+      if (contentLength !== undefined) {
+        res.setHeader('Content-Length', String(contentLength));
+      }
+      stream.on('error', () => {
+        if (!res.headersSent) {
+          res.status(404).end();
+        } else {
+          res.destroy();
+        }
+      });
+      res.on?.('close', () => {
+        if (!stream.destroyed) {
+          stream.destroy();
+        }
+      });
+      stream.pipe(res);
+      return;
+    }
+
+    const { buffer, contentType } = await this.storageService.readObject(key);
+    res.setHeader('Content-Type', contentType);
     res.send(buffer);
   }
 }

@@ -343,6 +343,17 @@ export default function CustomerRegisterScreen() {
       }
 
       await mobileCustomerApi.post('/customers/onboard', payload);
+      await Promise.all([
+        mobileCustomerApi
+          .patch('/compliance/customer/profile', { adultConfirmed: true })
+          .catch(() => null),
+        mobileCustomerApi
+          .post('/compliance/consents', {
+            purpose: 'terms_and_privacy',
+            noticeVersion: '2026-12',
+          })
+          .catch(() => null),
+      ]);
       const identity = await refreshIdentity();
       const nextRoute = resolveIdentityRoute(identity, 'customer');
 

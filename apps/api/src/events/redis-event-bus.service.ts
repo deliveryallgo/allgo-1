@@ -107,8 +107,10 @@ export class RedisEventBusService extends EventBusService implements OnModuleIni
   private subBuffer: Buffer = Buffer.alloc(0);
   private pubReconnectTimer: NodeJS.Timeout | null = null;
   private subReconnectTimer: NodeJS.Timeout | null = null;
+  private keepaliveTimer: NodeJS.Timeout | null = null;
   private pubAttempt = 0;
   private subAttempt = 0;
+  private initialized = false;
   private destroyed = false;
 
   constructor(
@@ -119,12 +121,24 @@ export class RedisEventBusService extends EventBusService implements OnModuleIni
   }
 
   onModuleInit(): void {
+    if (this.initialized || this.destroyed) return;
+    this.initialized = true;
     this.connectPublisher();
     this.connectSubscriber();
+    this.keepaliveTimer = setInterval(() => {
+      if (this.pubSocket && !this.pubSocket.destroyed && this.pubSocket.writable) {
+        this.pubSocket.write(encodeRespCommand(['PING']));
+      }
+      if (this.subSocket && !this.subSocket.destroyed && this.subSocket.writable) {
+        this.subSocket.write(encodeRespCommand(['PING']));
+      }
+    }, 30_000);
+    this.keepaliveTimer.unref?.();
   }
 
   onModuleDestroy(): void {
     this.destroyed = true;
+    if (this.keepaliveTimer) clearInterval(this.keepaliveTimer);
     if (this.pubReconnectTimer) clearTimeout(this.pubReconnectTimer);
     if (this.subReconnectTimer) clearTimeout(this.subReconnectTimer);
     this.pubSocket?.destroy();
@@ -162,9 +176,13 @@ export class RedisEventBusService extends EventBusService implements OnModuleIni
     const host = parsed.hostname || '127.0.0.1';
 
     if (parsed.protocol === 'rediss:') {
-      return tls.connect({ host, port, servername: host });
+      const socket = tls.connect({ host, port, servername: host });
+      socket.setKeepAlive(true, 15_000);
+      return socket;
     }
-    return net.createConnection({ host, port });
+    const socket = net.createConnection({ host, port });
+    socket.setKeepAlive(true, 15_000);
+    return socket;
   }
 
   private sendAuthAndSelect(socket: net.Socket | tls.TLSSocket): void {

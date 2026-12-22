@@ -13,8 +13,26 @@ permissions:
 jobs:
   main:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: allgo_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d allgo_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
     env:
       NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
+      DATABASE_URL: postgresql://postgres:postgres_ci_password@localhost:5432/allgo_test
+      BETTER_AUTH_SECRET: ci-better-auth-secret-at-least-32-characters-long
+      BETTER_AUTH_URL: http://localhost:3000/api/auth
+      KYC_ENCRYPTION_KEY: ci-kyc-encryption-key-at-least-32-characters-long
     steps:
       - uses: actions/checkout@v5
         with:
@@ -46,6 +64,9 @@ jobs:
           else
             pnpm exec nx format:check --base="remotes/origin/main"
           fi
+
+      - name: Run database migrations
+        run: pnpm db:migrate
 
       - name: Run unit & API tests
         run: pnpm exec vitest run

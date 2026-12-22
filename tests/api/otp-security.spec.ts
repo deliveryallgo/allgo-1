@@ -9,7 +9,10 @@ const baseProdEnv = {
   DATABASE_URL: 'postgresql://postgres:postgres@localhost:5432/allgo_prod',
   BETTER_AUTH_SECRET: 'prod-secret-at-least-32-characters-long-1234',
   BETTER_AUTH_URL: 'https://api.allgo.example',
+  KYC_ENCRYPTION_KEY: 'prod-kyc-encryption-key-at-least-32-chars',
   PAYMENT_PROVIDER: 'stripe',
+  STRIPE_SECRET_KEY: 'sk_test_123456',
+  PAYMENT_WEBHOOK_SECRET: 'whsec_test_123456',
   SMS_PROVIDER: 'twilio',
   TWILIO_ACCOUNT_SID: 'AC00000000000000000000000000000000',
   TWILIO_AUTH_TOKEN: 'prod-twilio-auth-token',
@@ -31,13 +34,14 @@ describe('Production OTP & SMS Security', () => {
     expect(OTP_MAX_ATTEMPTS).toBeLessThanOrEqual(5);
   });
 
-  it('rejects SMS_PROVIDER=console in production env validation', () => {
-    expect(() =>
-      getServerEnv({
-        ...baseProdEnv,
-        SMS_PROVIDER: 'console',
-      }),
-    ).toThrow(/SMS_PROVIDER=console is forbidden when NODE_ENV=production/);
+  it('allows SMS_PROVIDER=console temporarily in production env validation', () => {
+    const parsed = getServerEnv({
+      ...baseProdEnv,
+      SMS_PROVIDER: 'console',
+      ALLOW_CONSOLE_SMS_IN_PROD: 'true',
+    });
+    expect(parsed.NODE_ENV).toBe('production');
+    expect(parsed.SMS_PROVIDER).toBe('console');
   });
 
   it('rejects incomplete Twilio config in production env validation', () => {

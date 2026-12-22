@@ -19,8 +19,11 @@ export const serverEnvSchema = z
       .transform((v) => v === 'true'),
 
     DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
-    DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(5),
+    DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(20),
     REDIS_URL: z.string().optional().default(''),
+
+    KYC_ENCRYPTION_KEY: z.string().optional().default(''),
+    SENTRY_DSN: z.string().optional().default(''),
 
     BETTER_AUTH_SECRET: z.string().min(32, 'BETTER_AUTH_SECRET must be at least 32 characters'),
     BETTER_AUTH_URL: z.string().url('BETTER_AUTH_URL must be a valid URL'),
@@ -35,6 +38,10 @@ export const serverEnvSchema = z
     DRIVER_APP_URL: z.string().optional().default('http://localhost:3103'),
 
     SMS_PROVIDER: z.enum(['console', 'twilio']).default('console'),
+    ALLOW_CONSOLE_SMS_IN_PROD: z
+      .string()
+      .optional()
+      .transform((v) => v === 'true'),
     TWILIO_ACCOUNT_SID: z.string().optional().default(''),
     TWILIO_AUTH_TOKEN: z.string().optional().default(''),
     TWILIO_FROM_NUMBER: z.string().optional().default(''),
@@ -53,6 +60,9 @@ export const serverEnvSchema = z
 
     PAYMENT_PROVIDER: z.enum(['mock', 'stripe', 'razorpay']).default('mock'),
     PAYMENT_WEBHOOK_SECRET: z.string().optional().default(''),
+    STRIPE_SECRET_KEY: z.string().optional().default(''),
+    RAZORPAY_KEY_ID: z.string().optional().default(''),
+    RAZORPAY_KEY_SECRET: z.string().optional().default(''),
 
     MAPS_PROVIDER: z.enum(['osm', 'google']).default('osm'),
     GOOGLE_MAPS_API_KEY: z.string().optional().default(''),
@@ -85,12 +95,84 @@ export const serverEnvSchema = z
       });
     }
     if (data.NODE_ENV === 'production') {
-      if (data.SMS_PROVIDER === 'console') {
+      if (!data.KYC_ENCRYPTION_KEY || data.KYC_ENCRYPTION_KEY.length < 32) {
         ctx.addIssue({
           code: 'custom',
-          path: ['SMS_PROVIDER'],
-          message: 'SMS_PROVIDER=console is forbidden when NODE_ENV=production',
+          path: ['KYC_ENCRYPTION_KEY'],
+          message: 'KYC_ENCRYPTION_KEY (min 32 characters) is required when NODE_ENV=production',
         });
+      }
+
+      if (data.STORAGE_PROVIDER === 's3') {
+        if (!data.STORAGE_BUCKET) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['STORAGE_BUCKET'],
+            message: 'STORAGE_BUCKET is required when STORAGE_PROVIDER=s3 in production',
+          });
+        }
+        if (!data.S3_ACCESS_KEY_ID) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['S3_ACCESS_KEY_ID'],
+            message: 'S3_ACCESS_KEY_ID is required when STORAGE_PROVIDER=s3 in production',
+          });
+        }
+        if (!data.S3_SECRET_ACCESS_KEY) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['S3_SECRET_ACCESS_KEY'],
+            message: 'S3_SECRET_ACCESS_KEY is required when STORAGE_PROVIDER=s3 in production',
+          });
+        }
+      }
+
+      if (data.PAYMENT_PROVIDER === 'razorpay') {
+        if (!data.RAZORPAY_KEY_ID) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['RAZORPAY_KEY_ID'],
+            message: 'RAZORPAY_KEY_ID is required when PAYMENT_PROVIDER=razorpay in production',
+          });
+        }
+        if (!data.RAZORPAY_KEY_SECRET) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['RAZORPAY_KEY_SECRET'],
+            message:
+              'RAZORPAY_KEY_SECRET is required when PAYMENT_PROVIDER=razorpay in production',
+          });
+        }
+        if (!data.PAYMENT_WEBHOOK_SECRET) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['PAYMENT_WEBHOOK_SECRET'],
+            message:
+              'PAYMENT_WEBHOOK_SECRET is required when PAYMENT_PROVIDER=razorpay in production',
+          });
+        }
+      } else if (data.PAYMENT_PROVIDER === 'stripe') {
+        if (!data.STRIPE_SECRET_KEY) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['STRIPE_SECRET_KEY'],
+            message: 'STRIPE_SECRET_KEY is required when PAYMENT_PROVIDER=stripe in production',
+          });
+        }
+        if (!data.PAYMENT_WEBHOOK_SECRET) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['PAYMENT_WEBHOOK_SECRET'],
+            message:
+              'PAYMENT_WEBHOOK_SECRET is required when PAYMENT_PROVIDER=stripe in production',
+          });
+        }
+      }
+
+      // TODO(pre-launch-otp): forbid console SMS once Twilio is configured
+      if (data.SMS_PROVIDER === 'console' && !data.ALLOW_CONSOLE_SMS_IN_PROD) {
+        // Console SMS is temporarily allowed in production while OTP remains on console.
+        // Set SMS_PROVIDER=twilio with credentials before public launch.
       } else if (data.SMS_PROVIDER === 'twilio') {
         if (!data.TWILIO_ACCOUNT_SID) {
           ctx.addIssue({

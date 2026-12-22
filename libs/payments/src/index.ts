@@ -131,6 +131,7 @@ export interface NormalizedWebhookPayload {
   status: 'pending' | 'authorized' | 'captured' | 'failed' | 'refunded';
   orderId?: string;
   rideTripId?: string;
+  laundryBookingId?: string;
   currency?: string;
   amount?: number;
   rawPayload?: Record<string, unknown>;
@@ -153,6 +154,8 @@ export function normalizeProviderWebhookPayload(
       status: body['status'] as NormalizedWebhookPayload['status'],
       orderId: typeof body['orderId'] === 'string' ? body['orderId'] : undefined,
       rideTripId: typeof body['rideTripId'] === 'string' ? body['rideTripId'] : undefined,
+      laundryBookingId:
+        typeof body['laundryBookingId'] === 'string' ? body['laundryBookingId'] : undefined,
       currency: typeof body['currency'] === 'string' ? body['currency'].toUpperCase() : undefined,
       amount: typeof body['amount'] === 'number' ? body['amount'] : undefined,
       rawPayload:
@@ -186,6 +189,10 @@ export function normalizeProviderWebhookPayload(
     const rawRideTripId =
       typeof notes?.['rideTripId'] === 'string' ? notes['rideTripId'] : undefined;
     const rideTripId = rawRideTripId && UUID_REGEX.test(rawRideTripId) ? rawRideTripId : undefined;
+    const rawLaundryBookingId =
+      typeof notes?.['laundryBookingId'] === 'string' ? notes['laundryBookingId'] : undefined;
+    const laundryBookingId =
+      rawLaundryBookingId && UUID_REGEX.test(rawLaundryBookingId) ? rawLaundryBookingId : undefined;
     const amountPaise = typeof entity['amount'] === 'number' ? entity['amount'] : undefined;
     const amount = amountPaise !== undefined ? roundMoney(amountPaise / 100) : undefined;
     const currency =
@@ -203,6 +210,7 @@ export function normalizeProviderWebhookPayload(
       status,
       orderId,
       rideTripId,
+      laundryBookingId,
       currency,
       amount,
       rawPayload: body,
@@ -221,6 +229,10 @@ export function normalizeProviderWebhookPayload(
     const rawRideTripId =
       typeof metadata?.['rideTripId'] === 'string' ? metadata['rideTripId'] : undefined;
     const rideTripId = rawRideTripId && UUID_REGEX.test(rawRideTripId) ? rawRideTripId : undefined;
+    const rawLaundryBookingId =
+      typeof metadata?.['laundryBookingId'] === 'string' ? metadata['laundryBookingId'] : undefined;
+    const laundryBookingId =
+      rawLaundryBookingId && UUID_REGEX.test(rawLaundryBookingId) ? rawLaundryBookingId : undefined;
     const rawAmount =
       typeof dataObj['amount_refunded'] === 'number' && event === 'charge.refunded'
         ? dataObj['amount_refunded']
@@ -246,6 +258,7 @@ export function normalizeProviderWebhookPayload(
       status,
       orderId,
       rideTripId,
+      laundryBookingId,
       currency,
       amount,
       rawPayload: body,

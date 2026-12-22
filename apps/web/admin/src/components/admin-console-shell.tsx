@@ -25,6 +25,7 @@ const ADMIN_NAV_GROUPS: AdminSidebarNavGroup[] = [
       { href: '/users', label: 'Users', icon: 'users' },
       { href: '/merchants', label: 'Merchants & Chefs', icon: 'merchants' },
       { href: '/partners', label: 'Mobility Partners', icon: 'partners' },
+      { href: '/kyc', label: 'KYC Review', icon: 'shield' },
       { href: '/orders', label: 'Orders & Rides', icon: 'orders' },
       { href: '/laundry', label: 'Laundry', icon: 'orders' },
       { href: '/payouts', label: 'Partner Payouts', icon: 'verified' },
@@ -63,6 +64,11 @@ const ROUTE_META: Array<{ match: (path: string) => boolean; title: string; descr
       match: (path) => path.startsWith('/partners'),
       title: 'Mobility Partners',
       description: 'Verify fleet drivers, capabilities, vehicles, and active partner status.',
+    },
+    {
+      match: (path) => path.startsWith('/kyc'),
+      title: 'KYC Review Queue',
+      description: 'Audited review of encrypted PAN/DL/RC documents and result-only Aadhaar checks.',
     },
     {
       match: (path) => path.startsWith('/orders'),

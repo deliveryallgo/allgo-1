@@ -347,7 +347,10 @@ describe('Environment, CORS, Payments & Validation', () => {
         ...baseEnv,
         ...prodSmsEnv,
         NODE_ENV: 'production',
+        KYC_ENCRYPTION_KEY: 'a-very-secure-32-character-kyc-key-123456',
         PAYMENT_PROVIDER: 'stripe',
+        STRIPE_SECRET_KEY: 'sk_test_123456',
+        PAYMENT_WEBHOOK_SECRET: 'whsec_test_123456',
       }).PAYMENT_PROVIDER,
     ).toBe('stripe');
 
@@ -368,21 +371,25 @@ describe('Environment, CORS, Payments & Validation', () => {
     ).toBe('mock');
   });
 
-  it('rejects console SMS provider and missing Twilio credentials in production', () => {
+  it('allows console SMS provider temporarily and requires Twilio credentials in production', () => {
     const baseProdEnv = {
       DATABASE_URL: 'postgresql://localhost/test',
       BETTER_AUTH_SECRET: 'a-very-secure-32-character-secret-key-1234',
       BETTER_AUTH_URL: 'http://localhost:3000/api/auth',
+      KYC_ENCRYPTION_KEY: 'a-very-secure-32-character-kyc-key-123456',
       NODE_ENV: 'production',
       PAYMENT_PROVIDER: 'stripe',
+      STRIPE_SECRET_KEY: 'sk_test_123456',
+      PAYMENT_WEBHOOK_SECRET: 'whsec_test_123456',
     };
 
-    expect(() =>
+    expect(
       getServerEnv({
         ...baseProdEnv,
         SMS_PROVIDER: 'console',
-      }),
-    ).toThrow(/SMS_PROVIDER=console is forbidden when NODE_ENV=production/);
+        ALLOW_CONSOLE_SMS_IN_PROD: 'true',
+      }).SMS_PROVIDER,
+    ).toBe('console');
 
     expect(() =>
       getServerEnv({

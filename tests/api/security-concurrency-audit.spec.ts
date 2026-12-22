@@ -110,6 +110,7 @@ describe('Security & Concurrency Audit (#21-#25)', () => {
 
   it('#25 delivery assignment concurrency: second driver fails when job is already claimed', async () => {
     const txMock = {
+      execute: vi.fn().mockResolvedValue({ rows: [{ ok: true }] }),
       update: vi.fn().mockReturnValue({
         set: vi.fn().mockReturnValue({
           where: vi.fn().mockReturnValue({

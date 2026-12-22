@@ -162,6 +162,9 @@ describe('Delivery OTP & Proof of Delivery', () => {
       }
       const tx = {
         execute: vi.fn().mockResolvedValue(undefined),
+        delete: vi.fn().mockReturnValue({
+          where: vi.fn().mockResolvedValue(undefined),
+        }),
         update: () => ({
           set: (vals: Record<string, unknown>) => ({
             where: () => ({

@@ -12,11 +12,13 @@ import { ApiBearerAuth, ApiBody, ApiConsumes, ApiCookieAuth, ApiTags } from '@ne
 import type { AuthenticatedIdentity } from '@org/types';
 import type { Request as ExpressRequest } from 'express';
 import { AuthGuard, CurrentIdentity } from '../common/auth.guard.js';
+import { Throttle } from '../common/rate-limit.guard.js';
 import { MAX_AVATAR_BYTES, UploadsService, type UploadedAvatarImage } from './uploads.service.js';
 
 @ApiTags('Uploads')
 @Controller('uploads')
 @UseGuards(AuthGuard)
+@Throttle({ limit: 30, ttlMs: 60_000 })
 @ApiBearerAuth()
 @ApiCookieAuth('allgo.session_token')
 export class UploadsController {

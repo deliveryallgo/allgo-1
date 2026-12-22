@@ -23,7 +23,7 @@ FROM node:24-alpine AS runner
 ARG APP_NAME=customer
 WORKDIR /app
 ENV NODE_ENV=production
-ENV NODE_OPTIONS="--max-old-space-size=256"
+ENV NODE_OPTIONS="--max-old-space-size=512"
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV HOSTNAME="0.0.0.0"
 ENV PORT=3000
@@ -34,4 +34,6 @@ COPY --from=builder --chown=allgo:allgo /app/apps/web/${APP_NAME}/.next/standalo
 
 USER allgo
 EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:3000/ || exit 1
 CMD ["sh", "-c", "node apps/web/${APP_NAME}/server.js"]

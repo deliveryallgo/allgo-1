@@ -14,9 +14,7 @@ import { RedisEventBusService } from './redis-event-bus.service.js';
       useFactory: () => {
         const redisUrl = process.env['REDIS_URL'];
         if (redisUrl) {
-          const service = new RedisEventBusService(redisUrl);
-          service.onModuleInit();
-          return service;
+          return new RedisEventBusService(redisUrl);
         }
         return new InMemoryEventBusService();
       },

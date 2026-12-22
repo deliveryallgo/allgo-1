@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   Body,
@@ -9,9 +10,12 @@ import {
   Post,
   Query,
   Req,
+  Res,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import type { Response as ExpressResponse } from 'express';
 import { SkipThrottle } from '../common/rate-limit.guard.js';
+import { SkipResponseEnvelope } from '../common/response.interceptor.js';
 import { normalizeProviderWebhookPayload } from '@org/payments';
 import { paymentWebhookSchema } from '@org/validation';
 import { z } from 'zod';
@@ -19,6 +23,7 @@ import { PaymentWebhookService } from './payments/payment-webhook.service.js';
 
 const extendedPaymentWebhookSchema = paymentWebhookSchema.extend({
   rideTripId: z.string().uuid().optional(),
+  laundryBookingId: z.string().uuid().optional(),
   currency: z.string().trim().min(3).max(10).optional(),
 });
 
@@ -62,10 +67,14 @@ export class PaymentsController {
   constructor(private readonly service: PaymentWebhookService) {}
 
   @Get('checkout/razorpay')
+  @SkipResponseEnvelope()
   @Header('Content-Type', 'text/html; charset=utf-8')
   @Header('Cache-Control', 'no-store')
   @Header('X-Frame-Options', 'DENY')
-  renderRazorpayCheckout(@Query() rawQuery: Record<string, unknown>): string {
+  renderRazorpayCheckout(
+    @Query() rawQuery: Record<string, unknown>,
+    @Res({ passthrough: true }) res: ExpressResponse,
+  ): string {
     const parsed = razorpayCheckoutQuerySchema.safeParse(rawQuery ?? {});
     if (!parsed.success) {
       throw new BadRequestException({
@@ -73,6 +82,11 @@ export class PaymentsController {
         issues: parsed.error.issues,
       });
     }
+    const nonce = randomBytes(16).toString('base64');
+    res.setHeader(
+      'Content-Security-Policy',
+      `default-src 'self'; script-src 'nonce-${nonce}' https://checkout.razorpay.com; frame-src https://api.razorpay.com https://checkout.razorpay.com; connect-src https://api.razorpay.com https://lumberjack.razorpay.com; img-src 'self' https://*.razorpay.com data:; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'`,
+    );
     const { orderId, keyId, amountPaise, currency, title } = parsed.data;
     const safeTitle = escapeHtml(title);
     const configJson = serializeForScript({
@@ -107,7 +121,7 @@ export class PaymentsController {
     <p id="status">Opening secure Razorpay checkout...</p>
     <button id="pay-btn" type="button">Open Razorpay Checkout</button>
   </div>
-  <script>
+  <script nonce="${nonce}">
     (function () {
       var opts = ${configJson};
       var statusEl = document.getElementById('status');
@@ -141,10 +155,14 @@ export class PaymentsController {
   }
 
   @Get('checkout/stripe')
+  @SkipResponseEnvelope()
   @Header('Content-Type', 'text/html; charset=utf-8')
   @Header('Cache-Control', 'no-store')
   @Header('X-Frame-Options', 'DENY')
-  renderStripeCheckout(@Query() rawQuery: Record<string, unknown>): string {
+  renderStripeCheckout(
+    @Query() rawQuery: Record<string, unknown>,
+    @Res({ passthrough: true }) res: ExpressResponse,
+  ): string {
     const parsed = stripeCheckoutQuerySchema.safeParse(rawQuery ?? {});
     if (!parsed.success) {
       throw new BadRequestException({
@@ -152,6 +170,11 @@ export class PaymentsController {
         issues: parsed.error.issues,
       });
     }
+    const nonce = randomBytes(16).toString('base64');
+    res.setHeader(
+      'Content-Security-Policy',
+      `default-src 'self'; script-src 'nonce-${nonce}' https://js.stripe.com; frame-src https://js.stripe.com https://hooks.stripe.com; connect-src https://api.stripe.com https://js.stripe.com; img-src 'self' https://*.stripe.com data:; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'`,
+    );
     const { clientSecret, publishableKey, title } = parsed.data;
     const safeTitle = escapeHtml(title);
     const configJson = serializeForScript({ clientSecret, publishableKey });
@@ -185,7 +208,7 @@ export class PaymentsController {
       <p id="status"></p>
     </form>
   </div>
-  <script>
+  <script nonce="${nonce}">
     (function () {
       var cfg = ${configJson};
       var statusEl = document.getElementById('status');

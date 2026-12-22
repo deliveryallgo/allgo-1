@@ -7,13 +7,17 @@ describe('Hosted Mobile Payment Checkout Bridge & URL Builder', () => {
   it('renders escaped Razorpay checkout HTML and rejects invalid parameters', () => {
     const controller = new PaymentsController({ handleWebhook: vi.fn() } as never);
 
-    const html = controller.renderRazorpayCheckout({
-      orderId: 'order_Test12345',
-      keyId: 'rzp_test_1234567890',
-      amountPaise: '28500',
-      currency: 'INR',
-      title: 'AllGo <Order>',
-    });
+    const res = { setHeader: vi.fn() } as never;
+    const html = controller.renderRazorpayCheckout(
+      {
+        orderId: 'order_Test12345',
+        keyId: 'rzp_test_1234567890',
+        amountPaise: '28500',
+        currency: 'INR',
+        title: 'AllGo <Order>',
+      },
+      res,
+    );
 
     expect(html).toContain('https://checkout.razorpay.com/v1/checkout.js');
     expect(html).toContain('AllGo &lt;Order&gt;');
@@ -21,38 +25,51 @@ describe('Hosted Mobile Payment Checkout Bridge & URL Builder', () => {
     expect(html).not.toContain('<Order>');
 
     expect(() =>
-      controller.renderRazorpayCheckout({
-        orderId: '<script>alert(1)</script>',
-        keyId: 'rzp_test_1234567890',
-      }),
+      controller.renderRazorpayCheckout(
+        {
+          orderId: '<script>alert(1)</script>',
+          keyId: 'rzp_test_1234567890',
+        },
+        res,
+      ),
     ).toThrow(BadRequestException);
 
     expect(() =>
-      controller.renderRazorpayCheckout({
-        orderId: 'order_Test12345',
-        keyId: 'bad_key',
-      }),
+      controller.renderRazorpayCheckout(
+        {
+          orderId: 'order_Test12345',
+          keyId: 'bad_key',
+        },
+        res,
+      ),
     ).toThrow(BadRequestException);
   });
 
   it('renders Stripe Elements checkout HTML and rejects malformed client secrets', () => {
     const controller = new PaymentsController({ handleWebhook: vi.fn() } as never);
 
-    const html = controller.renderStripeCheckout({
-      clientSecret: 'pi_12345_secret_67890',
-      publishableKey: 'pk_test_1234567890abcdef',
-      title: 'Ride Fare',
-    });
+    const res = { setHeader: vi.fn() } as never;
+    const html = controller.renderStripeCheckout(
+      {
+        clientSecret: 'pi_12345_secret_67890',
+        publishableKey: 'pk_test_1234567890abcdef',
+        title: 'Ride Fare',
+      },
+      res,
+    );
 
     expect(html).toContain('https://js.stripe.com/v3/');
     expect(html).toContain('pi_12345_secret_67890');
     expect(html).toContain('pk_test_1234567890abcdef');
 
     expect(() =>
-      controller.renderStripeCheckout({
-        clientSecret: 'not_a_valid_secret',
-        publishableKey: 'pk_test_1234567890abcdef',
-      }),
+      controller.renderStripeCheckout(
+        {
+          clientSecret: 'not_a_valid_secret',
+          publishableKey: 'pk_test_1234567890abcdef',
+        },
+        res,
+      ),
     ).toThrow(BadRequestException);
   });
 

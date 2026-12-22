@@ -9,11 +9,14 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import helmet from 'helmet';
 import { AppModule } from './app/app.module.js';
 import { GlobalExceptionFilter } from './common/http-exception.filter.js';
+import { requestCorrelationMiddleware } from './common/request-context.middleware.js';
 import { ResponseEnvelopeInterceptor } from './common/response.interceptor.js';
+import { initSentryIfConfigured } from './common/sentry.js';
 
 async function bootstrap() {
   const env = getServerEnv();
   const corsConfig = buildCorsConfig(env);
+  await initSentryIfConfigured(env.SENTRY_DSN);
 
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     bodyParser: false,
@@ -21,6 +24,7 @@ async function bootstrap() {
 
   app.set('trust proxy', 1);
 
+  app.use(requestCorrelationMiddleware);
   app.use(helmet());
 
   app.enableCors({
