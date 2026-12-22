@@ -21,6 +21,11 @@ const merchantPlanSubscribeSchema = z.object({
   billingCycle: z.enum(['monthly', 'annual']).default('monthly'),
 });
 
+const customerPassSubscribeSchema = z.object({
+  planTier: z.enum(['allgo_plus', 'allgo_ultra']),
+  billingCycle: z.enum(['monthly', 'annual']).default('monthly'),
+});
+
 export type MerchantPlanSubscribePayload = z.infer<typeof merchantPlanSubscribeSchema>;
 
 @ApiTags('Subscriptions')
@@ -64,6 +69,28 @@ export class SubscriptionsController {
     return this.service.unfollowBusiness(identity, subscriptionId);
   }
 
+  @Get('stores/:storeId/stats')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async getStoreChannelStats(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('storeId', ParseUUIDPipe) storeId: string,
+  ) {
+    return this.service.getStoreChannelStats(identity, storeId);
+  }
+
+  @Get('stores/:storeId/subscribers')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async listStoreSubscribers(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('storeId', ParseUUIDPipe) storeId: string,
+  ) {
+    return this.service.listStoreSubscribers(identity, storeId);
+  }
+
   @Post('merchant/:merchantId/subscribe')
   @UseGuards(AuthGuard)
   @ApiBearerAuth()
@@ -75,5 +102,38 @@ export class SubscriptionsController {
     body: z.infer<typeof merchantPlanSubscribeSchema>,
   ) {
     return this.service.subscribeMerchantPlan(identity, merchantId, body);
+  }
+
+  @Get('pass/plans')
+  listCustomerPassPlans() {
+    return this.service.listCustomerPassPlans();
+  }
+
+  @Get('pass/mine')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async getMyCustomerPass(@CurrentIdentity() identity: AuthenticatedIdentity) {
+    return this.service.getMyCustomerPass(identity);
+  }
+
+  @Post('pass/subscribe')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async subscribeCustomerPass(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Body(new ZodValidationPipe(customerPassSubscribeSchema))
+    body: z.infer<typeof customerPassSubscribeSchema>,
+  ) {
+    return this.service.subscribeCustomerPass(identity, body);
+  }
+
+  @Delete('pass/cancel')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async cancelCustomerPass(@CurrentIdentity() identity: AuthenticatedIdentity) {
+    return this.service.cancelCustomerPass(identity);
   }
 }

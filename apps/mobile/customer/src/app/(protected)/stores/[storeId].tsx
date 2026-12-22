@@ -235,6 +235,10 @@ export default function StoreDetailScreen() {
   const [itemNotes, setItemNotes] = useState('');
   const [isFavoriteStore, setIsFavoriteStore] = useState(false);
   const [favoriteBusy, setFavoriteBusy] = useState(false);
+  const [subscriberCount, setSubscriberCount] = useState(0);
+  const [isFollowingStore, setIsFollowingStore] = useState(false);
+  const [storeSubscriptionId, setStoreSubscriptionId] = useState<string | null>(null);
+  const [followBusy, setFollowBusy] = useState(false);
   const [notifiedItemIds, setNotifiedItemIds] = useState<Record<string, boolean>>({});
   const [notifyingItemId, setNotifyingItemId] = useState<string | null>(null);
   const [substitutionPreference, setSubstitutionPreference] = useState<
@@ -254,20 +258,77 @@ export default function StoreDetailScreen() {
     scrollViewRef.current?.scrollTo({ y: targetY, animated: true });
   };
 
+  const toggleFollowStore = useCallback(async () => {
+    if (!storeId || followBusy) return;
+    if (!identity?.customerProfile) {
+      showToast('Sign in to follow this channel.', 'error');
+      return;
+    }
+    setFollowBusy(true);
+    try {
+      if (isFollowingStore && storeSubscriptionId) {
+        await mobileCustomerApi.request(`/subscriptions/customer/follow/${storeSubscriptionId}`, {
+          method: 'DELETE',
+        });
+        setIsFollowingStore(false);
+        setStoreSubscriptionId(null);
+        setSubscriberCount((prev) => Math.max(0, prev - 1));
+        showToast(`Unfollowed ${data?.store.name ?? 'store'}`);
+      } else {
+        const created = await mobileCustomerApi.request<{ id: string }>(
+          '/subscriptions/customer/follow',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              targetType: 'store',
+              targetId: storeId,
+              notifyNewProducts: true,
+              notifyOffers: true,
+              notifyAnnouncements: true,
+            }),
+          },
+        );
+        setIsFollowingStore(true);
+        setStoreSubscriptionId(created.id);
+        setSubscriberCount((prev) => prev + 1);
+        showToast(
+          `Following ${data?.store.name ?? 'store'} — you'll get updates on new items & offers`,
+          'success',
+        );
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to update follow status', 'error');
+    } finally {
+      setFollowBusy(false);
+    }
+  }, [data?.store.name, followBusy, identity?.customerProfile, isFollowingStore, showToast, storeId, storeSubscriptionId]);
+
   const loadMenu = useCallback(async () => {
     if (!storeId) return;
     setError(null);
     try {
-      const [menu, favorites] = await Promise.all([
+      const [menu, favorites, channelStats] = await Promise.all([
         mobileCustomerApi.request<CustomerMenu>(`/catalog/stores/${storeId}/customer-menu`),
         identity?.customerProfile
           ? mobileCustomerApi.request<CustomerFavoriteRow[]>('/customers/favorites').catch(() => [])
           : Promise.resolve<CustomerFavoriteRow[]>([]),
+        mobileCustomerApi
+          .request<{
+            subscriberCount: number;
+            isFollowing: boolean;
+            subscriptionId: string | null;
+          }>(`/subscriptions/stores/${storeId}/stats`)
+          .catch(() => null),
         loadStoreCart(storeId).catch(() => null),
       ]);
       setData(menu);
       const isSaved = favorites.some((fav) => fav.storeId === storeId && !fav.catalogItemId);
       setIsFavoriteStore(isSaved);
+      if (channelStats) {
+        setSubscriberCount(channelStats.subscriberCount);
+        setIsFollowingStore(channelStats.isFollowing);
+        setStoreSubscriptionId(channelStats.subscriptionId);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load store menu');
     } finally {
@@ -1309,6 +1370,35 @@ export default function StoreDetailScreen() {
                 {data.store.cuisines.join(' · ')}
               </Text>
             ) : null}
+
+            <View className="mt-2 flex-row items-center justify-between gap-3 border-t border-border/60 pt-3">
+              <View className="flex-1">
+                <Text className="text-xs font-bold text-foreground">
+                  {subscriberCount === 1
+                    ? '1 Subscriber'
+                    : `${subscriberCount} Subscribers`}
+                </Text>
+                <Text className="text-[11px] text-muted" numberOfLines={1}>
+                  {isFollowingStore
+                    ? 'Following for new items & offers'
+                    : 'Follow channel for new items & offers'}
+                </Text>
+              </View>
+              <Button
+                size="sm"
+                variant={isFollowingStore ? 'secondary' : 'primary'}
+                isDisabled={followBusy}
+                onPress={() => void toggleFollowStore()}
+              >
+                <Button.Label>
+                  {followBusy
+                    ? 'Updating…'
+                    : isFollowingStore
+                      ? 'Following ✓'
+                      : 'Follow'}
+                </Button.Label>
+              </Button>
+            </View>
           </View>
 
           {data?.store && !isStoreOpen ? (

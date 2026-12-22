@@ -41,8 +41,6 @@ interface SessionContextValue {
   identityJwt: string | null;
   refreshIdentityJwt: () => Promise<string | null>;
   isLoading: boolean;
-  sessionExpired: boolean;
-  clearSessionExpired: () => void;
   bootError: string | null;
   crashRecoveryRoute: string | null;
   clearCrashRecoveryRoute: () => void;
@@ -106,7 +104,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [identity, setIdentity] = useState<AuthenticatedIdentity | null>(null);
   const [identityJwt, setIdentityJwt] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [sessionExpired, setSessionExpired] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
   const [crashRecoveryRoute, setCrashRecoveryRoute] = useState<string | null>(null);
 
@@ -146,10 +143,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setCrashRecoveryRoute(null);
   }, []);
 
-  const clearSessionExpired = useCallback(() => {
-    setSessionExpired(false);
-  }, []);
-
   const bootstrap = useCallback(async (): Promise<BootRouteResult> => {
     setIsLoading(true);
     setBootError(null);
@@ -174,7 +167,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setIdentity(result.identity);
         if (!result.identity) setIdentityJwt(null);
         if (result.identity) {
-          setSessionExpired(false);
           void refreshIdentityJwt();
         }
         setCrashRecoveryRoute(result.crashRecoveryRoute);
@@ -201,7 +193,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return subscribeCustomerUnauthorized(() => {
       setIdentity(null);
       setIdentityJwt(null);
-      setSessionExpired(true);
       resetAllCustomerStores();
     });
   }, []);
@@ -210,7 +201,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       const me = await mobileCustomerApi.getMe();
       setIdentity(me);
-      setSessionExpired(false);
       setBootError(null);
       return me;
     } catch (err) {
@@ -231,7 +221,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     });
     setIdentity(null);
     setIdentityJwt(null);
-    setSessionExpired(false);
     resetAllCustomerStores();
   }, [identity?.userId]);
 
@@ -244,8 +233,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         identityJwt,
         refreshIdentityJwt,
         isLoading,
-        sessionExpired,
-        clearSessionExpired,
         bootError,
         crashRecoveryRoute,
         clearCrashRecoveryRoute,

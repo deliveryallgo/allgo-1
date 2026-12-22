@@ -33,7 +33,7 @@ import {
   AppLoader,
   AppRefreshControl,
 } from '@org/ui-mobile';
-import { mobileDriverApi, mobileDriverAuthClient } from '../../../lib/auth';
+import { mobileDriverApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
 
 type KycDocumentType = 'driving_license' | 'national_id' | 'police_clearance';
@@ -241,32 +241,21 @@ export default function DriverKycVerificationScreen() {
       return null;
     }
 
-    const apiBase =
-      process.env['EXPO_PUBLIC_API_URL'] || (__DEV__ ? 'http://localhost:3000' : '');
+    const rawMime = asset.mimeType?.toLowerCase();
+    const normalizedMime =
+      rawMime === 'image/jpg' ? 'image/jpeg' : (rawMime || 'image/jpeg');
     const formData = new FormData();
     formData.append('file', {
       uri: asset.uri,
-      name: asset.fileName ?? `${prefix}-${Date.now()}.jpg`,
-      type: asset.mimeType ?? 'image/jpeg',
+      name: asset.fileName || `${prefix}-${Date.now()}.jpg`,
+      type: normalizedMime,
     } as unknown as Blob);
 
-    const cookie = await mobileDriverAuthClient.getCookie();
-    const deviceId = await mobileDriverAuthClient.getDeviceId();
-    const headers: Record<string, string> = {};
-    if (cookie) headers['Cookie'] = cookie;
-    if (deviceId) headers['x-device-id'] = deviceId;
-
-    const response = await fetch(`${apiBase}${endpoint}`, {
+    const data = await mobileDriverApi.request<{ url?: string }>(endpoint, {
       method: 'POST',
-      headers,
       body: formData,
     });
-
-    if (!response.ok) {
-      throw new Error(`Upload failed (${response.status})`);
-    }
-    const data = (await response.json()) as { url?: string };
-    if (!data.url) {
+    if (!data?.url) {
       throw new Error('Upload response did not return a URL');
     }
     return data.url;
@@ -319,9 +308,11 @@ export default function DriverKycVerificationScreen() {
         tone: 'success',
       });
     } catch (err) {
+      console.error('[DriverKycUpload]', err);
       showToast({
         title: 'Document submission failed',
-        description: err instanceof Error ? err.message : 'Unable to upload KYC document',
+        description:
+          err instanceof Error && err.message ? err.message : 'Unable to upload KYC document',
         tone: 'danger',
       });
     } finally {
@@ -633,9 +624,11 @@ export default function DriverKycVerificationScreen() {
                     const url = await uploadImageFile('/uploads/avatar', 'avatar', false);
                     if (url) setAvatarUrl(url);
                   } catch (err) {
+                    console.error('[DriverKycUpload]', err);
                     showToast({
                       title: 'Avatar upload failed',
-                      description: err instanceof Error ? err.message : 'Unable to upload',
+                      description:
+                        err instanceof Error && err.message ? err.message : 'Unable to upload',
                       tone: 'danger',
                     });
                   } finally {
@@ -661,9 +654,11 @@ export default function DriverKycVerificationScreen() {
                     const url = await uploadImageFile('/uploads/avatar', 'vehicle', false);
                     if (url) setVehicleImageUrl(url);
                   } catch (err) {
+                    console.error('[DriverKycUpload]', err);
                     showToast({
                       title: 'Vehicle photo failed',
-                      description: err instanceof Error ? err.message : 'Unable to upload',
+                      description:
+                        err instanceof Error && err.message ? err.message : 'Unable to upload',
                       tone: 'danger',
                     });
                   } finally {

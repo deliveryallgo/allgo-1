@@ -199,3 +199,28 @@ export const merchantSubscriptionPayments = pgTable(
   },
   (t) => [index('merchant_sub_payments_invoice_idx').on(t.invoiceId)],
 );
+
+// Customer Paid AllGo Pass Membership (No Ads, Early Features, Multi-Vertical Combos, Stop-Wise Ride)
+export const customerPassSubscriptions = pgTable(
+  'customer_pass_subscriptions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customerProfiles.id, { onDelete: 'cascade' }),
+    planTier: text('plan_tier').notNull(), // allgo_plus | allgo_ultra
+    billingCycle: text('billing_cycle').notNull().default('monthly'), // monthly | annual
+    priceAmount: decimal('price_amount', { precision: 12, scale: 2 }).notNull(),
+    currency: text('currency').notNull().default('INR'),
+    status: text('status').notNull().default('active'), // active | cancelled | expired | superseded
+    currentPeriodStart: timestamp('current_period_start').notNull(),
+    currentPeriodEnd: timestamp('current_period_end').notNull(),
+    cancelAtPeriodEnd: boolean('cancel_at_period_end').notNull().default(false),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (t) => [index('customer_pass_subs_customer_idx').on(t.customerId)],
+);

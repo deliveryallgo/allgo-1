@@ -5,7 +5,6 @@ import * as SystemUI from 'expo-system-ui';
 import { BootErrorScreen, MobileProviders, useMobileStackScreenOptions } from '@org/ui-mobile';
 import { startOutboxSync } from '../lib/offline-outbox';
 import { SessionProvider, useSession } from '../store/session';
-import SessionExpiredScreen from './(auth)/session-expired';
 
 // Keep the native splash visible until the session is resolved,
 // so users never see a spinner or a flash of the wrong screen.
@@ -17,7 +16,6 @@ function DriverNavigator() {
     identity,
     isLoading,
     bootError,
-    sessionExpired,
     bootstrap,
     crashRecoveryRoute,
     clearCrashRecoveryRoute,
@@ -46,10 +44,6 @@ function DriverNavigator() {
 
   // The native splash is still on screen, so render nothing.
   if (!isReady) return null;
-
-  if (sessionExpired && !identity) {
-    return <SessionExpiredScreen />;
-  }
 
   if (bootError && !identity) {
     return <BootErrorScreen message={bootError} onRetry={() => void bootstrap()} />;

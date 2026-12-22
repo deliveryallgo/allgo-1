@@ -67,6 +67,10 @@ export default function ProtectedLayout() {
           options={{ headerShown: true, title: 'Parcel Tracking' }}
         />
         <Stack.Screen
+          name="pass/index"
+          options={{ headerShown: true, title: 'AllGo Pass' }}
+        />
+        <Stack.Screen
           name="products/[productId]"
           options={{ headerShown: true, title: 'Product Details' }}
         />

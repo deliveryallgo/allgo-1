@@ -58,6 +58,7 @@ export default function MerchantDashboardScreen() {
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
   const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [laundryBookings, setLaundryBookings] = useState<LaundryBookingLite[]>([]);
+  const [subscriberCount, setSubscriberCount] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -105,16 +106,20 @@ export default function MerchantDashboardScreen() {
       const accessibleVerticals = resolvedStudioStore?.accessibleApprovedVerticals ?? [];
       const shouldFetchLaundry = accessibleVerticals.includes('laundry');
 
-      const [orderList, laundryList] = await Promise.all([
+      const [orderList, laundryList, channelStats] = await Promise.all([
         mobileMerchantApi.request<OrderSummary[]>(`/orders/store/${sid}`),
         shouldFetchLaundry
           ? mobileMerchantApi
               .request<LaundryBookingLite[]>(`/laundry/stores/${sid}/bookings`)
               .catch(() => [])
           : Promise.resolve([]),
+        mobileMerchantApi
+          .request<{ subscriberCount: number }>(`/subscriptions/stores/${sid}/stats`)
+          .catch(() => null),
       ]);
       setOrders(orderList);
       setLaundryBookings(laundryList);
+      setSubscriberCount(channelStats?.subscriberCount ?? 0);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to fetch store orders');
     }
@@ -408,6 +413,29 @@ export default function MerchantDashboardScreen() {
           ) : null}
 
           <KpiGrid items={kpiItems} />
+
+          <Card
+            variant="secondary"
+            className="flex-row items-center justify-between gap-3 rounded-3xl border border-border p-4"
+          >
+            <View className="flex-1 gap-0.5">
+              <Typography className="text-sm font-bold text-foreground">
+                {subscriberCount === 1
+                  ? '1 Channel Subscriber'
+                  : `${subscriberCount} Channel Subscribers`}
+              </Typography>
+              <Typography className="text-xs text-muted">
+                See who is following your store for new items & offers
+              </Typography>
+            </View>
+            <Button
+              size="sm"
+              variant="secondary"
+              onPress={() => router.push('/(protected)/subscribers' as never)}
+            >
+              <Button.Label>View Followers</Button.Label>
+            </Button>
+          </Card>
 
           <View className="flex-row gap-2">
             {quickActions.map((action) => (

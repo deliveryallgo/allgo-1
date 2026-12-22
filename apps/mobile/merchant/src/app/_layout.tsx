@@ -7,7 +7,6 @@ import { BootErrorScreen, MobileProviders, useMobileStackScreenOptions } from '@
 import { startOutboxNetworkMonitor } from '../lib/offline-outbox';
 import { useMerchantPushNotifications } from '../lib/push-notifications';
 import { SessionProvider, useSession } from '../store/session';
-import SessionExpiredScreen from './(auth)/session-expired';
 
 // Keep the native splash visible until the session is resolved,
 // so users never see a spinner or a flash of the wrong screen.
@@ -15,7 +14,7 @@ void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
 function MerchantNavigator() {
   const stackScreenOptions = useMobileStackScreenOptions();
-  const { identity, isLoading, sessionExpired, bootError, bootstrap } = useSession();
+  const { identity, isLoading, bootError, bootstrap } = useSession();
   const isHomeReady = resolveIdentityRoute(identity, 'merchant') === 'home';
   const isReady = !isLoading;
 
@@ -39,10 +38,6 @@ function MerchantNavigator() {
 
   // The native splash is still on screen, so render nothing.
   if (!isReady) return null;
-
-  if (sessionExpired && !identity) {
-    return <SessionExpiredScreen />;
-  }
 
   if (bootError && !identity) {
     return <BootErrorScreen message={bootError} onRetry={() => void bootstrap()} />;

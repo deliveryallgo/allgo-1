@@ -50,7 +50,9 @@ export default function ProtectedLayout() {
           options={{ headerShown: true, title: 'Settings' }}
         />
       </Stack.Protected>
-      <Stack.Screen name="register" options={{ title: 'Complete your profile' }} />
+      <Stack.Protected guard={!isHomeReady}>
+        <Stack.Screen name="register" options={{ title: 'Complete your profile' }} />
+      </Stack.Protected>
       <Stack.Screen
         name="kyc/index"
         options={{ headerShown: true, title: 'KYC & Vehicle Verification' }}

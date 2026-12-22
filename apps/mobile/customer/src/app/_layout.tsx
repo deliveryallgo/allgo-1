@@ -13,7 +13,6 @@ import { useNotificationRouting } from '../hooks/use-notification-routing';
 import { useOnboarding } from '../hooks/use-onboarding';
 import { ensureCustomerNotificationHandler } from '../lib/notifications';
 import { SessionProvider, useSession } from '../store/session';
-import SessionExpiredScreen from './(auth)/session-expired';
 
 // Keep the native splash visible until the session and onboarding state are
 // resolved, so users never see a spinner or a flash of the wrong screen.
@@ -25,7 +24,6 @@ function CustomerNavigator() {
   const {
     identity,
     isLoading,
-    sessionExpired,
     bootError,
     bootstrap,
     crashRecoveryRoute,
@@ -73,10 +71,6 @@ function CustomerNavigator() {
 
   if (bootError && !identity) {
     return <BootErrorScreen message={bootError} onRetry={() => void bootstrap()} />;
-  }
-
-  if (sessionExpired && !identity) {
-    return <SessionExpiredScreen />;
   }
 
   return (

@@ -38,8 +38,6 @@ interface SessionContextValue {
   setActiveMode: (mode: StudioDashboardMode) => void;
   refreshStudioBootstrap: () => Promise<StudioBootstrapResponse | null>;
   isLoading: boolean;
-  sessionExpired: boolean;
-  clearSessionExpired: () => void;
   bootError: string | null;
   bootstrap: () => Promise<BootRouteResult>;
   refreshIdentity: () => Promise<AuthenticatedIdentity | null>;
@@ -55,11 +53,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [selectedStoreId, setSelectedStoreId] = useState<string | null>(null);
   const [preferredMode, setPreferredMode] = useState<StudioDashboardMode | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [sessionExpired, setSessionExpired] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
-  const clearSessionExpired = useCallback(() => {
-    setSessionExpired(false);
-  }, []);
   const refreshIdentityJwt = useCallback(async (): Promise<string | null> => {
     try {
       const token = await mobileMerchantAuthClient.getIdentityToken();
@@ -86,7 +80,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const bootstrap = useCallback(async (): Promise<BootRouteResult> => {
     setIsLoading(true);
-    setSessionExpired(false);
     setBootError(null);
     try {
       const result = await resolveBootRoute({
@@ -132,7 +125,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setStudioBootstrap(null);
       setSelectedStoreId(null);
       setPreferredMode(null);
-      setSessionExpired(true);
     });
   }, []);
 
@@ -140,7 +132,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       const me = await mobileMerchantApi.getMe();
       setIdentity(me);
-      setSessionExpired(false);
       setBootError(null);
       void refreshStudioBootstrap();
       return me;
@@ -168,7 +159,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setStudioBootstrap(null);
     setSelectedStoreId(null);
     setPreferredMode(null);
-    setSessionExpired(false);
   }, [identity?.userId]);
 
   const activeStore = useMemo<StudioStoreSummary | null>(() => {
@@ -204,8 +194,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setActiveMode: setPreferredMode,
         refreshStudioBootstrap,
         isLoading,
-        sessionExpired,
-        clearSessionExpired,
         bootError,
         bootstrap,
         refreshIdentity,

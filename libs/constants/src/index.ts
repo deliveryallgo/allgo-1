@@ -178,6 +178,7 @@ export const PARTNER_CAPABILITIES = {
   DELIVERY: 'delivery',
   PARCEL: 'parcel',
   RIDE: 'ride',
+  LAUNDRY: 'laundry',
 } as const;
 
 export type PartnerCapability = (typeof PARTNER_CAPABILITIES)[keyof typeof PARTNER_CAPABILITIES];
@@ -265,3 +266,4 @@ export const MAX_BUNDLE_STORES = 3;
 export const MAX_BUNDLE_DISTANCE_KM = 8;
 
 export * from './vertical-registry';
+export * from './customer-pass';

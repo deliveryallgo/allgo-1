@@ -27,8 +27,6 @@ interface SessionContextValue {
   refreshIdentityJwt: () => Promise<string | null>;
   isLoading: boolean;
   bootError: string | null;
-  sessionExpired: boolean;
-  clearSessionExpired: () => void;
   crashRecoveryRoute: string | null;
   clearCrashRecoveryRoute: () => void;
   bootstrap: () => Promise<BootRouteResult>;
@@ -45,7 +43,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [identityJwt, setIdentityJwt] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
-  const [sessionExpired, setSessionExpired] = useState(false);
   const [crashRecoveryRoute, setCrashRecoveryRoute] = useState<string | null>(null);
   const refreshIdentityJwt = useCallback(async (): Promise<string | null> => {
     try {
@@ -60,10 +57,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const identityRef = useRef<AuthenticatedIdentity | null>(null);
   identityRef.current = identity;
 
-  const clearSessionExpired = useCallback(() => {
-    setSessionExpired(false);
-  }, []);
-
   const clearCrashRecoveryRoute = useCallback(() => {
     setCrashRecoveryRoute(null);
   }, []);
@@ -71,7 +64,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const bootstrap = useCallback(async (): Promise<BootRouteResult> => {
     setIsLoading(true);
     setBootError(null);
-    setSessionExpired(false);
     try {
       const result = await resolveBootRoute({
         appId: APP_IDS.DRIVER,
@@ -123,7 +115,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return subscribeDriverUnauthorized(() => {
       setIdentity(null);
       setIdentityJwt(null);
-      setSessionExpired(true);
     });
   }, []);
 
@@ -132,14 +123,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const me = await mobileDriverApi.getMe();
       setIdentity(me);
       setBootError(null);
-      setSessionExpired(false);
       return me;
     } catch (err) {
       if (isUnauthorizedAuthError(err)) {
         await mobileDriverAuthClient.clearToken();
         setIdentity(null);
         setIdentityJwt(null);
-        setSessionExpired(true);
         return null;
       }
       return identityRef.current;
@@ -153,7 +142,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     });
     setIdentity(null);
     setIdentityJwt(null);
-    setSessionExpired(false);
   }, [identity?.userId]);
 
   return (
@@ -164,8 +152,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         refreshIdentityJwt,
         isLoading,
         bootError,
-        sessionExpired,
-        clearSessionExpired,
         crashRecoveryRoute,
         clearCrashRecoveryRoute,
         bootstrap,

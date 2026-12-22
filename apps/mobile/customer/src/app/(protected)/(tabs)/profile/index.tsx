@@ -32,6 +32,13 @@ export default function CustomerAccountScreen() {
           title: 'Account',
           items: [
             {
+              title: 'AllGo Pass',
+              subtitle: 'No Ads, Early Features, Ride Combos & Stop-Wise Rides',
+              leading: <ProfileMenuIcon name="wallet" />,
+              trailing: chevron,
+              onPress: () => router.push('/pass' as never),
+            },
+            {
               title: 'Saved Addresses',
               subtitle: 'Manage delivery locations',
               leading: <ProfileMenuIcon name="addresses" />,

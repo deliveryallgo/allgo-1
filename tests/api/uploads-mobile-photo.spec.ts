@@ -10,7 +10,7 @@ const mockDb = vi.hoisted(() => ({
 }));
 
 vi.mock('@org/database', async () => {
-  const actual = await vi.importActual<typeof import('@org/database')>('@org/database');
+  const actual = (await vi.importActual('@org/database')) as Record<string, unknown>;
   return {
     ...actual,
     getDb: () => mockDb,
@@ -217,6 +217,68 @@ describe('Mobile Photo Uploads (UploadsService + ApiClient)', () => {
       expect(sentHeaders['content-type']).toBeUndefined();
       expect(sentBody).toBe(formData);
       expect(res.url).toBe('/api/media/avatars/user-merchant-1/test.jpg');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('supports uploadFile helper with plain headers when XMLHttpRequest lacks addEventListener', async () => {
+    const sentHeaders: Record<string, string> = {};
+    let sentUrl = '';
+    let sentMethod = '';
+
+    class LegacyXMLHttpRequest {
+      status = 201;
+      responseText = JSON.stringify({
+        success: true,
+        data: { url: '/api/media/partner-documents/driver-1/license.jpg' },
+      });
+      timeout = 0;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      ontimeout: (() => void) | null = null;
+
+      open(method: string, url: string) {
+        sentMethod = method;
+        sentUrl = url;
+      }
+      setRequestHeader(key: string, value: string) {
+        sentHeaders[key.toLowerCase()] = value;
+      }
+      send() {
+        this.onload?.();
+      }
+    }
+
+    vi.stubGlobal('XMLHttpRequest', LegacyXMLHttpRequest);
+    try {
+      const api = createApiClient({
+        baseUrl: 'http://10.174.34.242:3000',
+        appId: APP_IDS.DRIVER,
+        getCookie: () => 'allgo.session_token=driver-tok',
+        getDeviceId: () => 'dev-driver-1',
+      });
+
+      const formData = new FormData();
+      formData.append('file', {
+        uri: 'file:///cache/license.jpg',
+        name: 'driving_license.jpg',
+        type: 'image/jpeg',
+      } as unknown as Blob);
+
+      const res = await api.uploadFile<{ url: string }>('/uploads/partner-document', formData, {
+        'Content-Type': 'multipart/form-data',
+        'X-Custom-Trace': 'trace-123',
+      });
+
+      expect(sentMethod).toBe('POST');
+      expect(sentUrl).toBe('http://10.174.34.242:3000/api/uploads/partner-document');
+      expect(sentHeaders['x-app-id']).toBe(APP_IDS.DRIVER);
+      expect(sentHeaders['cookie']).toBe('allgo.session_token=driver-tok');
+      expect(sentHeaders['x-device-id']).toBe('dev-driver-1');
+      expect(sentHeaders['x-custom-trace']).toBe('trace-123');
+      expect(sentHeaders['content-type']).toBeUndefined();
+      expect(res.url).toBe('/api/media/partner-documents/driver-1/license.jpg');
     } finally {
       vi.unstubAllGlobals();
     }

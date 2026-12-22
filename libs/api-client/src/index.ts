@@ -41,43 +41,47 @@ function sendFormDataNative(
   method: string,
   url: string,
   formData: FormData,
-  headers: Headers,
+  headers: Record<string, string>,
   timeoutMs: number,
   signal?: AbortSignal | null,
 ): Promise<NativeXhrResult> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open(method, url);
-    headers.forEach((value, key) => {
-      if (key.toLowerCase() !== 'content-type') {
+    for (const [key, value] of Object.entries(headers)) {
+      if (key.toLowerCase() !== 'content-type' && value) {
         xhr.setRequestHeader(key, value);
       }
-    });
+    }
     xhr.timeout = Math.max(30_000, timeoutMs);
 
     const onAbort = () => {
       xhr.abort();
       reject(new ApiClientError('Request aborted', 'REQUEST_ABORTED', 499));
     };
+    const canListenSignal =
+      signal && typeof signal.addEventListener === 'function';
     if (signal) {
       if (signal.aborted) {
         onAbort();
         return;
       }
-      signal.addEventListener('abort', onAbort, { once: true });
+      if (canListenSignal) {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
     }
 
     const cleanup = () => {
-      if (signal) {
+      if (signal && typeof signal.removeEventListener === 'function') {
         signal.removeEventListener('abort', onAbort);
       }
     };
 
-    xhr.addEventListener('load', () => {
+    const handleLoad = () => {
       cleanup();
       resolve({ status: xhr.status, responseText: xhr.responseText || '' });
-    });
-    xhr.addEventListener('error', () => {
+    };
+    const handleError = () => {
       cleanup();
       reject(
         new ApiClientError(
@@ -86,11 +90,24 @@ function sendFormDataNative(
           xhr.status || 0,
         ),
       );
-    });
-    xhr.addEventListener('timeout', () => {
+    };
+    const handleTimeout = () => {
       cleanup();
       reject(new ApiClientError('Upload timed out', 'REQUEST_TIMEOUT', 408));
-    });
+    };
+
+    if (typeof xhr.addEventListener === 'function') {
+      xhr.addEventListener('load', handleLoad);
+      xhr.addEventListener('error', handleError);
+      xhr.addEventListener('timeout', handleTimeout);
+    } else {
+      // oxlint-disable-next-line unicorn/prefer-add-event-listener
+      xhr.onload = handleLoad;
+      // oxlint-disable-next-line unicorn/prefer-add-event-listener
+      xhr.onerror = handleError;
+      xhr.ontimeout = handleTimeout;
+    }
+
     xhr.send(formData);
   });
 }
@@ -107,6 +124,24 @@ export function createApiClient(config: ApiClientConfig) {
       headers.set('Content-Type', 'application/json');
     }
 
+    const nativeHeaders: Record<string, string> = {};
+    if (init.headers) {
+      if (Array.isArray(init.headers)) {
+        for (const [k, v] of init.headers) {
+          if (k.toLowerCase() !== 'content-type') nativeHeaders[k] = v;
+        }
+      } else if (typeof (init.headers as Headers).forEach === 'function') {
+        (init.headers as Headers).forEach((v, k) => {
+          if (k.toLowerCase() !== 'content-type') nativeHeaders[k] = v;
+        });
+      } else {
+        for (const [k, v] of Object.entries(init.headers as Record<string, string>)) {
+          if (k.toLowerCase() !== 'content-type') nativeHeaders[k] = String(v);
+        }
+      }
+    }
+    nativeHeaders['x-app-id'] = config.appId;
+
     const isBrowserRuntime =
       'window' in globalThis &&
       'document' in globalThis &&
@@ -115,16 +150,19 @@ export function createApiClient(config: ApiClientConfig) {
     const token = !isBrowserRuntime && config.getToken ? await config.getToken() : null;
     if (token) {
       headers.set('Authorization', `Bearer ${token}`);
+      nativeHeaders['Authorization'] = `Bearer ${token}`;
     }
 
     const cookie = !isBrowserRuntime && config.getCookie ? await config.getCookie() : null;
     if (cookie && !headers.has('Cookie')) {
       headers.set('Cookie', cookie);
+      nativeHeaders['Cookie'] = cookie;
     }
 
     const deviceId = config.getDeviceId ? config.getDeviceId() : null;
     if (deviceId) {
       headers.set('x-device-id', deviceId);
+      nativeHeaders['x-device-id'] = deviceId;
     }
 
     if (
@@ -137,7 +175,7 @@ export function createApiClient(config: ApiClientConfig) {
         init.method ?? 'POST',
         `${baseUrl}/api${path}`,
         init.body,
-        headers,
+        nativeHeaders,
         defaultTimeoutMs,
         init.signal,
       );
@@ -293,6 +331,8 @@ export function createApiClient(config: ApiClientConfig) {
         body: body !== undefined ? JSON.stringify(body) : undefined,
       }),
     delete: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
+    uploadFile: <T>(path: string, formData: FormData, headers?: Record<string, string>) =>
+      request<T>(path, { method: 'POST', body: formData, headers }),
     getMe: () => request<AuthenticatedIdentity>('/me', { method: 'GET' }),
   };
 }
