@@ -14,7 +14,6 @@ import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import {
   Location01Icon,
-  Restaurant01Icon,
   StarIcon,
   Tag01Icon,
 } from '@hugeicons/core-free-icons';
@@ -29,6 +28,7 @@ import type {
 import {
   AppEmptyState,
   CartFloatingBar,
+  DishCard,
   formatPaiseAsInr,
   MobileScreenHeader,
   parseDecimalStringToPaise,
@@ -107,7 +107,6 @@ export default function StoreListingScreen() {
     activeCartStoreId,
     setActiveCartStore,
     addItemToCart,
-    updateLineQuantity,
     clearStoreCart,
   } = useSession();
   const serviceType = typeof params.service === 'string' ? params.service : '';
@@ -121,6 +120,7 @@ export default function StoreListingScreen() {
   const [services, setServices] = useState<ServicesResponse['items']>([]);
   const [stores, setStores] = useState<NearbyStoreResult[]>([]);
   const [popularDishes, setPopularDishes] = useState<DishDiscoveryItem[]>([]);
+  const [addingDishId, setAddingDishId] = useState<string | null>(null);
   const [spotlightRestaurant, setSpotlightRestaurant] = useState<SpotlightRestaurant | null>(null);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -341,6 +341,7 @@ export default function StoreListingScreen() {
   );
 
   const addDishDirectly = async (dish: DishDiscoveryItem) => {
+    setAddingDishId(dish.id);
     try {
       await addItemToCart({
         storeId: dish.storeId,
@@ -353,12 +354,18 @@ export default function StoreListingScreen() {
       });
       showToast({ title: 'Added to cart', description: dish.name, tone: 'success' });
     } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to add item to cart';
+      const needsOptions = /modifier|variant|option|customi/i.test(message);
       showToast({
-        title: 'Select dish options',
-        description: err instanceof Error ? err.message : 'Choose options on dish page',
-        tone: 'info',
+        title: needsOptions ? 'Select dish options' : 'Unable to add to cart',
+        description: message,
+        tone: needsOptions ? 'info' : 'danger',
       });
-      router.push(`/products/${dish.id}`);
+      if (needsOptions) {
+        router.push(`/products/${dish.id}`);
+      }
+    } finally {
+      setAddingDishId((current) => (current === dish.id ? null : current));
     }
   };
 
@@ -418,158 +425,36 @@ export default function StoreListingScreen() {
   ) => {
     const showStore = options?.showStore ?? true;
     const compact = options?.compact ?? false;
-    const pricePaise = parseDecimalStringToPaise(dish.basePrice);
-    const compareAtPaise = dish.compareAtPrice ? parseDecimalStringToPaise(dish.compareAtPrice) : 0;
-    const showCompareAt = compareAtPaise > pricePaise;
-    const savingsPaise = showCompareAt ? compareAtPaise - pricePaise : 0;
-
     const storeCart = cartsByStore[dish.storeId];
     const matchingLines = storeCart?.items.filter((line) => line.catalogItemId === dish.id) ?? [];
     const quantityInCart = matchingLines.reduce((sum, line) => sum + line.quantity, 0);
 
     return (
-      <View
+      <DishCard
         key={dish.id}
-        className={`${compact ? 'w-40 bg-background' : 'w-44 bg-surface'} justify-between rounded-3xl border border-border p-2.5 shadow-none`}
-      >
-        <PressableFeedback
-          onPress={() => router.push(`/products/${dish.id}`)}
-          accessibilityRole="button"
-          accessibilityLabel={`View ${dish.name}`}
-          className="gap-1.5 active:opacity-85"
-        >
-          <View className="relative">
-            {resolveApiMediaUrl(dish.imageUrl) ? (
-              <Image
-                source={{ uri: resolveApiMediaUrl(dish.imageUrl)! }}
-                className={`${compact ? 'h-24' : 'h-28'} w-full rounded-2xl bg-surface-secondary`}
-                resizeMode="cover"
-              />
-            ) : (
-              <View
-                className={`${compact ? 'h-24' : 'h-28'} w-full items-center justify-center rounded-2xl bg-accent/10`}
-              >
-                <HugeiconsIcon icon={Restaurant01Icon} size={24} color={accent} />
-              </View>
-            )}
-            <View className="absolute top-2 left-2 rounded bg-surface/95 p-0.5 shadow-none">
-              <View
-                className={`h-3.5 w-3.5 items-center justify-center rounded border ${
-                  dish.isVegetarian ? 'border-success' : 'border-danger'
-                }`}
-              >
-                <View
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    dish.isVegetarian ? 'bg-success' : 'bg-danger'
-                  }`}
-                />
-              </View>
-            </View>
-            {savingsPaise > 0 ? (
-              <View className="absolute right-2 bottom-2 rounded-full bg-success px-2 py-0.5">
-                <Text className="text-[10px] font-bold text-white">
-                  Save {formatPaiseAsInr(savingsPaise)}
-                </Text>
-              </View>
-            ) : dish.isCombo ? (
-              <View className="absolute right-2 bottom-2 rounded-full bg-accent px-2 py-0.5">
-                <Text className="text-[10px] font-bold text-white">Combo</Text>
-              </View>
-            ) : null}
-          </View>
-
-          <Text className="text-sm font-bold text-foreground" numberOfLines={1}>
-            {dish.name}
-          </Text>
-
-          {showStore ? (
-            <View className="gap-0.5">
-              <PressableFeedback
-                onPress={() => router.push(`/stores/${dish.storeId}`)}
-                accessibilityRole="button"
-                accessibilityLabel={`Open ${dish.storeName}`}
-              >
-                <Text className="text-[11px] font-semibold text-muted" numberOfLines={1}>
-                  {dish.storeName}
-                </Text>
-              </PressableFeedback>
-              <View className="flex-row items-center gap-1.5">
-                <Text className="text-[11px] font-medium text-muted">
-                  {dish.estimatedDeliveryMinutes} min
-                </Text>
-                {dish.storeRatingCount > 0 ? (
-                  <View className="flex-row items-center gap-0.5">
-                    <HugeiconsIcon icon={StarIcon} size={10} color={warning} />
-                    <Text className="text-[11px] font-semibold text-foreground">
-                      {dish.storeRatingAverage.toFixed(1)}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-            </View>
-          ) : null}
-        </PressableFeedback>
-
-        <View className="mt-2 flex-row items-center justify-between gap-1.5">
-          <View className="flex-1">
-            <Text className="text-sm font-extrabold text-foreground">
-              {formatPaiseAsInr(pricePaise)}
-            </Text>
-            {showCompareAt ? (
-              <Text className="text-[10px] font-medium text-muted line-through">
-                {formatPaiseAsInr(compareAtPaise)}
-              </Text>
-            ) : null}
-          </View>
-
-          {quantityInCart > 0 ? (
-            <View className="flex-row items-center gap-1 rounded-full border border-accent/25 bg-accent/10 p-0.5">
-              <PressableFeedback
-                accessibilityRole="button"
-                accessibilityLabel={`Decrease ${dish.name} quantity`}
-                onPress={() => {
-                  const line = matchingLines.at(-1);
-                  if (!line) return;
-                  void updateLineQuantity({
-                    storeId: line.storeId,
-                    lineItemId: line.lineItemId,
-                    quantity: Math.max(0, line.quantity - 1),
-                  }).catch((err) =>
-                    showToast({
-                      title: 'Unable to update quantity',
-                      description: err instanceof Error ? err.message : 'Please try again',
-                      tone: 'danger',
-                    }),
-                  );
-                }}
-                className="h-6 w-6 items-center justify-center rounded-full bg-surface"
-              >
-                <Text className="text-xs font-bold text-accent">−</Text>
-              </PressableFeedback>
-              <Text className="min-w-4 text-center text-xs font-extrabold text-foreground">
-                {quantityInCart}
-              </Text>
-              <PressableFeedback
-                accessibilityRole="button"
-                accessibilityLabel={`Increase ${dish.name} quantity`}
-                onPress={() => handleQuickAddDish(dish)}
-                className="h-6 w-6 items-center justify-center rounded-full bg-accent"
-              >
-                <Text className="text-xs font-bold text-white">+</Text>
-              </PressableFeedback>
-            </View>
-          ) : (
-            <Button
-              size="sm"
-              isDisabled={!dish.isOpen}
-              className="h-8 min-w-14 rounded-full px-3"
-              onPress={() => handleQuickAddDish(dish)}
-            >
-              <Button.Label className="text-xs font-bold">Add</Button.Label>
-            </Button>
-          )}
-        </View>
-      </View>
+        name={dish.name}
+        pricePaise={parseDecimalStringToPaise(dish.basePrice)}
+        compareAtPricePaise={
+          dish.compareAtPrice ? parseDecimalStringToPaise(dish.compareAtPrice) : null
+        }
+        imageUrl={resolveApiMediaUrl(dish.imageUrl)}
+        storeName={showStore ? dish.storeName : null}
+        isVegetarian={dish.isVegetarian}
+        isFeatured={dish.isFeatured}
+        isCombo={dish.isCombo}
+        ratingAverage={showStore ? dish.storeRatingAverage : 0}
+        ratingCount={showStore ? dish.storeRatingCount : 0}
+        estimatedDeliveryMinutes={showStore ? dish.estimatedDeliveryMinutes : null}
+        distanceKm={showStore ? dish.distanceKm : null}
+        isOpen={dish.isOpen}
+        size={compact ? 'compact' : 'default'}
+        quantityInCart={quantityInCart}
+        isAdding={addingDishId === dish.id}
+        onOpen={() => router.push(`/products/${dish.id}`)}
+        onStorePress={showStore ? () => router.push(`/stores/${dish.storeId}`) : undefined}
+        onAdd={() => handleQuickAddDish(dish)}
+        onViewCart={() => router.push('/cart')}
+      />
     );
   };
 

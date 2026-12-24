@@ -5,7 +5,6 @@ import {
   useState } from 'react';
 import {
   Alert,
-  Image,
   ScrollView,
   Text,
   View,
@@ -15,8 +14,6 @@ import { HugeiconsIcon } from '@hugeicons/react-native';
 import {
   ArrowLeft01Icon,
   Location01Icon,
-  Restaurant01Icon,
-  StarIcon,
   Tag01Icon,
 } from '@hugeicons/core-free-icons';
 import { Button, PressableFeedback } from 'heroui-native';
@@ -26,6 +23,7 @@ import type { DishDiscoveryItem, DishDiscoveryResponse } from '@org/types';
 import {
   AppEmptyState,
   CartFloatingBar,
+  DishCard,
   SearchBar,
   SegmentedControl,
   SkeletonCard,
@@ -59,14 +57,13 @@ export default function DishesExplorerScreen() {
     offersOnly?: string;
   }>();
   const { showToast } = useToast();
-  const [accent, foreground, warning] = useThemeColor(['accent', 'foreground', 'warning']);
+  const [accent, foreground] = useThemeColor(['accent', 'foreground']);
   const {
     identity,
     cartsByStore,
     activeCartStoreId,
     setActiveCartStore,
     addItemToCart,
-    updateLineQuantity,
     clearStoreCart,
   } = useSession();
 
@@ -79,6 +76,7 @@ export default function DishesExplorerScreen() {
   );
 
   const [dishes, setDishes] = useState<DishDiscoveryItem[]>([]);
+  const [addingDishId, setAddingDishId] = useState<string | null>(null);
   const [search, setSearch] = useState(typeof params.search === 'string' ? params.search : '');
   const [debouncedSearch, setDebouncedSearch] = useState(
     typeof params.search === 'string' ? params.search.trim() : '',
@@ -201,6 +199,7 @@ export default function DishesExplorerScreen() {
   };
 
   const addDishDirectly = async (dish: DishDiscoveryItem) => {
+    setAddingDishId(dish.id);
     try {
       await addItemToCart({
         storeId: dish.storeId,
@@ -213,13 +212,18 @@ export default function DishesExplorerScreen() {
       });
       showToast({ title: 'Added to cart', description: dish.name, tone: 'success' });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Please choose options on item page';
+      const message = err instanceof Error ? err.message : 'Unable to add item to cart';
+      const needsOptions = /modifier|variant|option|customi/i.test(message);
       showToast({
-        title: 'Select dish options',
+        title: needsOptions ? 'Select dish options' : 'Unable to add to cart',
         description: message,
-        tone: 'info',
+        tone: needsOptions ? 'info' : 'danger',
       });
-      router.push(`/products/${dish.id}`);
+      if (needsOptions) {
+        router.push(`/products/${dish.id}`);
+      }
+    } finally {
+      setAddingDishId((current) => (current === dish.id ? null : current));
     }
   };
 
@@ -497,203 +501,51 @@ export default function DishesExplorerScreen() {
             }
           />
         ) : (
-          <View className="gap-3">
-            {displayedDishes.map((dish) => {
-              const pricePaise = parseDecimalStringToPaise(dish.basePrice);
-              const compareAtPaise = dish.compareAtPrice
-                ? parseDecimalStringToPaise(dish.compareAtPrice)
-                : 0;
-              const showCompareAt = compareAtPaise > pricePaise;
-              const savingsPaise = showCompareAt ? compareAtPaise - pricePaise : 0;
+          <View className="gap-5">
+            {Array.from(
+              { length: Math.ceil(displayedDishes.length / 2) },
+              (_, rowIndex) => displayedDishes.slice(rowIndex * 2, rowIndex * 2 + 2),
+            ).map((pair, rowIndex) => (
+              <View key={`dish-row-${pair[0]?.id ?? rowIndex}`} className="flex-row gap-3">
+                {pair.map((dish) => {
+                  const storeCart = cartsByStore[dish.storeId];
+                  const matchingLines =
+                    storeCart?.items.filter((line) => line.catalogItemId === dish.id) ?? [];
+                  const quantityInCart = matchingLines.reduce((sum, line) => sum + line.quantity, 0);
 
-              const storeCart = cartsByStore[dish.storeId];
-              const matchingLines =
-                storeCart?.items.filter((line) => line.catalogItemId === dish.id) ?? [];
-              const quantityInCart = matchingLines.reduce((sum, line) => sum + line.quantity, 0);
-
-              return (
-                <View
-                  key={dish.id}
-                  className="rounded-3xl border border-border bg-surface p-3.5 shadow-none"
-                >
-                  <View className="flex-row items-start justify-between gap-3">
-                    <PressableFeedback
-                      onPress={() => router.push(`/products/${dish.id}`)}
-                      accessibilityRole="button"
-                      accessibilityLabel={`View ${dish.name}`}
-                      className="flex-1 gap-1.5 active:opacity-85"
-                    >
-                      <View className="flex-row flex-wrap items-center gap-1.5">
-                        <View
-                          className={`h-4 w-4 items-center justify-center rounded border ${
-                            dish.isVegetarian ? 'border-success' : 'border-danger'
-                          }`}
-                          accessibilityLabel={dish.isVegetarian ? 'Vegetarian' : 'Non-vegetarian'}
-                        >
-                          <View
-                            className={`h-2 w-2 rounded-full ${
-                              dish.isVegetarian ? 'bg-success' : 'bg-danger'
-                            }`}
-                          />
-                        </View>
-                        {dish.isFeatured ? (
-                          <View className="rounded-full bg-warning/15 px-2 py-0.5">
-                            <Text className="text-[10px] font-bold text-warning">Bestseller</Text>
-                          </View>
-                        ) : null}
-                        {dish.isCombo ? (
-                          <View className="rounded-full border border-accent/25 bg-accent/10 px-2 py-0.5">
-                            <Text className="text-[10px] font-bold text-accent">
-                              {dish.comboItems.length > 0
-                                ? `Combo · ${dish.comboItems.length} items`
-                                : 'Combo Pack'}
-                            </Text>
-                          </View>
-                        ) : null}
-                        {savingsPaise > 0 ? (
-                          <View className="rounded-full bg-success/15 px-2 py-0.5">
-                            <Text className="text-[10px] font-bold text-success">
-                              Save {formatPaiseAsInr(savingsPaise)}
-                            </Text>
-                          </View>
-                        ) : null}
-                      </View>
-
-                      <Text className="text-base font-bold text-foreground" numberOfLines={2}>
-                        {dish.name}
-                      </Text>
-
-                      {dish.categoryName ? (
-                        <Text className="text-[11px] font-medium text-muted" numberOfLines={1}>
-                          {dish.categoryName}
-                        </Text>
-                      ) : null}
-
-                      {dish.description ? (
-                        <Text className="text-xs leading-4 text-muted" numberOfLines={2}>
-                          {dish.description}
-                        </Text>
-                      ) : null}
-
-                      <View className="mt-0.5 flex-row flex-wrap items-center gap-2">
-                        <Text className="text-base font-extrabold text-foreground">
-                          {formatPaiseAsInr(pricePaise)}
-                        </Text>
-                        {showCompareAt ? (
-                          <Text className="text-xs font-medium text-muted line-through">
-                            {formatPaiseAsInr(compareAtPaise)}
-                          </Text>
-                        ) : null}
-                      </View>
-                    </PressableFeedback>
-
-                    <View className="w-24 items-center gap-2">
-                      <PressableFeedback
-                        onPress={() => router.push(`/products/${dish.id}`)}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Open ${dish.name}`}
-                      >
-                        {resolveApiMediaUrl(dish.imageUrl) ? (
-                          <Image
-                            source={{ uri: resolveApiMediaUrl(dish.imageUrl)! }}
-                            className="h-20 w-24 rounded-2xl bg-background"
-                            resizeMode="cover"
-                          />
-                        ) : (
-                          <View className="h-20 w-24 items-center justify-center rounded-2xl bg-accent/10">
-                            <HugeiconsIcon icon={Restaurant01Icon} size={24} color={accent} />
-                          </View>
-                        )}
-                      </PressableFeedback>
-
-                      {quantityInCart > 0 ? (
-                        <View className="flex-row items-center gap-1 rounded-full border border-accent/25 bg-accent/10 p-1">
-                          <PressableFeedback
-                            accessibilityRole="button"
-                            accessibilityLabel={`Decrease ${dish.name} quantity`}
-                            onPress={() => {
-                              const line = matchingLines.at(-1);
-                              if (!line) return;
-                              void updateLineQuantity({
-                                storeId: line.storeId,
-                                lineItemId: line.lineItemId,
-                                quantity: Math.max(0, line.quantity - 1),
-                              }).catch((err) =>
-                                showToast({
-                                  title: 'Unable to update quantity',
-                                  description:
-                                    err instanceof Error ? err.message : 'Please try again',
-                                  tone: 'danger',
-                                }),
-                              );
-                            }}
-                            className="h-7 w-7 items-center justify-center rounded-full bg-surface"
-                          >
-                            <Text className="text-sm font-bold text-accent">−</Text>
-                          </PressableFeedback>
-                          <Text className="min-w-6 text-center text-xs font-extrabold text-foreground">
-                            {quantityInCart}
-                          </Text>
-                          <PressableFeedback
-                            accessibilityRole="button"
-                            accessibilityLabel={`Increase ${dish.name} quantity`}
-                            onPress={() => handleQuickAddDish(dish)}
-                            className="h-7 w-7 items-center justify-center rounded-full bg-accent"
-                          >
-                            <Text className="text-sm font-bold text-white">+</Text>
-                          </PressableFeedback>
-                        </View>
-                      ) : (
-                        <Button
-                          size="sm"
-                          isDisabled={!dish.isOpen}
-                          className="min-w-20 rounded-full"
-                          onPress={() => handleQuickAddDish(dish)}
-                        >
-                          <Button.Label>Add</Button.Label>
-                        </Button>
-                      )}
-                    </View>
-                  </View>
-
-                  <View className="mt-3 flex-row items-center justify-between border-t border-border pt-2.5">
-                    <PressableFeedback
-                      onPress={() => router.push(`/stores/${dish.storeId}`)}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Open ${dish.storeName}`}
-                      className="flex-1 flex-row items-center gap-2 pr-2"
-                    >
-                      <Text
-                        className="flex-shrink text-xs font-bold text-foreground"
-                        numberOfLines={1}
-                      >
-                        {dish.storeName}
-                      </Text>
-                      {dish.storeRatingCount > 0 ? (
-                        <View className="flex-row items-center gap-0.5">
-                          <HugeiconsIcon icon={StarIcon} size={11} color={warning} />
-                          <Text className="text-[11px] font-semibold text-foreground">
-                            {dish.storeRatingAverage.toFixed(1)}
-                          </Text>
-                        </View>
-                      ) : null}
-                      <Text className="text-[11px] font-medium text-muted">
-                        • {dish.estimatedDeliveryMinutes} min • {dish.distanceKm.toFixed(1)} km
-                      </Text>
-                    </PressableFeedback>
-
-                    <PressableFeedback
-                      onPress={() => router.push(`/stores/${dish.storeId}`)}
-                      accessibilityRole="button"
-                      accessibilityLabel={`View store ${dish.storeName}`}
-                      className="rounded-full bg-accent/10 px-2.5 py-1"
-                    >
-                      <Text className="text-[11px] font-bold text-accent">View Store →</Text>
-                    </PressableFeedback>
-                  </View>
-                </View>
-              );
-            })}
+                  return (
+                    <DishCard
+                      key={dish.id}
+                      name={dish.name}
+                      pricePaise={parseDecimalStringToPaise(dish.basePrice)}
+                      compareAtPricePaise={
+                        dish.compareAtPrice
+                          ? parseDecimalStringToPaise(dish.compareAtPrice)
+                          : null
+                      }
+                      imageUrl={resolveApiMediaUrl(dish.imageUrl)}
+                      storeName={dish.storeName}
+                      isVegetarian={dish.isVegetarian}
+                      isFeatured={dish.isFeatured}
+                      isCombo={dish.isCombo}
+                      ratingAverage={dish.storeRatingAverage}
+                      ratingCount={dish.storeRatingCount}
+                      estimatedDeliveryMinutes={dish.estimatedDeliveryMinutes}
+                      distanceKm={dish.distanceKm}
+                      isOpen={dish.isOpen}
+                      quantityInCart={quantityInCart}
+                      isAdding={addingDishId === dish.id}
+                      fullWidth
+                      onOpen={() => router.push(`/products/${dish.id}`)}
+                      onStorePress={() => router.push(`/stores/${dish.storeId}`)}
+                      onAdd={() => handleQuickAddDish(dish)}
+                      onViewCart={() => router.push('/cart')}
+                    />
+                  );
+                })}
+                {pair.length === 1 ? <View className="flex-1" /> : null}
+              </View>
+            ))}
 
             {dishes.length < total && !offersOnly ? (
               <Button

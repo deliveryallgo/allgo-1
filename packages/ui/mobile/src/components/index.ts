@@ -79,6 +79,7 @@ export * from './delivery/delivery-tracking-card';
 export * from './rides/driver-info-card';
 export * from './rides/sos-button';
 export * from './rides/ride-history-item';
+export * from './catalog/dish-card';
 export * from './catalog/merchant-item-row';
 export * from './catalog/item-form';
 export * from './catalog/stock-adjuster';

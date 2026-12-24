@@ -107,7 +107,7 @@ export function StoreCardSkeleton({
 }
 
 /**
- * Horizontal discovery dish/product skeleton row matching Home & Stores carousels.
+ * Horizontal discovery dish/product skeleton row matching DishCard layout.
  */
 export function DishRowSkeleton({
   count = 3,
@@ -124,23 +124,19 @@ export function DishRowSkeleton({
       accessibilityLabel="Loading dishes"
     >
       {Array.from({ length: count }).map((_, index) => (
-        <Card
-          key={index}
-          variant="secondary"
-          className="w-44 overflow-hidden rounded-3xl border border-border p-0"
-        >
-          <SkeletonGroup isLoading variant={variant}>
-            <SkeletonGroup.Item className="h-28 w-full rounded-none" />
-            <View className="gap-2 p-3">
-              <SkeletonGroup.Item className="h-3.5 w-4/5 rounded-lg" />
-              <SkeletonGroup.Item className="h-3 w-1/2 rounded-lg" />
-              <View className="mt-1 flex-row items-center justify-between">
-                <SkeletonGroup.Item className="h-4 w-12 rounded-lg" />
-                <SkeletonGroup.Item className="h-7 w-14 rounded-full" />
+        <View key={index} className="w-[184px] gap-2">
+          <SkeletonGroup isLoading variant={variant} className="gap-2">
+            <SkeletonGroup.Item className="h-[136px] w-full rounded-2xl" />
+            <View className="gap-1.5">
+              <View className="flex-row items-center gap-1.5">
+                <SkeletonGroup.Item className="h-3.5 w-3.5 rounded-sm" />
+                <SkeletonGroup.Item className="h-4 flex-1 rounded-md" />
               </View>
+              <SkeletonGroup.Item className="h-3 w-2/3 rounded-md" />
+              <SkeletonGroup.Item className="mt-0.5 h-5 w-16 rounded-md" />
             </View>
           </SkeletonGroup>
-        </Card>
+        </View>
       ))}
     </View>
   );

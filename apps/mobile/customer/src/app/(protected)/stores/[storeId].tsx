@@ -1473,6 +1473,7 @@ export default function StoreDetailScreen() {
                           onAdd={leftHandlers.onAdd}
                           onDecrease={leftHandlers.onDecrease}
                           onOpenOptions={leftHandlers.onOpenOptions}
+                          onViewCart={() => router.push('/cart')}
                         />
                         {rightItem && rightHandlers ? (
                           <RecommendedGridCard
@@ -1483,6 +1484,7 @@ export default function StoreDetailScreen() {
                             onAdd={rightHandlers.onAdd}
                             onDecrease={rightHandlers.onDecrease}
                             onOpenOptions={rightHandlers.onOpenOptions}
+                            onViewCart={() => router.push('/cart')}
                           />
                         ) : (
                           <View className="flex-1" />

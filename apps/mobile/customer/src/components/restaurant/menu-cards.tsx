@@ -3,7 +3,7 @@ import { Image, Text, View } from 'react-native';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import { Restaurant01Icon, StarIcon } from '@hugeicons/core-free-icons';
 import { PressableFeedback } from 'heroui-native';
-import { formatPaiseAsInr, parseDecimalStringToPaise } from '@org/ui-mobile';
+import { DishCard, formatPaiseAsInr, parseDecimalStringToPaise } from '@org/ui-mobile';
 import { resolveApiMediaUrl } from '../../config/api';
 
 export interface RestaurantMenuVariant {
@@ -227,8 +227,7 @@ interface MenuCardCallbacks {
 }
 
 /**
- * 2-column Recommended product card alignment:
- * equal-aspect image on top, veg/bestseller + rating row, title, and price bottom-left / ADD bottom-right.
+ * 2-column Recommended dish card reusing the shared DishCard.
  */
 export function RecommendedGridCard({
   item,
@@ -236,81 +235,37 @@ export function RecommendedGridCard({
   isStoreOpen,
   onPress,
   onAdd,
-  onDecrease,
   onOpenOptions,
-}: MenuCardCallbacks) {
+  onViewCart,
+}: MenuCardCallbacks & { onViewCart?: () => void }) {
   const firstImage = resolveApiMediaUrl(item.images[0]?.url);
   const displayPricePaise = parseDecimalStringToPaise(
     item.variants.length ? (item.variants[0]?.price ?? item.basePrice) : item.basePrice,
   );
-  const compareAtPaise = item.compareAtPrice ? parseDecimalStringToPaise(item.compareAtPrice) : 0;
-  const showCompareAt = !item.variants.length && compareAtPaise > displayPricePaise;
+  const compareAtPaise =
+    !item.variants.length && item.compareAtPrice
+      ? parseDecimalStringToPaise(item.compareAtPrice)
+      : null;
+  const isCustomizable = item.variants.length > 0 || (item.modifierGroups?.length ?? 0) > 0;
 
   return (
-    <View className="flex-1 justify-between rounded-2xl border border-[#ECEEF2] bg-white p-2.5">
-      <PressableFeedback
-        onPress={onPress}
-        accessibilityRole="button"
-        accessibilityLabel={`View ${item.name}`}
-        className="active:opacity-90"
-      >
-        <View className="aspect-[4/3] w-full overflow-hidden rounded-xl bg-[#F3F4F6]">
-          {firstImage ? (
-            <Image
-              source={{ uri: firstImage }}
-              className="h-full w-full"
-              resizeMode="cover"
-            />
-          ) : (
-            <View className="h-full w-full items-center justify-center bg-[#F3F4F6]">
-              <HugeiconsIcon icon={Restaurant01Icon} size={26} color="#9CA3AF" />
-            </View>
-          )}
-        </View>
-
-        <View className="mt-2 min-h-[20px] flex-row items-center justify-between gap-1">
-          <View className="min-w-0 flex-1 flex-row items-center gap-1">
-            <VegNonVegIndicator isVegetarian={item.isVegetarian} size="sm" />
-            {item.isFeatured ? <BestsellerBadge /> : null}
-          </View>
-          <RatingBadge
-            ratingAverage={item.ratingAverage}
-            ratingCount={item.ratingCount}
-            compact
-          />
-        </View>
-
-        <Text
-          className="mt-1.5 text-[14px] leading-[18px] font-bold text-[#1C1E21]"
-          numberOfLines={2}
-        >
-          {item.name}
-        </Text>
-      </PressableFeedback>
-
-      <View className="mt-3 flex-row items-end justify-between gap-1.5">
-        <View className="min-w-0 flex-1 pb-1">
-          {showCompareAt ? (
-            <Text className="text-[10px] text-[#9CA3AF] line-through">
-              {formatPaiseAsInr(compareAtPaise)}
-            </Text>
-          ) : null}
-          <Text className="text-[14px] font-extrabold text-[#1C1E21]" numberOfLines={1}>
-            {formatPaiseAsInr(displayPricePaise)}
-          </Text>
-        </View>
-
-        <MenuAddButton
-          item={item}
-          totalQuantity={totalQuantity}
-          isStoreOpen={isStoreOpen}
-          compact
-          onAdd={onAdd}
-          onDecrease={onDecrease}
-          onOpenOptions={onOpenOptions}
-        />
-      </View>
-    </View>
+    <DishCard
+      name={item.name}
+      pricePaise={displayPricePaise}
+      compareAtPricePaise={compareAtPaise}
+      imageUrl={firstImage}
+      isVegetarian={item.isVegetarian}
+      isFeatured={item.isFeatured}
+      ratingAverage={item.ratingAverage}
+      ratingCount={item.ratingCount}
+      isOpen={isStoreOpen}
+      isAvailable={item.isAvailable}
+      quantityInCart={totalQuantity}
+      fullWidth
+      onOpen={onPress}
+      onAdd={isCustomizable ? onOpenOptions : onAdd}
+      onViewCart={onViewCart}
+    />
   );
 }
 
