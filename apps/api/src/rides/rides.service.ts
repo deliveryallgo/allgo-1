@@ -974,6 +974,16 @@ export class RidesService {
           );
         }
 
+        const claimRes = await tx.execute(
+          sql`SELECT claim_partner(${partnerId}::uuid, 'ride', ${requestId}::uuid) AS ok`,
+        );
+        const claimed = Boolean((claimRes.rows?.[0] as { ok?: boolean } | undefined)?.ok);
+        if (!claimed) {
+          throw new BadRequestException(
+            'You are currently busy on another delivery, laundry, or ride job',
+          );
+        }
+
         const [updatedReq] = await tx
           .update(rideRequests)
           .set({ status: RIDE_STATUSES.PARTNER_ASSIGNED })
@@ -1243,6 +1253,16 @@ export class RidesService {
           );
         }
 
+        const claimRes = await tx.execute(
+          sql`SELECT claim_partner(${partnerId}::uuid, 'ride', ${requestId}::uuid) AS ok`,
+        );
+        const claimed = Boolean((claimRes.rows?.[0] as { ok?: boolean } | undefined)?.ok);
+        if (!claimed) {
+          throw new BadRequestException(
+            'You are currently busy on another delivery, laundry, or ride job',
+          );
+        }
+
         const [reqRow] = await tx
           .update(rideRequests)
           .set({ status: RIDE_STATUSES.PARTNER_ASSIGNED })
@@ -1435,6 +1455,7 @@ export class RidesService {
           inArray(rideTrips.status, [
             RIDE_STATUSES.PARTNER_ASSIGNED,
             RIDE_STATUSES.PARTNER_ARRIVING,
+            RIDE_STATUSES.PARTNER_ARRIVED,
           ]),
         ),
       )

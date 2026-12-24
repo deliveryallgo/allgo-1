@@ -586,10 +586,11 @@ export default function MerchantRegisterScreen() {
       let createdId = `item-${Date.now()}`;
       if (menuVertical === MERCHANT_VERTICALS.LAUNDRY) {
         const created = await mobileMerchantApi.request<{ id?: string }>(
-          `/laundry/shops/${storeId}/services`,
+          '/laundry/services',
           {
             method: 'POST',
             body: JSON.stringify({
+              storeId,
               name: values.name,
               category: String(extra['category'] || 'wash_fold'),
               unitType: String(extra['unitType'] || 'kg'),

@@ -358,20 +358,12 @@ export function ParcelPorterPanel() {
       const formData = new FormData();
       formData.append('file', file);
       const base = API_BASE.replace(/\/+$/, '');
-      let res = await fetch(`${base}/api/uploads/parcel`, {
+      const res = await fetch(`${base}/api/uploads/avatar`, {
         method: 'POST',
         body: formData,
         headers: { 'x-app-id': APP_IDS.CUSTOMER },
         credentials: 'include',
       });
-      if (res.status === 404) {
-        res = await fetch(`${base}/api/uploads/avatar`, {
-          method: 'POST',
-          body: formData,
-          headers: { 'x-app-id': APP_IDS.CUSTOMER },
-          credentials: 'include',
-        });
-      }
       const json = (await res.json()) as {
         success?: boolean;
         data?: { url?: string };

@@ -85,6 +85,7 @@ const NAV_ITEMS = [
   { id: 'orders', label: 'Incoming Orders' },
   { id: 'laundry', label: 'Laundry Hub' },
   { id: 'plans', label: 'Subscription Plans' },
+  { id: 'offers', label: 'Offers' },
   { id: 'devices', label: 'Devices' },
 ];
 

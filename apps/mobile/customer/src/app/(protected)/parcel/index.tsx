@@ -535,18 +535,10 @@ export default function CustomerParcelScreen() {
         name: asset.name,
         type: asset.type || 'image/jpeg',
       } as unknown as Blob);
-      let uploaded: { url: string };
-      try {
-        uploaded = await mobileCustomerApi.request<{ url: string }>('/uploads/parcel', {
-          method: 'POST',
-          body: formData,
-        });
-      } catch {
-        uploaded = await mobileCustomerApi.request<{ url: string }>('/uploads/avatar', {
-          method: 'POST',
-          body: formData,
-        });
-      }
+      const uploaded = await mobileCustomerApi.request<{ url: string }>('/uploads/avatar', {
+        method: 'POST',
+        body: formData,
+      });
       setParcelImageUrl(uploaded.url);
     } catch (err) {
       showToast({

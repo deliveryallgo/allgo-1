@@ -579,7 +579,7 @@ export default function MerchantProductDetailScreen() {
           method: 'POST',
           body: JSON.stringify({
             name: variantName.trim(),
-            priceDelta: delta,
+            price: delta,
           }),
         },
       );

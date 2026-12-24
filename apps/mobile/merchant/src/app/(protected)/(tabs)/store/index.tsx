@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState } from 'react';
 import {
   ScrollView,
@@ -99,10 +100,13 @@ export default function MerchantStoreScreen() {
     }
   }, [identity, refreshIdentity, showToast]);
 
+  const loadStoreProfileRef = useRef(loadStoreProfile);
+  loadStoreProfileRef.current = loadStoreProfile;
+
   useEffect(() => {
     setLoading(true);
-    void loadStoreProfile().finally(() => setLoading(false));
-  }, [loadStoreProfile]);
+    void loadStoreProfileRef.current().finally(() => setLoading(false));
+  }, []);
 
   if (loading) {
     return (

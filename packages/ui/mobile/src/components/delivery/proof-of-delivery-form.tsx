@@ -40,7 +40,7 @@ export function ProofOfDeliveryForm({
         placeholder="Recipient name"
         className="min-h-11 rounded-xl border border-border bg-background px-3 text-sm text-foreground"
       />
-      <OtpInput value={otpCode} onChangeText={setOtpCode} length={4} />
+      <OtpInput value={otpCode} onChangeText={setOtpCode} length={6} />
       <Input
         value={notes}
         onChangeText={setNotes}

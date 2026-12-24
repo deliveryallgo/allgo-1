@@ -41,7 +41,11 @@ interface OrderDetailResponse extends OrderSummary {
   items?: OrderDetailItem[];
   customerName?: string | null;
   customerPhone?: string | null;
+  recipientName?: string | null;
+  recipientPhone?: string | null;
   deliveryAddress?: string | null;
+  deliveryAddressSnapshot?: string | null;
+  driver?: { name?: string | null; phone?: string | null } | null;
   notes?: string | null;
   cutleryRequested?: boolean;
   estimatedPrepMinutes?: number | null;
@@ -204,7 +208,7 @@ export default function MerchantOrderDetailScreen() {
 
   const itemRows: OrderItemRow[] = (order.items ?? []).map((item) => ({
     id: item.id,
-    name: item.itemName ?? item.name ?? 'Item',
+    name: item.itemNameSnapshot ?? item.itemName ?? item.name ?? 'Item',
     quantity: item.quantity,
     unitPrice: item.unitPrice,
   }));
@@ -288,22 +292,36 @@ export default function MerchantOrderDetailScreen() {
               {order.paymentStatus.replaceAll('_', ' ')}
             </Text>
           </View>
-          {order.customerName ? (
+          {(order.recipientName ?? order.customerName) ? (
             <View className="flex-row justify-between">
               <Text className="text-xs text-muted">Customer</Text>
-              <Text className="text-xs font-medium text-foreground">{order.customerName}</Text>
+              <Text className="text-xs font-medium text-foreground">
+                {order.recipientName ?? order.customerName}
+              </Text>
             </View>
           ) : null}
-          {order.customerPhone ? (
+          {(order.recipientPhone ?? order.customerPhone) ? (
             <View className="flex-row justify-between">
               <Text className="text-xs text-muted">Phone</Text>
-              <Text className="text-xs font-medium text-foreground">{order.customerPhone}</Text>
+              <Text className="text-xs font-medium text-foreground">
+                {order.recipientPhone ?? order.customerPhone}
+              </Text>
             </View>
           ) : null}
-          {order.deliveryAddress ? (
+          {(order.deliveryAddressSnapshot ?? order.deliveryAddress) ? (
             <View className="gap-1 pt-1">
               <Text className="text-xs text-muted">Delivery Address</Text>
-              <Text className="text-xs font-medium text-foreground">{order.deliveryAddress}</Text>
+              <Text className="text-xs font-medium text-foreground">
+                {order.deliveryAddressSnapshot ?? order.deliveryAddress}
+              </Text>
+            </View>
+          ) : null}
+          {order.driver ? (
+            <View className="flex-row justify-between">
+              <Text className="text-xs text-muted">Driver</Text>
+              <Text className="text-xs font-medium text-foreground">
+                {[order.driver.name, order.driver.phone].filter(Boolean).join(' • ') || 'Assigned'}
+              </Text>
             </View>
           ) : null}
           {order.notes ? (

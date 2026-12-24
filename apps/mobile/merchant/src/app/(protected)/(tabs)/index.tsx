@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { Button, Card, Chip, Typography } from 'heroui-native';
@@ -125,10 +125,13 @@ export default function MerchantDashboardScreen() {
     }
   }, [activeStore, identity, refreshIdentity, refreshStudioBootstrap]);
 
+  const loadDashboardRef = useRef(loadDashboard);
+  loadDashboardRef.current = loadDashboard;
+
   useEffect(() => {
     setLoading(true);
-    void loadDashboard().finally(() => setLoading(false));
-  }, [loadDashboard]);
+    void loadDashboardRef.current().finally(() => setLoading(false));
+  }, [activeStore?.id]);
 
   const { status: streamStatus } = useMerchantEventsStream({
     enabled: Boolean(storeId),

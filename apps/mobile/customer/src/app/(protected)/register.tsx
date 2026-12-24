@@ -48,6 +48,8 @@ export default function CustomerRegisterScreen() {
   const [contactEmail, setContactEmail] = useState('');
   const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [adultConfirmed, setAdultConfirmed] = useState(false);
+  const [termsAccepted, setTermsAccepted] = useState(false);
   const [addressLine1, setAddressLine1] = useState('');
   const [city, setCity] = useState('');
   const [stateName, setStateName] = useState('');
@@ -244,6 +246,22 @@ export default function CustomerRegisterScreen() {
       });
       return;
     }
+    if (!adultConfirmed) {
+      showToast({
+        title: 'Age Confirmation Required',
+        description: 'Please confirm that you are 18 years or older.',
+        tone: 'warning',
+      });
+      return;
+    }
+    if (!termsAccepted) {
+      showToast({
+        title: 'Consent Required',
+        description: 'Please accept the Terms of Service and Privacy Policy.',
+        tone: 'warning',
+      });
+      return;
+    }
     const trimmedName = displayName.trim();
     if (trimmedName.length < 2) {
       showToast({
@@ -278,6 +296,7 @@ export default function CustomerRegisterScreen() {
     try {
       const payload: Record<string, unknown> = {
         displayName: trimmedName,
+        avatarUrl,
       };
       if (trimmedEmail) {
         payload.contactEmail = trimmedEmail;
@@ -549,6 +568,52 @@ export default function CustomerRegisterScreen() {
                 </View>
               </View>
             ) : null}
+
+            <View className="mt-2 gap-3 rounded-2xl border border-border bg-surface p-4">
+              <PressableFeedback
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: adultConfirmed }}
+                onPress={() => setAdultConfirmed((prev) => !prev)}
+                isDisabled={isSubmitting}
+              >
+                <View className="flex-row items-center gap-3">
+                  <View
+                    className={`h-5 w-5 items-center justify-center rounded border ${
+                      adultConfirmed ? 'border-accent bg-accent' : 'border-border bg-background'
+                    }`}
+                  >
+                    {adultConfirmed ? (
+                      <Text className="text-xs font-bold text-accent-foreground">✓</Text>
+                    ) : null}
+                  </View>
+                  <Text className="flex-1 text-sm text-foreground">
+                    I confirm that I am 18 years of age or older.
+                  </Text>
+                </View>
+              </PressableFeedback>
+
+              <PressableFeedback
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: termsAccepted }}
+                onPress={() => setTermsAccepted((prev) => !prev)}
+                isDisabled={isSubmitting}
+              >
+                <View className="flex-row items-center gap-3">
+                  <View
+                    className={`h-5 w-5 items-center justify-center rounded border ${
+                      termsAccepted ? 'border-accent bg-accent' : 'border-border bg-background'
+                    }`}
+                  >
+                    {termsAccepted ? (
+                      <Text className="text-xs font-bold text-accent-foreground">✓</Text>
+                    ) : null}
+                  </View>
+                  <Text className="flex-1 text-sm text-foreground">
+                    I agree to the Terms of Service and Privacy Policy.
+                  </Text>
+                </View>
+              </PressableFeedback>
+            </View>
           </View>
         ) : null}
       </WizardShell>

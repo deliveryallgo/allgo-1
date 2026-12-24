@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Button, Card, Chip } from 'heroui-native';
@@ -152,8 +152,8 @@ export default function MerchantOrdersScreen() {
       ]);
       setOrders(orderList);
       setLaundryBookings(laundryList);
-      if (orderList[0] && !selectedOrderId) {
-        setSelectedOrderId(orderList[0].id);
+      if (orderList[0]) {
+        setSelectedOrderId((prev) => prev ?? orderList[0]!.id);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to fetch store orders';
@@ -164,12 +164,15 @@ export default function MerchantOrdersScreen() {
         tone: 'danger',
       });
     }
-  }, [accessibleVerticals, resolveStoreId, selectedOrderId, showToast]);
+  }, [accessibleVerticals, resolveStoreId, showToast]);
+
+  const loadOrdersRef = useRef(loadOrders);
+  loadOrdersRef.current = loadOrders;
 
   useEffect(() => {
     setLoading(true);
-    void loadOrders().finally(() => setLoading(false));
-  }, [loadOrders]);
+    void loadOrdersRef.current().finally(() => setLoading(false));
+  }, [activeStore?.id]);
 
   const { status: streamStatus } = useMerchantEventsStream({
     enabled: Boolean(storeId),

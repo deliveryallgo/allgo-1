@@ -140,7 +140,7 @@ export const API_ENDPOINTS = {
   },
   uploads: {
     avatar: () => '/uploads/avatar',
-    parcel: () => '/uploads/parcel',
+    parcel: () => '/uploads/avatar',
   },
 } as const;
 

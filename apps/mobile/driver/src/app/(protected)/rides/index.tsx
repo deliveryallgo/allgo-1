@@ -319,6 +319,9 @@ export default function DriverRidesScreen() {
         body: {
           ...(waitingMinutes !== undefined ? { waitingMinutes } : {}),
           ...(tollFee !== undefined ? { tollFee } : {}),
+          ...(activeTrip.paymentMethod?.toLowerCase() === 'cash'
+            ? { cashCollected: true }
+            : {}),
         },
       });
       if (res.queued) {

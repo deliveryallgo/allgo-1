@@ -134,6 +134,14 @@ export default function ProductDetailsScreen() {
     () => comboItems.reduce((sum, entry) => sum + (Number(entry.quantity) || 0), 0),
     [comboItems],
   );
+  const galleryImages = useMemo(() => {
+    const urls = (item?.images ?? [])
+      .map((img) => resolveApiMediaUrl(img.url))
+      .filter((u): u is string => Boolean(u));
+    if (urls.length > 0) return urls;
+    const single = resolveApiMediaUrl(item?.imageUrl ?? null);
+    return single ? [single] : [];
+  }, [item?.imageUrl, item?.images]);
 
   if (loading) {
     return (
@@ -164,14 +172,6 @@ export default function ProductDetailsScreen() {
     );
   }
 
-  const galleryImages = useMemo(() => {
-    const urls = (item?.images ?? [])
-      .map((img) => resolveApiMediaUrl(img.url))
-      .filter((u): u is string => Boolean(u));
-    if (urls.length > 0) return urls;
-    const single = resolveApiMediaUrl(item?.imageUrl ?? null);
-    return single ? [single] : [];
-  }, [item?.imageUrl, item?.images]);
   const heroImage = galleryImages[selectedImageIndex] ?? galleryImages[0] ?? null;
   const unitPricePaise = parseDecimalStringToPaise(activeVariant?.price ?? item.basePrice);
   const activeMrpRaw =

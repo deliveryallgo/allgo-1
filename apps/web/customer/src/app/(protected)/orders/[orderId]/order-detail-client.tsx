@@ -12,10 +12,14 @@ import {
   IssueClaimSheet,
   MapPreview,
   OrderStatusTimeline,
+  PaymentGatewayModal,
   PriceSummary,
   StarRatingForm,
   appToast,
   useLiveEvents,
+  type PaymentCheckoutPayload,
+  type PaymentGatewayProvider,
+  type PaymentGatewayStatus,
 } from '@org/ui-web';
 import { formatCurrency } from '@org/utils';
 import { CustomerShell } from '../../../../components/customer-shell';
@@ -98,6 +102,26 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [paymentModal, setPaymentModal] = useState<{
+    open: boolean;
+    orderId: string | null;
+    provider: PaymentGatewayProvider | null;
+    status: PaymentGatewayStatus;
+    amountLabel?: string;
+    providerTransactionId: string | null;
+    checkoutPayload: PaymentCheckoutPayload | null;
+    clientSecret: string | null;
+    message: string | null;
+  }>({
+    open: false,
+    orderId: null,
+    provider: null,
+    status: 'idle',
+    providerTransactionId: null,
+    checkoutPayload: null,
+    clientSecret: null,
+    message: null,
+  });
   const [showReview, setShowReview] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [invoiceData, setInvoiceData] = useState<OrderGstInvoice | null>(null);
@@ -194,9 +218,32 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
                         onPress={async () => {
                           setBusyAction('pay');
                           try {
-                            await customerApi.post(`/orders/${order.id}/payment/initiate`);
-                            appToast.success('Payment completed');
-                            await loadOrder();
+                            const payRes = await customerApi.post<{
+                              status?: string;
+                              provider?: PaymentGatewayProvider | null;
+                              providerTransactionId?: string | null;
+                              checkoutPayload?: PaymentCheckoutPayload | null;
+                              clientSecret?: string | null;
+                            }>(`/orders/${encodeURIComponent(order.id)}/payment/initiate`);
+                            const isCaptured = payRes.status === 'captured';
+                            const amountLabel = formatCurrency(order.totalAmount, order.currency);
+                            setPaymentModal({
+                              open: true,
+                              orderId: order.id,
+                              provider: payRes.provider ?? (isCaptured ? 'mock' : 'razorpay'),
+                              status: isCaptured ? 'success' : 'pending',
+                              amountLabel,
+                              providerTransactionId: payRes.providerTransactionId ?? null,
+                              checkoutPayload: payRes.checkoutPayload ?? null,
+                              clientSecret: payRes.clientSecret ?? null,
+                              message: isCaptured
+                                ? 'Payment confirmed! Your order is now confirmed.'
+                                : 'Complete your payment in the gateway window to confirm this order.',
+                            });
+                            if (isCaptured) {
+                              appToast.success('Payment completed');
+                              await loadOrder();
+                            }
                           } catch (err) {
                             appToast.danger(
                               'Payment failed',
@@ -608,6 +655,64 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
           />
         ) : null}
       </div>
+
+      <PaymentGatewayModal
+        open={paymentModal.open}
+        title="Order Online Payment"
+        provider={paymentModal.provider}
+        status={paymentModal.status}
+        amountLabel={paymentModal.amountLabel}
+        providerTransactionId={paymentModal.providerTransactionId}
+        checkoutPayload={paymentModal.checkoutPayload}
+        clientSecret={paymentModal.clientSecret}
+        message={paymentModal.message}
+        onCheckStatus={
+          paymentModal.orderId
+            ? () => {
+                const id = paymentModal.orderId!;
+                void (async () => {
+                  try {
+                    const updated = await customerApi.get<OrderDetailResponse>(
+                      `/orders/${encodeURIComponent(id)}`,
+                    );
+                    if (
+                      updated.paymentStatus === 'captured' ||
+                      updated.status !== 'payment_pending'
+                    ) {
+                      setPaymentModal((prev) => ({
+                        ...prev,
+                        status: 'success',
+                        message: 'Payment confirmed! Your order is now confirmed.',
+                      }));
+                      await loadOrder();
+                    } else {
+                      setPaymentModal((prev) => ({
+                        ...prev,
+                        status: 'pending',
+                        message: `Payment status is "${updated.paymentStatus ?? 'pending'}".`,
+                      }));
+                    }
+                  } catch (err) {
+                    setPaymentModal((prev) => ({
+                      ...prev,
+                      status: 'failed',
+                      message: err instanceof Error ? err.message : 'Unable to verify payment',
+                    }));
+                  }
+                })();
+              }
+            : undefined
+        }
+        onClose={() => {
+          setPaymentModal((prev) => ({ ...prev, open: false }));
+          void loadOrder();
+        }}
+        primaryActionLabel="Done"
+        onPrimaryAction={() => {
+          setPaymentModal((prev) => ({ ...prev, open: false }));
+          void loadOrder();
+        }}
+      />
     </CustomerShell>
   );
 }

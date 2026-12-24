@@ -16,7 +16,7 @@ import type { Request, Response } from 'express';
 const SKIP_RATE_LIMIT_KEY = 'allgo:skip_rate_limit';
 const THROTTLE_OPTIONS_KEY = 'allgo:throttle_options';
 const DEFAULT_TTL_MS = 60_000;
-const DEFAULT_LIMIT = 120;
+const DEFAULT_LIMIT = process.env['NODE_ENV'] === 'production' ? 120 : 600;
 
 const MAX_IN_MEMORY_BUCKETS = 10_000;
 const REDIS_CMD_TIMEOUT_MS = 500;

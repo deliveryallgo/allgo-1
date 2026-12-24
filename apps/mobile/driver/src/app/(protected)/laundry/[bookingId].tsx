@@ -274,11 +274,11 @@ export default function DriverLaundryLegDetailScreen() {
 
       const cookie = await mobileDriverAuthClient.getCookie();
       const deviceId = await mobileDriverAuthClient.getDeviceId();
-      const headers: Record<string, string> = {};
+      const headers: Record<string, string> = { 'x-app-id': 'driver' };
       if (cookie) headers['Cookie'] = cookie;
       if (deviceId) headers['x-device-id'] = deviceId;
 
-      const response = await fetch(`${apiBase}/uploads/partner-document`, {
+      const response = await fetch(`${apiBase}/api/uploads/delivery-proof`, {
         method: 'POST',
         headers,
         body: formData,

@@ -217,10 +217,13 @@ export default function MerchantProductsScreen() {
     }
   }, [accessibleVerticals, activeStore?.id, identity, refreshIdentity, showToast]);
 
+  const loadItemsRef = useRef(loadItems);
+  loadItemsRef.current = loadItems;
+
   useEffect(() => {
     setLoading(true);
-    void loadItems().finally(() => setLoading(false));
-  }, [loadItems]);
+    void loadItemsRef.current().finally(() => setLoading(false));
+  }, [activeStore?.id]);
 
   const handleOpenCreate = () => {
     if (hasStudioVerticals) {

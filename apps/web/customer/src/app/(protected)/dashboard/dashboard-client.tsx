@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { ApiClientError } from '@org/api-client';
+import { APP_IDS } from '@org/constants';
 import { Button, Card, Chip, Form, Link } from '@heroui/react';
 import {
   AppButton,
@@ -24,7 +25,7 @@ import {
 } from '@org/ui-web';
 import type { AuthenticatedIdentity, FareEstimateResult } from '@org/types';
 import { formatCurrency, formatDistanceKm } from '@org/utils';
-import { customerApi, customerAuthClient } from '../../../lib/auth';
+import { API_BASE, customerApi, customerAuthClient } from '../../../lib/auth';
 import {
   CustomerAddressesPanel,
   CustomerMyRidesPanel,
@@ -342,10 +343,48 @@ export default function CustomerPage({ initialTab }: { initialTab?: string }) {
     void loadNearby();
   }, [loadData, loadNearby]);
 
+  const [avatarUrl, setAvatarUrl] = useState('');
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+
+  async function handleAvatarChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setUploadingAvatar(true);
+    setErrorMessage(null);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const base = API_BASE.replace(/\/+$/, '');
+      const res = await fetch(`${base}/api/uploads/avatar`, {
+        method: 'POST',
+        body: formData,
+        headers: { 'x-app-id': APP_IDS.CUSTOMER },
+        credentials: 'include',
+      });
+      const json = (await res.json()) as {
+        success?: boolean;
+        data?: { url?: string };
+        error?: { message?: string };
+      };
+      if (!res.ok || !json.success || !json.data?.url) {
+        throw new Error(json.error?.message || 'Unable to upload profile photo');
+      }
+      setAvatarUrl(json.data.url);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to upload profile photo');
+    } finally {
+      setUploadingAvatar(false);
+    }
+  }
+
   async function handleOnboard(e: FormEvent) {
     e.preventDefault();
     setStatusMessage(null);
     setErrorMessage(null);
+    if (!avatarUrl) {
+      setErrorMessage('Please upload a profile photo to complete your profile');
+      return;
+    }
     if (!stateName.trim() || !postalCode.trim()) {
       setErrorMessage('State and postal code are required');
       return;
@@ -367,6 +406,7 @@ export default function CustomerPage({ initialTab }: { initialTab?: string }) {
       setLon(coords.longitude);
       await customerApi.post('/customers/onboard', {
         displayName,
+        avatarUrl,
         defaultAddress: {
           label: 'Home',
           addressLine1,
@@ -569,6 +609,24 @@ export default function CustomerPage({ initialTab }: { initialTab?: string }) {
                   {errorMessage}
                 </div>
               ) : null}
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="dashboard-avatar-upload" className="text-sm font-medium text-foreground">
+                  Profile Photo <span className="text-danger">*</span>
+                </label>
+                <input
+                  id="dashboard-avatar-upload"
+                  type="file"
+                  accept="image/*"
+                  disabled={uploadingAvatar}
+                  onChange={handleAvatarChange}
+                  className="block w-full rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground file:mr-3 file:rounded-lg file:border-0 file:bg-accent file:px-3 file:py-1 file:text-xs file:font-medium file:text-accent-foreground"
+                />
+                {uploadingAvatar ? (
+                  <p className="text-xs text-muted">Uploading photo...</p>
+                ) : avatarUrl ? (
+                  <p className="text-xs text-success">Profile photo uploaded.</p>
+                ) : null}
+              </div>
               <AppInput
                 name="displayName"
                 label="Your Name"

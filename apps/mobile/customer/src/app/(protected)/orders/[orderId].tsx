@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
 import { Button, Input, PressableFeedback } from 'heroui-native';
 import type { OrderSummary } from '@org/types';
 import {
@@ -22,6 +23,7 @@ import {
   OrderDetailHeader,
   OrderItemsList,
   OrderStatusTimeline,
+  PaymentGatewaySheet,
   ReviewForm,
   RideHandoffBanner,
   mobileAppName,
@@ -29,6 +31,9 @@ import {
   useToast,
   AppLoader,
   AppRefreshControl,
+  type PaymentCheckoutPayload as MobilePaymentCheckoutPayload,
+  type PaymentGatewayProvider as MobilePaymentGatewayProvider,
+  type PaymentGatewayStatus as MobilePaymentGatewayStatus,
 } from '@org/ui-mobile';
 import { mobileCustomerApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
@@ -235,6 +240,25 @@ export default function OrderDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
+  const [paymentSheet, setPaymentSheet] = useState<{
+    visible: boolean;
+    orderId: string | null;
+    provider: MobilePaymentGatewayProvider | null;
+    status: MobilePaymentGatewayStatus;
+    message: string | null;
+    providerTransactionId: string | null;
+    checkoutPayload: MobilePaymentCheckoutPayload | null;
+    clientSecret: string | null;
+  }>({
+    visible: false,
+    orderId: null,
+    provider: null,
+    status: 'idle',
+    message: null,
+    providerTransactionId: null,
+    checkoutPayload: null,
+    clientSecret: null,
+  });
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [cancelSheetOpen, setCancelSheetOpen] = useState(false);
@@ -566,11 +590,31 @@ export default function OrderDetailScreen() {
             onPress={async () => {
               setActionBusy(true);
               try {
-                await mobileCustomerApi.request(`/orders/${order.id}/payment/initiate`, {
+                const payRes = await mobileCustomerApi.request<{
+                  status?: string;
+                  provider?: MobilePaymentGatewayProvider | null;
+                  providerTransactionId?: string | null;
+                  checkoutPayload?: MobilePaymentCheckoutPayload | null;
+                  clientSecret?: string | null;
+                }>(`/orders/${encodeURIComponent(order.id)}/payment/initiate`, {
                   method: 'POST',
                 });
-                showToast({ title: 'Payment initiated', tone: 'success' });
-                await loadOrder();
+                const isCaptured = payRes.status === 'captured';
+                setPaymentSheet({
+                  visible: true,
+                  orderId: order.id,
+                  provider: payRes.provider ?? (isCaptured ? 'mock' : 'razorpay'),
+                  status: isCaptured ? 'success' : 'pending',
+                  message: isCaptured
+                    ? 'Payment confirmed! Your order is now confirmed.'
+                    : `Payment status is "${payRes.status ?? 'pending'}". Complete checkout or check status below.`,
+                  providerTransactionId: payRes.providerTransactionId ?? null,
+                  checkoutPayload: payRes.checkoutPayload ?? null,
+                  clientSecret: payRes.clientSecret ?? null,
+                });
+                if (isCaptured) {
+                  await loadOrder();
+                }
               } catch (err) {
                 showToast({
                   title: 'Payment failed',
@@ -1048,6 +1092,61 @@ export default function OrderDetailScreen() {
           </Button>
         </View>
       </BottomSheet>
+
+      <PaymentGatewaySheet
+        visible={paymentSheet.visible}
+        title="Order Payment"
+        provider={paymentSheet.provider}
+        status={paymentSheet.status}
+        message={paymentSheet.message}
+        providerTransactionId={paymentSheet.providerTransactionId}
+        checkoutPayload={paymentSheet.checkoutPayload}
+        clientSecret={paymentSheet.clientSecret}
+        onOpenCheckout={async (url) => {
+          await WebBrowser.openBrowserAsync(url);
+        }}
+        onCheckStatus={
+          paymentSheet.orderId
+            ? () => {
+                const id = paymentSheet.orderId!;
+                void (async () => {
+                  try {
+                    const updated = await mobileCustomerApi.request<OrderDetail>(
+                      `/orders/${encodeURIComponent(id)}`,
+                    );
+                    if (
+                      updated.paymentStatus === 'captured' ||
+                      updated.status !== 'payment_pending'
+                    ) {
+                      setPaymentSheet((prev) => ({
+                        ...prev,
+                        status: 'success',
+                        message: 'Payment confirmed! Your order is now confirmed.',
+                      }));
+                      await loadOrder();
+                    } else {
+                      setPaymentSheet((prev) => ({
+                        ...prev,
+                        status: 'pending',
+                        message: `Payment status is "${updated.paymentStatus ?? 'pending'}".`,
+                      }));
+                    }
+                  } catch (err) {
+                    setPaymentSheet((prev) => ({
+                      ...prev,
+                      status: 'failed',
+                      message: err instanceof Error ? err.message : 'Unable to verify payment',
+                    }));
+                  }
+                })();
+              }
+            : undefined
+        }
+        onClose={() => {
+          setPaymentSheet((prev) => ({ ...prev, visible: false }));
+          void loadOrder();
+        }}
+      />
     </ScrollView>
   );
 }

@@ -1208,19 +1208,33 @@ export class LaundryService {
         ? { pickupPartnerId: identity.mobilityPartner.id, status: 'pickup_assigned' }
         : { deliveryPartnerId: identity.mobilityPartner.id, status: 'out_for_delivery' };
 
-    const [updated] = await db
-      .update(laundryBookings)
-      .set({ ...patch, updatedAt: new Date() })
-      .where(
-        and(
-          eq(laundryBookings.id, booking.id),
-          eq(laundryBookings.status, expectedStatus),
-          leg === 'pickup'
-            ? isNull(laundryBookings.pickupPartnerId)
-            : isNull(laundryBookings.deliveryPartnerId),
-        ),
-      )
-      .returning();
+    const updated = await db.transaction(async (tx) => {
+      const claimRes = await tx.execute(
+        sql`SELECT claim_partner(${identity.mobilityPartner!.id}::uuid, 'laundry', ${bookingId}::uuid) AS ok`,
+      );
+      const claimed = Boolean((claimRes.rows?.[0] as { ok?: boolean } | undefined)?.ok);
+      if (!claimed) {
+        throw new BadRequestException(
+          'You are currently busy on another ride or delivery job',
+        );
+      }
+
+      const [row] = await tx
+        .update(laundryBookings)
+        .set({ ...patch, updatedAt: new Date() })
+        .where(
+          and(
+            eq(laundryBookings.id, booking.id),
+            eq(laundryBookings.status, expectedStatus),
+            leg === 'pickup'
+              ? isNull(laundryBookings.pickupPartnerId)
+              : isNull(laundryBookings.deliveryPartnerId),
+          ),
+        )
+        .returning();
+
+      return row;
+    });
 
     if (!updated) {
       throw new BadRequestException(`Laundry ${leg} leg is no longer available`);

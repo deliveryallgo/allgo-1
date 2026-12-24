@@ -1,12 +1,20 @@
+import { useEffect } from 'react';
 import { Stack } from 'expo-router';
 import { resolveIdentityRoute } from '@org/auth/client';
 import { useMobileStackScreenOptions } from '@org/ui-mobile';
+import { registerDriverPushToken } from '../../lib/push-notifications';
 import { useSession } from '../../store/session';
 
 export default function ProtectedLayout() {
   const stackScreenOptions = useMobileStackScreenOptions();
   const { identity } = useSession();
   const isHomeReady = resolveIdentityRoute(identity, 'driver') === 'home';
+
+  useEffect(() => {
+    const userId = identity?.user?.id;
+    if (!userId) return;
+    void registerDriverPushToken(userId);
+  }, [identity?.user?.id]);
 
   return (
     <Stack screenOptions={stackScreenOptions}>
