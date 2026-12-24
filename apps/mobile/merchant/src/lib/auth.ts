@@ -4,7 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 import { createApiClient } from '@org/api-client';
 import { createExpoAppAuthClient } from '@org/auth/expo-client';
 import { APP_IDS } from '@org/constants';
-import { registerApiGeocoder } from '@org/ui-mobile';
+import { registerApiGeocoder, resolveMediaUrl, type MobileFileAsset } from '@org/ui-mobile';
 
 export const MERCHANT_API_BASE =
   process.env['EXPO_PUBLIC_API_URL'] ||
@@ -69,3 +69,30 @@ export const mobileMerchantApi = createApiClient({
 });
 
 registerApiGeocoder(mobileMerchantApi);
+
+/**
+ * Resolves merchant media URLs (including relative `/api/media/...` paths and
+ * legacy API origins) against the active `MERCHANT_API_BASE`.
+ */
+export function resolveMerchantMediaUrl(url: string | null | undefined): string | null {
+  return resolveMediaUrl(url, MERCHANT_API_BASE);
+}
+
+/**
+ * Uploads an image asset via FormData to the given upload endpoint and returns its stored URL.
+ */
+export async function uploadMerchantMedia(
+  endpoint: '/uploads/avatar' | '/uploads/catalog-image' | '/uploads/partner-document',
+  asset: MobileFileAsset,
+): Promise<{ key?: string; url: string }> {
+  const formData = new FormData();
+  formData.append('file', {
+    uri: asset.uri,
+    name: asset.name,
+    type: asset.type,
+  } as unknown as Blob);
+  return mobileMerchantApi.request<{ key?: string; url: string }>(endpoint, {
+    method: 'POST',
+    body: formData,
+  });
+}

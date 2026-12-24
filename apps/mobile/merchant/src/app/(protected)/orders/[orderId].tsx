@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, ScrollView, Text, View } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
-import { Button, Card, Chip, Input, Typography } from 'heroui-native';
+import { Button, Card, Input, Typography } from 'heroui-native';
 import { ApiClientError } from '@org/api-client';
 import {
   ORDER_STATUSES,
@@ -46,14 +46,6 @@ interface OrderDetailResponse extends OrderSummary {
   cutleryRequested?: boolean;
   estimatedPrepMinutes?: number | null;
   deliveryInstructions?: string[];
-  bundleId?: string | null;
-  bundleStopIndex?: number | null;
-  bundleTotalStops?: number | null;
-  bundle?: {
-    id: string;
-    bundleNumber?: string | null;
-    status?: string | null;
-  } | null;
 }
 
 const REJECTION_REASONS = [
@@ -240,33 +232,6 @@ export default function MerchantOrderDetailScreen() {
         }
       >
         <OrderDetailHeader order={order} />
-
-        {order.bundleId ? (
-          <Card variant="secondary" className="gap-2 rounded-3xl border border-accent/30 p-4">
-            <View className="flex-row items-center justify-between gap-2">
-              <Chip size="sm" variant="secondary" color="accent">
-                <Chip.Label>OneGo Bundle Child Order</Chip.Label>
-              </Chip>
-              {typeof order.bundleStopIndex === 'number' ? (
-                <Text className="text-xs font-semibold text-foreground">
-                  Stop {order.bundleStopIndex + 1}
-                  {typeof order.bundleTotalStops === 'number'
-                    ? ` of ${order.bundleTotalStops}`
-                    : ''}
-                </Text>
-              ) : null}
-            </View>
-            <Text className="text-xs text-muted">
-              Bundle Ref:{' '}
-              {order.bundle?.bundleNumber ? `#${order.bundle.bundleNumber}` : order.bundleId}
-              {order.bundle?.status ? ` • ${order.bundle.status.replaceAll('_', ' ')}` : ''}
-            </Text>
-            <Text className="text-xs text-muted">
-              This order is part of a multi-store OneGo Bundle. Fulfill and mark ready for pickup as
-              usual.
-            </Text>
-          </Card>
-        ) : null}
 
         {showDetailPanel ? (
           <VerticalActionPanel

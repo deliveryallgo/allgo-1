@@ -42,6 +42,7 @@ import {
   AppLoader,
   AppRefreshControl,
 } from '@org/ui-mobile';
+import { resolveApiMediaUrl } from '../../../config/api';
 import { LocationPickerSheet } from '../../../components/location-picker-sheet';
 import { mobileCustomerApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
@@ -382,7 +383,7 @@ export default function StoreListingScreen() {
     const otherName = cartsByStore[otherStoreId]?.storeName ?? '';
     Alert.alert(
       'Cart from another store',
-      `Your cart has items from ${otherName}. Keep both for a bundle or clear the previous cart?`,
+      `Your cart has items from ${otherName}. Keep both carts or clear the previous cart?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -438,9 +439,9 @@ export default function StoreListingScreen() {
           className="gap-1.5 active:opacity-85"
         >
           <View className="relative">
-            {dish.imageUrl ? (
+            {resolveApiMediaUrl(dish.imageUrl) ? (
               <Image
-                source={{ uri: dish.imageUrl }}
+                source={{ uri: resolveApiMediaUrl(dish.imageUrl)! }}
                 className={`${compact ? 'h-24' : 'h-28'} w-full rounded-2xl bg-surface-secondary`}
                 resizeMode="cover"
               />
@@ -816,9 +817,9 @@ export default function StoreListingScreen() {
                 className="flex-row items-center gap-3 active:opacity-85"
               >
                 <View className="h-14 w-14 items-center justify-center overflow-hidden rounded-2xl bg-accent/10">
-                  {spotlightRestaurant.coverImageUrl ? (
+                  {resolveApiMediaUrl(spotlightRestaurant.coverImageUrl) ? (
                     <Image
-                      source={{ uri: spotlightRestaurant.coverImageUrl }}
+                      source={{ uri: resolveApiMediaUrl(spotlightRestaurant.coverImageUrl)! }}
                       className="h-full w-full"
                       resizeMode="cover"
                     />

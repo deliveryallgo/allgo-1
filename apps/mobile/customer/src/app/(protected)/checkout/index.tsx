@@ -17,7 +17,6 @@ import {
   AppEmptyState,
   AppKeyboardScrollView,
   BottomSheet,
-  BundlePromoBanner,
   type MobilePaymentCheckoutPayload,
   type MobilePaymentGatewayProvider,
   type MobilePaymentGatewayStatus,
@@ -963,26 +962,6 @@ export default function CustomerCheckoutScreen() {
           </View>
         ) : null}
       </View>
-
-      <BundlePromoBanner
-        badgeLabel="GROCERY + FOOD MULTI-CHECKOUT • 1 FEE"
-        title={
-          derivedOrderType === ORDER_TYPES.GROCERY
-            ? 'Add Restaurant Food in the Same Delivery'
-            : 'Add Instamart Groceries in the Same Delivery'
-        }
-        description="Combine 2–3 nearby Food or Grocery stores in one delivery with 1 shared fee (offer codes & Parcel/Ride excluded)."
-        ctaLabel={submitting ? 'Opening Multi-Checkout...' : '+ Add Store & Multi-Checkout →'}
-        onPress={() => {
-          if (submitting || !cartMerchantId) return;
-          showToast({
-            title: 'Cart ready for Multi-Checkout',
-            description: 'Add a 2nd store to unlock 1 shared delivery fee.',
-            tone: 'success',
-          });
-          router.push('/bundle');
-        }}
-      />
 
       {quoting ? (
         <View className="flex-row items-center gap-2 rounded-2xl border border-border bg-surface p-4">

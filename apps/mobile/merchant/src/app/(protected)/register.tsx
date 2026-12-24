@@ -35,7 +35,7 @@ import {
   type MobileFileAsset,
   type StoreFormValues,
 } from '@org/ui-mobile';
-import { mobileMerchantApi } from '../../lib/auth';
+import { mobileMerchantApi, uploadMerchantMedia } from '../../lib/auth';
 import { useSession } from '../../store/session';
 
 type OnboardResponse = {
@@ -542,19 +542,7 @@ export default function MerchantRegisterScreen() {
     async (asset: MobileFileAsset) => {
       setUploadingMenuImage(true);
       try {
-        const formData = new FormData();
-        formData.append('file', {
-          uri: asset.uri,
-          name: asset.name,
-          type: asset.type,
-        } as unknown as Blob);
-        const uploaded = await mobileMerchantApi.request<{ url: string }>(
-          '/uploads/catalog-image',
-          {
-            method: 'POST',
-            body: formData,
-          },
-        );
+        const uploaded = await uploadMerchantMedia('/uploads/catalog-image', asset);
         setMenuItemImageUrl(uploaded.url);
         showToast({ title: 'Menu item photo uploaded', tone: 'success' });
       } catch (err) {

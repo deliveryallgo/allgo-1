@@ -8,7 +8,6 @@ export const ordersApi = {
   create: <T>(body: unknown, headers?: Record<string, string>) =>
     customerApi.post<T>(API_ENDPOINTS.orders.create(), body, headers),
   quote: <T>(body: unknown) => customerApi.post<T>(API_ENDPOINTS.orders.quote(), body),
-  bundleQuote: <T>(body: unknown) => customerApi.post<T>(API_ENDPOINTS.orders.bundleQuote(), body),
   cancel: <T>(orderId: string, body?: unknown) =>
     customerApi.post<T>(API_ENDPOINTS.orders.cancel(orderId), body),
   review: <T>(orderId: string, body: unknown) =>

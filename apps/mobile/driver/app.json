@@ -17,7 +17,9 @@
         "NSLocationAlwaysAndWhenInUseUsageDescription": "AllGo Driver needs background location access to track active deliveries and rides when the app is minimized.",
         "NSCameraUsageDescription": "AllGo Driver needs camera access to capture proof of delivery photos.",
         "NSPhotoLibraryUsageDescription": "AllGo Driver needs photo library access to upload proof of delivery photos.",
-        "UIBackgroundModes": ["location"]
+        "UIBackgroundModes": [
+          "location"
+        ]
       },
       "icon": {
         "light": "./assets/images/icon.png",
@@ -66,6 +68,7 @@
       "eas": {
         "projectId": "0ed6cc99-958b-4555-9785-609e6e48b1cd"
       }
-    }
+    },
+    "owner": "allgodelivery"
   }
 }

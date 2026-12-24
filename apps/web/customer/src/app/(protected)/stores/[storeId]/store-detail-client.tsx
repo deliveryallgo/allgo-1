@@ -14,9 +14,9 @@ import {
   OfferBadge,
   appToast,
 } from '@org/ui-web';
-import { formatCurrency } from '@org/utils';
+import { formatCurrency, resolveMediaUrl } from '@org/utils';
 import { CustomerShell } from '../../../../components/customer-shell';
-import { customerApi } from '../../../../lib/auth';
+import { API_BASE, customerApi } from '../../../../lib/auth';
 
 interface StoreSummary {
   id: string;
@@ -505,7 +505,7 @@ export default function StoreDetailClient({ storeId }: { storeId: string }) {
                           itemType: item.itemType,
                           basePrice: Number(item.basePrice),
                           isAvailable: item.isAvailable && busyItemId !== item.id,
-                          imageUrl: item.images[0]?.url ?? null,
+                          imageUrl: resolveMediaUrl(item.images[0]?.url, API_BASE),
                         }}
                         quantityInCart={cartEntry?.quantity ?? 0}
                         onAdd={(id) => {

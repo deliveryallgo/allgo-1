@@ -15,16 +15,23 @@ import {
   AppRefreshControl,
   BottomSheet,
   BrandHeader,
+  FileUpload,
   ItemForm,
   MerchantItemRow,
   SearchBar,
   SegmentedControl,
   isGroceryStoreBusinessType,
+  isValidMediaInput,
   useToast,
   type ComboItemInput,
   type ExistingStoreItemOption,
+  type MobileFileAsset,
 } from '@org/ui-mobile';
-import { mobileMerchantApi } from '../../../../lib/auth';
+import {
+  mobileMerchantApi,
+  resolveMerchantMediaUrl,
+  uploadMerchantMedia,
+} from '../../../../lib/auth';
 import { useOfflineOutbox } from '../../../../lib/offline-outbox';
 import { useSession } from '../../../../store/session';
 
@@ -40,6 +47,8 @@ interface MerchantCatalogItem {
   isAvailable?: boolean;
   isCombo?: boolean;
   comboItems?: ComboItemInput[];
+  imageUrl?: string | null;
+  images?: Array<{ id?: string; url: string; altText?: string | null; sortOrder?: number }>;
 }
 
 interface LaundryServiceItem {
@@ -59,17 +68,6 @@ interface MerchantStoreSummary {
 }
 
 type CatalogFilter = 'all' | 'available' | 'unavailable' | 'combos';
-
-function isValidHttpsUrl(value: string): boolean {
-  const trimmed = value.trim();
-  if (!trimmed.startsWith('https://')) return false;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' && Boolean(parsed.hostname);
-  } catch {
-    return false;
-  }
-}
 
 function formatComboSummary(comboItems?: ComboItemInput[]): string | undefined {
   if (!comboItems || comboItems.length === 0) return undefined;
@@ -114,6 +112,10 @@ export default function MerchantProductsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [productImageUrl, setProductImageUrl] = useState('');
+  const [extraImageUrls, setExtraImageUrls] = useState<string[]>([]);
+  const [uploadingProductImage, setUploadingProductImage] = useState(false);
+  const [uploadingExtraImage, setUploadingExtraImage] = useState(false);
+  const [showUrlInput, setShowUrlInput] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
   const [creatingItem, setCreatingItem] = useState(false);
   const [formKey, setFormKey] = useState(0);
@@ -191,7 +193,11 @@ export default function MerchantProductsScreen() {
 
       const shouldFetchLaundry = accessibleVerticals.includes('laundry');
       const [list, services] = await Promise.all([
-        mobileMerchantApi.request<MerchantCatalogItem[]>(`/catalog/stores/${sid}/items`),
+        mobileMerchantApi
+          .request<MerchantCatalogItem[]>(`/catalog/stores/${sid}/inventory`)
+          .catch(() =>
+            mobileMerchantApi.request<MerchantCatalogItem[]>(`/catalog/stores/${sid}/items`),
+          ),
         shouldFetchLaundry
           ? mobileMerchantApi
               .request<LaundryServiceItem[]>(`/laundry/shops/${sid}/services`)
@@ -233,6 +239,43 @@ export default function MerchantProductsScreen() {
     setCreateVertical(isGroceryStore ? 'grocery' : 'food');
     setCreateOpen(true);
     setFormKey((prev) => prev + 1);
+  };
+
+  const handleUploadPrimaryImage = async (asset: MobileFileAsset) => {
+    setUploadingProductImage(true);
+    setImageError(null);
+    try {
+      const uploaded = await uploadMerchantMedia('/uploads/catalog-image', asset);
+      setProductImageUrl(uploaded.url);
+      showToast({ title: 'Product photo uploaded', tone: 'success' });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to upload product photo';
+      setImageError(msg);
+      showToast({ title: 'Upload failed', description: msg, tone: 'danger' });
+    } finally {
+      setUploadingProductImage(false);
+    }
+  };
+
+  const handleUploadExtraImage = async (asset: MobileFileAsset) => {
+    if (extraImageUrls.length >= 5) {
+      showToast({ title: 'Maximum 6 photos allowed per item', tone: 'warning' });
+      return;
+    }
+    setUploadingExtraImage(true);
+    try {
+      const uploaded = await uploadMerchantMedia('/uploads/catalog-image', asset);
+      setExtraImageUrls((prev) => (prev.includes(uploaded.url) ? prev : [...prev, uploaded.url]));
+      showToast({ title: 'Gallery photo added', tone: 'success' });
+    } catch (err) {
+      showToast({
+        title: 'Upload failed',
+        description: err instanceof Error ? err.message : 'Unable to upload photo',
+        tone: 'danger',
+      });
+    } finally {
+      setUploadingExtraImage(false);
+    }
   };
 
   const existingStoreItems = useMemo<ExistingStoreItemOption[]>(
@@ -376,25 +419,81 @@ export default function MerchantProductsScreen() {
                     </Button>
                   </View>
 
-                  <View className="gap-2">
-                    <Input
-                      value={productImageUrl}
-                      onChangeText={(text) => {
-                        setProductImageUrl(text);
-                        if (imageError) setImageError(null);
-                      }}
-                      placeholder="Image URL (required, https://...)"
-                      autoCapitalize="none"
-                      keyboardType="url"
+                  <View className="gap-2.5">
+                    <FileUpload
+                      label="Primary Product Photo *"
+                      accept="image/jpeg"
+                      maxSizeMb={10}
+                      value={resolveMerchantMediaUrl(productImageUrl) ?? undefined}
+                      isUploading={uploadingProductImage}
+                      onUpload={handleUploadPrimaryImage}
                     />
-                    {isValidHttpsUrl(productImageUrl) ? (
-                      <Image
-                        source={{ uri: productImageUrl.trim() }}
-                        accessibilityLabel="New item image preview"
-                        className="h-28 w-full rounded-2xl border border-border bg-background"
-                        resizeMode="cover"
+
+                    <Pressable
+                      onPress={() => setShowUrlInput((prev) => !prev)}
+                      accessibilityRole="button"
+                      className="self-start py-0.5"
+                    >
+                      <Text className="text-xs font-semibold text-accent">
+                        {showUrlInput ? 'Hide URL input' : 'Or enter image URL instead'}
+                      </Text>
+                    </Pressable>
+
+                    {showUrlInput ? (
+                      <Input
+                        value={productImageUrl}
+                        onChangeText={(text) => {
+                          setProductImageUrl(text);
+                          if (imageError) setImageError(null);
+                        }}
+                        placeholder="Image URL (https://..., http://..., or /api/media/...)"
+                        autoCapitalize="none"
+                        keyboardType="url"
                       />
                     ) : null}
+
+                    {activeCreateVertical !== 'laundry' && isValidMediaInput(productImageUrl) ? (
+                      <View className="gap-2 rounded-2xl border border-border bg-background p-3">
+                        <Text className="text-xs font-semibold text-foreground">
+                          Additional Photos (optional · {extraImageUrls.length}/5)
+                        </Text>
+                        {extraImageUrls.length > 0 ? (
+                          <View className="flex-row flex-wrap gap-2">
+                            {extraImageUrls.map((url, idx) => (
+                              <View key={`${url}-${idx}`} className="relative">
+                                <Image
+                                  source={{ uri: resolveMerchantMediaUrl(url) ?? url }}
+                                  className="h-16 w-16 rounded-xl border border-border bg-surface"
+                                  resizeMode="cover"
+                                />
+                                <Pressable
+                                  onPress={() =>
+                                    setExtraImageUrls((prev) =>
+                                      prev.filter((_, removeIdx) => removeIdx !== idx),
+                                    )
+                                  }
+                                  accessibilityRole="button"
+                                  accessibilityLabel="Remove extra photo"
+                                  className="absolute -top-1.5 -right-1.5 h-5 w-5 items-center justify-center rounded-full bg-danger"
+                                >
+                                  <Text className="text-[10px] font-bold text-white">×</Text>
+                                </Pressable>
+                              </View>
+                            ))}
+                          </View>
+                        ) : null}
+                        {extraImageUrls.length < 5 ? (
+                          <FileUpload
+                            label="Add Gallery Photo"
+                            accept="image/jpeg"
+                            maxSizeMb={10}
+                            isUploading={uploadingExtraImage}
+                            onUpload={handleUploadExtraImage}
+                          />
+                        ) : null}
+                      </View>
+                    ) : null}
+
                     {imageError ? <Text className="text-xs text-danger">{imageError}</Text> : null}
                   </View>
 
@@ -415,8 +514,8 @@ export default function MerchantProductsScreen() {
                         return;
                       }
                       const img = productImageUrl.trim();
-                      if (!isValidHttpsUrl(img)) {
-                        const msg = 'A valid https:// image URL is required.';
+                      if (!isValidMediaInput(img)) {
+                        const msg = 'Upload a product photo or enter a valid image URL.';
                         setImageError(msg);
                         showToast({
                           title: 'Image required',
@@ -469,12 +568,14 @@ export default function MerchantProductsScreen() {
                               description: values.description || undefined,
                               itemType: values.itemType,
                               imageUrl: img,
+                              ...(extraImageUrls.length > 0 ? { imageUrls: extraImageUrls } : {}),
                               basePrice: values.price,
                               stockQuantity: values.stockQuantity,
                               ...(values.compareAtPrice !== undefined
                                 ? { compareAtPrice: values.compareAtPrice }
                                 : {}),
                               ...(extra['sku'] ? { sku: String(extra['sku']) } : {}),
+                              ...(extra['brandName'] ? { brandName: String(extra['brandName']) } : {}),
                               ...(extra['unitLabel']
                                 ? { unitLabel: String(extra['unitLabel']) }
                                 : {}),
@@ -493,6 +594,8 @@ export default function MerchantProductsScreen() {
                           });
                         }
                         setProductImageUrl('');
+                        setExtraImageUrls([]);
+                        setShowUrlInput(false);
                         setFormKey((prev) => prev + 1);
                         setCreateOpen(false);
                         showToast({
@@ -607,6 +710,7 @@ export default function MerchantProductsScreen() {
                     <MerchantItemRow
                       id={item.id}
                       name={item.name}
+                      imageUrl={resolveMerchantMediaUrl(item.imageUrl ?? item.images?.[0]?.url)}
                       price={
                         item.basePrice !== undefined && item.basePrice !== null
                           ? item.basePrice

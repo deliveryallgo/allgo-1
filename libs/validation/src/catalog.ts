@@ -22,6 +22,7 @@ export const createCatalogItemSchema = z
     description: z.string().trim().max(1500).optional(),
     itemType: z.enum(['food', 'grocery', 'product', 'home_food']),
     imageUrl: imageUrlSchema,
+    imageUrls: z.array(imageUrlSchema).max(6).optional(),
     basePrice: z.number().nonnegative(),
     compareAtPrice: z.number().nonnegative().nullable().optional(),
     mrp: z.number().nonnegative().nullable().optional(),
@@ -35,6 +36,9 @@ export const createCatalogItemSchema = z
     ingredients: z.array(z.string().trim().max(80)).optional(),
     allergens: z.array(z.string().trim().max(80)).optional(),
     isVegetarian: z.boolean().optional(),
+    isVegan: z.boolean().optional(),
+    spiceLevel: z.string().trim().max(32).nullable().optional(),
+    calories: z.number().int().min(0).max(20000).nullable().optional(),
     isCombo: z.boolean().optional(),
     comboItems: z.array(comboItemEntrySchema).max(50).optional(),
   })
@@ -70,6 +74,14 @@ export const updateCatalogItemSchema = z
     shelfLifeDays: z.number().int().min(1).max(3650).nullable().optional(),
     countryOfOrigin: z.string().trim().max(80).nullable().optional(),
     sku: z.string().trim().max(64).nullable().optional(),
+    stockQuantity: z.number().int().min(0).optional(),
+    preparationTimeMinutes: z.number().int().min(1).max(240).optional(),
+    ingredients: z.array(z.string().trim().max(80)).optional(),
+    allergens: z.array(z.string().trim().max(80)).optional(),
+    isVegetarian: z.boolean().optional(),
+    isVegan: z.boolean().optional(),
+    spiceLevel: z.string().trim().max(32).nullable().optional(),
+    calories: z.number().int().min(0).max(20000).nullable().optional(),
     isAvailable: z.boolean().optional(),
     isFeatured: z.boolean().optional(),
     isCombo: z.boolean().optional(),
@@ -117,9 +129,10 @@ export const bulkImportCatalogSchema = z.object({
 });
 
 export const addProductImageSchema = z.object({
-  url: z.string().trim().url().max(2048),
+  url: imageUrlSchema,
   altText: z.string().trim().max(255).optional(),
   sortOrder: z.number().int().min(0).default(0),
+  isPrimary: z.boolean().optional(),
 });
 
 export const createMenuSchema = z.object({

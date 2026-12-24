@@ -26,6 +26,7 @@ import {
   AppRefreshControl,
 } from '@org/ui-mobile';
 import { LocationPickerSheet } from '../../../components/location-picker-sheet';
+import { resolveApiMediaUrl } from '../../../config/api';
 import { mobileCustomerApi } from '../../../lib/auth';
 import { useSession } from '../../../store/session';
 
@@ -302,7 +303,7 @@ export default function OffersScreen() {
                             className="w-full flex-col items-stretch justify-start gap-0 rounded-none p-0"
                           >
                             <Image
-                              source={{ uri: banner.imageUrl }}
+                              source={{ uri: resolveApiMediaUrl(banner.imageUrl) ?? banner.imageUrl }}
                               className="h-36 w-full"
                               resizeMode="cover"
                               accessible={false}
@@ -327,7 +328,7 @@ export default function OffersScreen() {
                         ) : (
                           <View>
                             <Image
-                              source={{ uri: banner.imageUrl }}
+                              source={{ uri: resolveApiMediaUrl(banner.imageUrl) ?? banner.imageUrl }}
                               className="h-36 w-full"
                               resizeMode="cover"
                               accessible={false}

@@ -4,6 +4,7 @@ export * from './geolocation';
 export * from './hooks';
 export * from './offline-outbox';
 export * from './bundle';
+export * from './media';
 export {
   formatPaiseAsInr,
   paiseToRupees,

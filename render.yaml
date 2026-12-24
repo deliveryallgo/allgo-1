@@ -81,7 +81,7 @@ services:
       - key: RAZORPAY_KEY_SECRET
         sync: false
       - key: STORAGE_PROVIDER
-        value: s3
+        value: db
       - key: S3_ENDPOINT
         sync: false
       - key: S3_REGION

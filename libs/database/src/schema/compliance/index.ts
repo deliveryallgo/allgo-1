@@ -281,3 +281,18 @@ export const merchantEarnings = pgTable(
       .where(sql`${t.payoutId} IS NULL`),
   ],
 );
+
+export const mediaObjects = pgTable(
+  'media_objects',
+  {
+    key: text('key').primaryKey(),
+    folder: text('folder').notNull(),
+    ownerUserId: text('owner_user_id').notNull(),
+    contentType: text('content_type').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    data: bytea('data').notNull(),
+    isPrivate: boolean('is_private').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('media_objects_folder_owner_idx').on(t.folder, t.ownerUserId)],
+);

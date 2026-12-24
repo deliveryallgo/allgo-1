@@ -21,6 +21,7 @@ import {
   parseDecimalStringToPaise,
   useToast,
 } from '@org/ui-mobile';
+import { resolveApiMediaUrl } from '../../../config/api';
 import { mobileCustomerApi } from '../../../lib/auth';
 import { normalizeCartOrderType } from '../../../store/canonical-cart';
 import { useSession } from '../../../store/session';
@@ -55,6 +56,14 @@ interface ProductDetailResponse {
   isCombo?: boolean;
   comboItems?: ComboItemEntry[];
   quantityOnHand?: number | null;
+  categoryName?: string | null;
+  isVegetarian?: boolean | null;
+  isVegan?: boolean | null;
+  spiceLevel?: string | null;
+  calories?: number | null;
+  preparationTimeMinutes?: number | null;
+  ingredients?: string[];
+  allergens?: string[];
   imageUrl?: string | null;
   images?: Array<{ id: string; url: string; altText?: string | null }>;
   variants?: ProductVariant[];
@@ -77,6 +86,7 @@ export default function ProductDetailsScreen() {
 
   const [item, setItem] = useState<ProductDetailResponse | null>(null);
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
+  const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const [notes, setNotes] = useState('');
   const [notifying, setNotifying] = useState(false);
   const [alertSubscribed, setAlertSubscribed] = useState(false);
@@ -95,6 +105,7 @@ export default function ProductDetailsScreen() {
         `/catalog/items/${productId}`,
       );
       setItem(loaded);
+      setSelectedImageIndex(0);
       const firstAvailable = loaded.variants?.find((v) => v.isAvailable) ?? loaded.variants?.[0];
       setSelectedVariantId(firstAvailable?.id ?? null);
       await loadStoreCart(loaded.storeId).catch(() => null);
@@ -153,7 +164,15 @@ export default function ProductDetailsScreen() {
     );
   }
 
-  const heroImage = item.images?.[0]?.url ?? item.imageUrl ?? null;
+  const galleryImages = useMemo(() => {
+    const urls = (item?.images ?? [])
+      .map((img) => resolveApiMediaUrl(img.url))
+      .filter((u): u is string => Boolean(u));
+    if (urls.length > 0) return urls;
+    const single = resolveApiMediaUrl(item?.imageUrl ?? null);
+    return single ? [single] : [];
+  }, [item?.imageUrl, item?.images]);
+  const heroImage = galleryImages[selectedImageIndex] ?? galleryImages[0] ?? null;
   const unitPricePaise = parseDecimalStringToPaise(activeVariant?.price ?? item.basePrice);
   const activeMrpRaw =
     activeVariant?.mrp ?? item.mrp ?? (!activeVariant ? item.compareAtPrice : null);
@@ -247,7 +266,7 @@ export default function ProductDetailsScreen() {
       const otherName = cartsByStore[otherStoreId]?.storeName ?? 'another store';
       Alert.alert(
         'Cart from another store',
-        `You already have items from ${otherName}. Keep both for Multi-Store Bundle, or clear the previous cart?`,
+        `You already have items from ${otherName}. Keep both carts, or clear the previous cart?`,
         [
           { text: 'Cancel', style: 'cancel' },
           {
@@ -298,12 +317,60 @@ export default function ProductDetailsScreen() {
             </View>
           )}
 
+          {galleryImages.length > 1 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerClassName="gap-2 px-4 pt-3"
+            >
+              {galleryImages.map((uri, idx) => {
+                const active = idx === selectedImageIndex;
+                return (
+                  <PressableFeedback
+                    key={`${uri}-${idx}`}
+                    onPress={() => setSelectedImageIndex(idx)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`View product photo ${idx + 1}`}
+                    className={`overflow-hidden rounded-xl border-2 ${
+                      active ? 'border-accent' : 'border-border'
+                    }`}
+                  >
+                    <Image source={{ uri }} className="h-14 w-14 bg-background" resizeMode="cover" />
+                  </PressableFeedback>
+                );
+              })}
+            </ScrollView>
+          ) : null}
+
           <View className="gap-3 p-4">
             <View className="flex-row flex-wrap items-center justify-between gap-2">
               <View className="flex-row flex-wrap items-center gap-1.5">
+                {typeof item.isVegetarian === 'boolean' ? (
+                  <View
+                    className={`flex-row items-center gap-1 rounded-full border px-2.5 py-1 ${
+                      item.isVegetarian
+                        ? 'border-success/40 bg-success/10'
+                        : 'border-danger/40 bg-danger/10'
+                    }`}
+                  >
+                    <View
+                      className={`h-2 w-2 rounded-full ${
+                        item.isVegetarian ? 'bg-success' : 'bg-danger'
+                      }`}
+                    />
+                    <Text
+                      className={`text-[11px] font-bold ${
+                        item.isVegetarian ? 'text-success' : 'text-danger'
+                      }`}
+                    >
+                      {item.isVegetarian ? 'Veg' : 'Non-Veg'}
+                    </Text>
+                  </View>
+                ) : null}
                 <View className="rounded-full bg-background px-2.5 py-1">
                   <Text className="text-[11px] font-semibold text-muted uppercase">
-                    {item.itemType.replace('_', ' ')}
+                    {item.categoryName ?? item.itemType.replace('_', ' ')}
                   </Text>
                 </View>
                 {activeUnitLabel ? (
@@ -437,7 +504,15 @@ export default function ProductDetailsScreen() {
           </View>
         </View>
 
-        {item.brandName || activeUnitLabel || item.shelfLifeDays || item.countryOfOrigin ? (
+        {item.brandName ||
+        activeUnitLabel ||
+        item.shelfLifeDays ||
+        item.countryOfOrigin ||
+        item.preparationTimeMinutes ||
+        item.spiceLevel ||
+        item.calories ||
+        (item.ingredients?.length ?? 0) > 0 ||
+        (item.allergens?.length ?? 0) > 0 ? (
           <View className="gap-2.5 rounded-3xl border border-border bg-surface p-4 shadow-none">
             <Text className="text-sm font-extrabold text-foreground">Product Information</Text>
             <View className="gap-1.5">
@@ -453,6 +528,31 @@ export default function ProductDetailsScreen() {
                   <Text className="text-xs font-semibold text-foreground">{activeUnitLabel}</Text>
                 </View>
               ) : null}
+              {typeof item.preparationTimeMinutes === 'number' &&
+              item.preparationTimeMinutes > 0 ? (
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-xs text-muted">Preparation Time</Text>
+                  <Text className="text-xs font-semibold text-foreground">
+                    ~{item.preparationTimeMinutes} mins
+                  </Text>
+                </View>
+              ) : null}
+              {item.spiceLevel ? (
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-xs text-muted">Spice Level</Text>
+                  <Text className="text-xs font-semibold capitalize text-foreground">
+                    {item.spiceLevel.replace('_', ' ')}
+                  </Text>
+                </View>
+              ) : null}
+              {typeof item.calories === 'number' && item.calories > 0 ? (
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-xs text-muted">Calories</Text>
+                  <Text className="text-xs font-semibold text-foreground">
+                    {item.calories} kcal
+                  </Text>
+                </View>
+              ) : null}
               {typeof item.shelfLifeDays === 'number' && item.shelfLifeDays > 0 ? (
                 <View className="flex-row items-center justify-between">
                   <Text className="text-xs text-muted">Shelf Life</Text>
@@ -466,6 +566,22 @@ export default function ProductDetailsScreen() {
                   <Text className="text-xs text-muted">Country of Origin</Text>
                   <Text className="text-xs font-semibold text-foreground">
                     {item.countryOfOrigin}
+                  </Text>
+                </View>
+              ) : null}
+              {item.ingredients && item.ingredients.length > 0 ? (
+                <View className="gap-0.5 pt-1">
+                  <Text className="text-xs text-muted">Ingredients</Text>
+                  <Text className="text-xs font-medium text-foreground">
+                    {item.ingredients.join(', ')}
+                  </Text>
+                </View>
+              ) : null}
+              {item.allergens && item.allergens.length > 0 ? (
+                <View className="gap-0.5 pt-1">
+                  <Text className="text-xs text-danger">Allergens</Text>
+                  <Text className="text-xs font-semibold text-danger">
+                    {item.allergens.join(', ')}
                   </Text>
                 </View>
               ) : null}

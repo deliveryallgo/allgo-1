@@ -241,6 +241,30 @@ export class CatalogController {
     return this.service.addImage(identity, itemId, body);
   }
 
+  @Patch('items/:itemId/images/:imageId/primary')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async setPrimaryImage(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
+    @Param('imageId', ParseUUIDPipe) imageId: string,
+  ) {
+    return this.service.setPrimaryImage(identity, itemId, imageId);
+  }
+
+  @Delete('items/:itemId/images/:imageId')
+  @UseGuards(AuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('allgo.session_token')
+  async removeImage(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
+    @Param('imageId', ParseUUIDPipe) imageId: string,
+  ) {
+    return this.service.removeImage(identity, itemId, imageId);
+  }
+
   @Get('stores/:storeId/menus')
   async listStoreMenus(@Param('storeId', ParseUUIDPipe) storeId: string) {
     return this.service.listStoreMenus(storeId);

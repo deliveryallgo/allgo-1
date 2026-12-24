@@ -16,13 +16,20 @@ import { Button, Card, Input, Switch } from 'heroui-native';
 import {
   AppEmptyState,
   BrandHeader,
+  FileUpload,
   MoneyText,
   QuantityStepper,
+  isValidMediaInput,
   useToast,
   type ComboItemInput,
+  type MobileFileAsset,
   AppLoader,
 } from '@org/ui-mobile';
-import { mobileMerchantApi } from '../../../lib/auth';
+import {
+  mobileMerchantApi,
+  resolveMerchantMediaUrl,
+  uploadMerchantMedia,
+} from '../../../lib/auth';
 
 interface ProductVariant {
   id: string;
@@ -35,19 +42,42 @@ interface ProductImage {
   id?: string;
   url: string;
   altText?: string | null;
+  sortOrder?: number;
+}
+
+interface StoreCategoryOption {
+  id: string;
+  name: string;
 }
 
 interface ProductDetail {
   id: string;
   storeId?: string;
+  categoryId?: string | null;
+  categoryName?: string | null;
   name: string;
   description?: string | null;
   itemType?: string;
   basePrice?: string | number | null;
   pricePaise?: number | null;
   compareAtPrice?: string | number | null;
+  mrp?: string | number | null;
+  brandName?: string | null;
+  unitLabel?: string | null;
+  shelfLifeDays?: number | null;
+  countryOfOrigin?: string | null;
+  sku?: string | null;
+  quantityOnHand?: number | null;
   isAvailable?: boolean;
+  rawIsAvailable?: boolean;
   snoozedUntil?: string | null;
+  isVegetarian?: boolean | null;
+  isVegan?: boolean | null;
+  spiceLevel?: string | null;
+  calories?: number | null;
+  preparationTimeMinutes?: number | null;
+  ingredients?: string[];
+  allergens?: string[];
   isCombo?: boolean;
   comboItems?: ComboItemInput[];
   images?: ProductImage[];
@@ -63,17 +93,7 @@ interface StoreCatalogOption {
 }
 
 const QUICK_UNIT_PRESETS = ['500 g', '1 kg', '500 ml', '1 L', '1 pack'] as const;
-
-function isValidHttpsUrl(value: string): boolean {
-  const trimmed = value.trim();
-  if (!trimmed.startsWith('https://')) return false;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' && Boolean(parsed.hostname);
-  } catch {
-    return false;
-  }
-}
+const SPICE_LEVEL_OPTIONS = ['mild', 'medium', 'spicy', 'extra_hot'] as const;
 
 function parseOptionalNonnegative(raw: string): number | null | 'invalid' {
   const trimmed = raw.trim();
@@ -105,6 +125,13 @@ function formatCompactAmount(amount: number): string {
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2);
 }
 
+function parseTagList(raw: string): string[] {
+  return raw
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
 function normalizeComboItems(entries?: ComboItemInput[] | null): ComboItemInput[] {
   if (!Array.isArray(entries)) return [];
   return entries.map((entry) => ({
@@ -122,10 +149,26 @@ export default function MerchantProductDetailScreen() {
 
   const [item, setItem] = useState<ProductDetail | null>(null);
   const [storeCatalogItems, setStoreCatalogItems] = useState<StoreCatalogOption[]>([]);
+  const [storeCategories, setStoreCategories] = useState<StoreCategoryOption[]>([]);
+  const [categoryId, setCategoryId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [price, setPrice] = useState('');
   const [compareAtPrice, setCompareAtPrice] = useState('');
+  const [mrp, setMrp] = useState('');
+  const [stockQuantity, setStockQuantity] = useState('');
+  const [brandName, setBrandName] = useState('');
+  const [unitLabel, setUnitLabel] = useState('');
+  const [sku, setSku] = useState('');
+  const [shelfLifeDays, setShelfLifeDays] = useState('');
+  const [countryOfOrigin, setCountryOfOrigin] = useState('');
+  const [isVegetarian, setIsVegetarian] = useState(false);
+  const [isVegan, setIsVegan] = useState(false);
+  const [prepMinutes, setPrepMinutes] = useState('');
+  const [spiceLevel, setSpiceLevel] = useState<string | null>(null);
+  const [calories, setCalories] = useState('');
+  const [ingredientsText, setIngredientsText] = useState('');
+  const [allergensText, setAllergensText] = useState('');
   const [isAvailable, setIsAvailable] = useState(true);
   const [isCombo, setIsCombo] = useState(false);
   const [comboItems, setComboItems] = useState<ComboItemInput[]>([]);
@@ -179,7 +222,9 @@ export default function MerchantProductDetailScreen() {
   };
   const [imageUrl, setImageUrl] = useState('');
   const [imageAltText, setImageAltText] = useState('');
+  const [showUrlImageInput, setShowUrlImageInput] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [busyImageId, setBusyImageId] = useState<string | null>(null);
   const [imageError, setImageError] = useState<string | null>(null);
 
   const loadProduct = useCallback(async () => {
@@ -188,6 +233,7 @@ export default function MerchantProductDetailScreen() {
     try {
       const data = await mobileMerchantApi.request<ProductDetail>(`/catalog/items/${productId}`);
       setItem(data);
+      setCategoryId(data.categoryId ?? null);
       setName(data.name ?? '');
       setDescription(data.description ?? '');
       const resolvedPrice =
@@ -200,16 +246,48 @@ export default function MerchantProductDetailScreen() {
           ? String(data.compareAtPrice)
           : '',
       );
-      setIsAvailable(data.isAvailable ?? true);
+      setMrp(data.mrp !== undefined && data.mrp !== null ? String(data.mrp) : '');
+      setStockQuantity(
+        typeof data.quantityOnHand === 'number' ? String(data.quantityOnHand) : '',
+      );
+      setBrandName(data.brandName ?? '');
+      setUnitLabel(data.unitLabel ?? '');
+      setSku(data.sku ?? '');
+      setShelfLifeDays(
+        typeof data.shelfLifeDays === 'number' ? String(data.shelfLifeDays) : '',
+      );
+      setCountryOfOrigin(data.countryOfOrigin ?? '');
+      setIsVegetarian(Boolean(data.isVegetarian));
+      setIsVegan(Boolean(data.isVegan));
+      setPrepMinutes(
+        typeof data.preparationTimeMinutes === 'number'
+          ? String(data.preparationTimeMinutes)
+          : '',
+      );
+      setSpiceLevel(data.spiceLevel ?? null);
+      setCalories(typeof data.calories === 'number' ? String(data.calories) : '');
+      setIngredientsText(Array.isArray(data.ingredients) ? data.ingredients.join(', ') : '');
+      setAllergensText(Array.isArray(data.allergens) ? data.allergens.join(', ') : '');
+      setIsAvailable(data.rawIsAvailable ?? data.isAvailable ?? true);
       setIsCombo(Boolean(data.isCombo));
       setComboItems(normalizeComboItems(data.comboItems));
 
       if (data.storeId) {
         try {
-          const catalog = await mobileMerchantApi.request<StoreCatalogOption[]>(
-            `/catalog/stores/${data.storeId}/items`,
-          );
+          const [catalog, categories] = await Promise.all([
+            mobileMerchantApi.request<StoreCatalogOption[]>(
+              `/catalog/stores/${data.storeId}/inventory`,
+            ).catch(() =>
+              mobileMerchantApi.request<StoreCatalogOption[]>(
+                `/catalog/stores/${data.storeId}/items`,
+              ),
+            ),
+            mobileMerchantApi
+              .request<StoreCategoryOption[]>(`/catalog/stores/${data.storeId}/categories`)
+              .catch(() => []),
+          ]);
           setStoreCatalogItems(catalog.filter((entry) => entry.id !== productId && !entry.isCombo));
+          setStoreCategories(categories);
         } catch {
           // Non-blocking: custom combo item editing remains available if catalog list fails
         }
@@ -365,37 +443,84 @@ export default function MerchantProductDetailScreen() {
       return;
     }
 
+    const parsedMrpValue = parseOptionalNonnegative(mrp);
+    if (parsedMrpValue === 'invalid') {
+      showToast({
+        title: 'Invalid MRP',
+        description: 'Enter a valid nonnegative MRP or leave it blank.',
+        tone: 'danger',
+      });
+      return;
+    }
+
+    const parsedStockTrimmed = stockQuantity.trim();
+    const parsedStock =
+      parsedStockTrimmed === '' ? undefined : Number.parseInt(parsedStockTrimmed, 10);
+    if (
+      parsedStock !== undefined &&
+      (!Number.isFinite(parsedStock) || parsedStock < 0)
+    ) {
+      showToast({
+        title: 'Invalid stock quantity',
+        description: 'Enter a nonnegative whole number for stock.',
+        tone: 'danger',
+      });
+      return;
+    }
+
+    const isFood = item?.itemType === 'food' || item?.itemType === 'home_food';
+    const parsedPrepTrimmed = prepMinutes.trim();
+    const parsedPrep =
+      parsedPrepTrimmed === '' ? undefined : Number.parseInt(parsedPrepTrimmed, 10);
+    const parsedCaloriesTrimmed = calories.trim();
+    const parsedCalories =
+      parsedCaloriesTrimmed === '' ? null : Number.parseInt(parsedCaloriesTrimmed, 10);
+    const parsedShelfLifeTrimmed = shelfLifeDays.trim();
+    const parsedShelfLife =
+      parsedShelfLifeTrimmed === '' ? null : Number.parseInt(parsedShelfLifeTrimmed, 10);
+
     setSaving(true);
     try {
       const normalizedItems = normalizeComboItems(comboItems);
-      const updated = await mobileMerchantApi.request<ProductDetail>(
-        `/catalog/items/${productId}`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify({
-            name: name.trim(),
-            description: description.trim() || null,
-            basePrice: parsedPriceValue,
-            compareAtPrice: parsedCompareAtValue,
-            isAvailable,
-            isCombo,
-            comboItems: isCombo ? normalizedItems : [],
-          }),
-        },
-      );
-      setItem((prev) => ({
-        ...(prev ?? updated),
-        ...updated,
-        images: prev?.images ?? updated.images,
-        variants: prev?.variants ?? updated.variants,
-      }));
-      setCompareAtPrice(
-        updated.compareAtPrice !== undefined && updated.compareAtPrice !== null
-          ? String(updated.compareAtPrice)
-          : '',
-      );
-      setIsCombo(Boolean(updated.isCombo ?? isCombo));
-      setComboItems(normalizeComboItems(updated.comboItems ?? (isCombo ? normalizedItems : [])));
+      await mobileMerchantApi.request<ProductDetail>(`/catalog/items/${productId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          categoryId,
+          name: name.trim(),
+          description: description.trim() || null,
+          basePrice: parsedPriceValue,
+          compareAtPrice: parsedCompareAtValue,
+          mrp: parsedMrpValue,
+          brandName: brandName.trim() || null,
+          unitLabel: unitLabel.trim() || null,
+          sku: sku.trim() || null,
+          ...(parsedStock !== undefined ? { stockQuantity: parsedStock } : {}),
+          ...(parsedShelfLife !== null && Number.isFinite(parsedShelfLife) && parsedShelfLife >= 1
+            ? { shelfLifeDays: parsedShelfLife }
+            : { shelfLifeDays: null }),
+          countryOfOrigin: countryOfOrigin.trim() || null,
+          isAvailable,
+          isCombo,
+          comboItems: isCombo ? normalizedItems : [],
+          ...(isFood
+            ? {
+                isVegetarian,
+                isVegan,
+                ...(parsedPrep !== undefined && Number.isFinite(parsedPrep) && parsedPrep >= 1
+                  ? { preparationTimeMinutes: parsedPrep }
+                  : {}),
+                spiceLevel,
+                calories:
+                  parsedCalories !== null && Number.isFinite(parsedCalories) && parsedCalories >= 0
+                    ? parsedCalories
+                    : null,
+                ingredients: parseTagList(ingredientsText),
+                allergens: parseTagList(allergensText),
+              }
+            : {}),
+        }),
+      });
+      await loadProduct();
       showToast({
         title: isCombo ? 'Grocery combo updated' : 'Product updated',
         tone: 'success',
@@ -473,31 +598,50 @@ export default function MerchantProductDetailScreen() {
     }
   };
 
-  // Native gallery picking requires `expo-image-picker`, which is not installed in this app.
-  const handleAddImage = async () => {
+  const attachCatalogImageUrl = async (urlToAttach: string, altTextValue?: string) => {
+    if (!productId) return;
+    await mobileMerchantApi.request<ProductImage>(`/catalog/items/${productId}/images`, {
+      method: 'POST',
+      body: JSON.stringify({
+        url: urlToAttach,
+        altText: altTextValue?.trim() || item?.name || undefined,
+      }),
+    });
+    await loadProduct();
+  };
+
+  const handleUploadProductPhoto = async (asset: MobileFileAsset) => {
+    if (!productId) return;
+    setImageError(null);
+    setUploadingImage(true);
+    try {
+      const uploaded = await uploadMerchantMedia('/uploads/catalog-image', asset);
+      await attachCatalogImageUrl(uploaded.url, imageAltText || item?.name);
+      setImageAltText('');
+      showToast({ title: 'Product photo uploaded & linked', tone: 'success' });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to upload product photo';
+      setImageError(message);
+      showToast({ title: 'Photo upload failed', description: message, tone: 'danger' });
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const handleAddImageByUrl = async () => {
     if (!productId) return;
     const trimmedUrl = imageUrl.trim();
-    if (!isValidHttpsUrl(trimmedUrl)) {
-      setImageError('Please enter a valid https:// image URL.');
+    if (!isValidMediaInput(trimmedUrl)) {
+      setImageError('Please enter a valid http(s):// image URL or /api/media/... path.');
       return;
     }
     setImageError(null);
     setUploadingImage(true);
     try {
-      const created = await mobileMerchantApi.request<ProductImage>(
-        `/catalog/items/${productId}/images`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            url: trimmedUrl,
-            altText: imageAltText.trim() || item?.name || undefined,
-          }),
-        },
-      );
-      setItem((prev) => (prev ? { ...prev, images: [...(prev.images ?? []), created] } : prev));
+      await attachCatalogImageUrl(trimmedUrl, imageAltText);
       setImageUrl('');
       setImageAltText('');
-      await loadProduct();
+      setShowUrlImageInput(false);
       showToast({ title: 'Product image added', tone: 'success' });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to add image';
@@ -509,6 +653,47 @@ export default function MerchantProductDetailScreen() {
       });
     } finally {
       setUploadingImage(false);
+    }
+  };
+
+  const handleMakePrimaryImage = async (imgId: string) => {
+    if (!productId) return;
+    setBusyImageId(imgId);
+    try {
+      await mobileMerchantApi.request(
+        `/catalog/items/${productId}/images/${imgId}/primary`,
+        { method: 'PATCH' },
+      );
+      await loadProduct();
+      showToast({ title: 'Primary product photo updated', tone: 'success' });
+    } catch (err) {
+      showToast({
+        title: 'Could not update primary image',
+        description: err instanceof Error ? err.message : 'Unable to update image order',
+        tone: 'danger',
+      });
+    } finally {
+      setBusyImageId(null);
+    }
+  };
+
+  const handleRemoveImage = async (imgId: string) => {
+    if (!productId) return;
+    setBusyImageId(imgId);
+    try {
+      await mobileMerchantApi.request(`/catalog/items/${productId}/images/${imgId}`, {
+        method: 'DELETE',
+      });
+      await loadProduct();
+      showToast({ title: 'Product image removed', tone: 'info' });
+    } catch (err) {
+      showToast({
+        title: 'Could not remove image',
+        description: err instanceof Error ? err.message : 'Unable to remove image',
+        tone: 'danger',
+      });
+    } finally {
+      setBusyImageId(null);
     }
   };
 
@@ -619,6 +804,204 @@ export default function MerchantProductDetailScreen() {
               </View>
             ) : null}
           </View>
+
+          <View className="flex-row gap-2">
+            <View className="flex-1 gap-1">
+              <Text className="text-xs font-medium text-muted">MRP (INR, optional)</Text>
+              <Input
+                value={mrp}
+                onChangeText={setMrp}
+                keyboardType="numeric"
+                placeholder="MRP"
+              />
+            </View>
+            <View className="flex-1 gap-1">
+              <Text className="text-xs font-medium text-muted">Stock Quantity</Text>
+              <Input
+                value={stockQuantity}
+                onChangeText={setStockQuantity}
+                keyboardType="numeric"
+                placeholder="e.g. 50"
+              />
+            </View>
+          </View>
+
+          <View className="flex-row gap-2">
+            <View className="flex-1 gap-1">
+              <Text className="text-xs font-medium text-muted">Brand Name</Text>
+              <Input
+                value={brandName}
+                onChangeText={setBrandName}
+                placeholder="Brand (optional)"
+              />
+            </View>
+            <View className="flex-1 gap-1">
+              <Text className="text-xs font-medium text-muted">SKU Code</Text>
+              <Input
+                value={sku}
+                onChangeText={setSku}
+                placeholder="SKU (optional)"
+                autoCapitalize="characters"
+              />
+            </View>
+          </View>
+
+          <View className="gap-1.5">
+            <Text className="text-xs font-medium text-muted">Pack Size / Unit Label</Text>
+            <Input
+              value={unitLabel}
+              onChangeText={setUnitLabel}
+              placeholder="e.g. 1 plate, 500 g, 1 L pack"
+            />
+            <View className="flex-row flex-wrap gap-1.5">
+              {QUICK_UNIT_PRESETS.map((preset) => {
+                const active = unitLabel.trim() === preset;
+                return (
+                  <Pressable
+                    key={preset}
+                    onPress={() => setUnitLabel(preset)}
+                    accessibilityRole="button"
+                    className={`rounded-full border px-2.5 py-1 ${
+                      active ? 'border-accent bg-accent/10' : 'border-border bg-background'
+                    }`}
+                  >
+                    <Text
+                      className={`text-[11px] font-medium ${active ? 'text-accent' : 'text-muted'}`}
+                    >
+                      {preset}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          {storeCategories.length > 0 ? (
+            <View className="gap-1.5">
+              <Text className="text-xs font-medium text-muted">Category</Text>
+              <View className="flex-row flex-wrap gap-1.5">
+                {storeCategories.map((cat) => {
+                  const active = categoryId === cat.id;
+                  return (
+                    <Pressable
+                      key={cat.id}
+                      onPress={() => setCategoryId(active ? null : cat.id)}
+                      accessibilityRole="button"
+                      className={`rounded-full border px-3 py-1 ${
+                        active ? 'border-accent bg-accent' : 'border-border bg-background'
+                      }`}
+                    >
+                      <Text
+                        className={`text-xs font-semibold ${
+                          active ? 'text-accent-foreground' : 'text-foreground'
+                        }`}
+                      >
+                        {cat.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
+
+          {item.itemType === 'food' || item.itemType === 'home_food' ? (
+            <View className="gap-2.5 rounded-2xl border border-border bg-background/60 p-3">
+              <Text className="text-xs font-bold text-foreground">Food & Kitchen Details</Text>
+              <View className="flex-row items-center justify-between">
+                <Text className="text-xs font-medium text-foreground">Pure Vegetarian</Text>
+                <Switch
+                  isSelected={isVegetarian}
+                  onSelectedChange={setIsVegetarian}
+                  accessibilityLabel="Toggle vegetarian indicator"
+                />
+              </View>
+              <View className="flex-row items-center justify-between">
+                <Text className="text-xs font-medium text-foreground">Vegan</Text>
+                <Switch
+                  isSelected={isVegan}
+                  onSelectedChange={setIsVegan}
+                  accessibilityLabel="Toggle vegan indicator"
+                />
+              </View>
+              <View className="flex-row gap-2">
+                <View className="flex-1 gap-1">
+                  <Text className="text-[11px] text-muted">Prep Time (mins)</Text>
+                  <Input
+                    value={prepMinutes}
+                    onChangeText={setPrepMinutes}
+                    keyboardType="numeric"
+                    placeholder="20"
+                  />
+                </View>
+                <View className="flex-1 gap-1">
+                  <Text className="text-[11px] text-muted">Calories (kcal)</Text>
+                  <Input
+                    value={calories}
+                    onChangeText={setCalories}
+                    keyboardType="numeric"
+                    placeholder="Optional"
+                  />
+                </View>
+              </View>
+              <View className="gap-1">
+                <Text className="text-[11px] text-muted">Spice Level</Text>
+                <View className="flex-row flex-wrap gap-1.5">
+                  {SPICE_LEVEL_OPTIONS.map((lvl) => {
+                    const active = spiceLevel === lvl;
+                    return (
+                      <Pressable
+                        key={lvl}
+                        onPress={() => setSpiceLevel(active ? null : lvl)}
+                        accessibilityRole="button"
+                        className={`rounded-full border px-2.5 py-1 ${
+                          active ? 'border-accent bg-accent' : 'border-border bg-surface'
+                        }`}
+                      >
+                        <Text
+                          className={`text-[11px] font-semibold capitalize ${
+                            active ? 'text-accent-foreground' : 'text-foreground'
+                          }`}
+                        >
+                          {lvl.replace('_', ' ')}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+              <Input
+                value={ingredientsText}
+                onChangeText={setIngredientsText}
+                placeholder="Ingredients (comma-separated)"
+              />
+              <Input
+                value={allergensText}
+                onChangeText={setAllergensText}
+                placeholder="Allergens (e.g. Nuts, Dairy, Gluten)"
+              />
+            </View>
+          ) : (
+            <View className="flex-row gap-2">
+              <View className="flex-1 gap-1">
+                <Text className="text-xs font-medium text-muted">Shelf Life (days)</Text>
+                <Input
+                  value={shelfLifeDays}
+                  onChangeText={setShelfLifeDays}
+                  keyboardType="numeric"
+                  placeholder="Optional"
+                />
+              </View>
+              <View className="flex-1 gap-1">
+                <Text className="text-xs font-medium text-muted">Country of Origin</Text>
+                <Input
+                  value={countryOfOrigin}
+                  onChangeText={setCountryOfOrigin}
+                  placeholder="e.g. India"
+                />
+              </View>
+            </View>
+          )}
 
           {showComboToggle ? (
             <View className="flex-row items-center justify-between py-1">
@@ -939,66 +1322,128 @@ export default function MerchantProductDetailScreen() {
 
       <Card className="rounded-3xl border border-border bg-surface p-4">
         <View className="gap-3">
-          <Text className="text-base font-bold text-foreground">Product Images</Text>
+          <View className="flex-row items-center justify-between gap-2">
+            <Text className="text-base font-bold text-foreground">Product Images</Text>
+            <Text className="text-xs text-muted">{(item.images ?? []).length} saved</Text>
+          </View>
+
           {(item.images ?? []).length > 0 ? (
-            <View className="flex-row flex-wrap gap-2">
-              {(item.images ?? []).map((img, idx) => (
-                <Image
-                  key={img.id ?? `${img.url}-${idx}`}
-                  source={{ uri: img.url }}
-                  accessibilityLabel={img.altText ?? item.name}
-                  className="h-20 w-20 rounded-2xl border border-border bg-background"
-                  resizeMode="cover"
-                />
-              ))}
+            <View className="gap-2.5">
+              {(item.images ?? []).map((img, idx) => {
+                const displayUri = resolveMerchantMediaUrl(img.url) ?? img.url;
+                const isPrimary = idx === 0;
+                const isBusy = busyImageId === img.id;
+                return (
+                  <View
+                    key={img.id ?? `${img.url}-${idx}`}
+                    className="flex-row items-center gap-3 rounded-2xl border border-border bg-background p-2.5"
+                  >
+                    <Image
+                      source={{ uri: displayUri }}
+                      accessibilityLabel={img.altText ?? item.name}
+                      className="h-16 w-16 rounded-xl border border-border bg-surface"
+                      resizeMode="cover"
+                    />
+                    <View className="flex-1 gap-1">
+                      <View className="flex-row items-center gap-1.5">
+                        {isPrimary ? (
+                          <View className="rounded-full bg-accent/15 px-2.5 py-0.5">
+                            <Text className="text-[10px] font-bold text-accent">Primary Cover</Text>
+                          </View>
+                        ) : (
+                          <Text className="text-xs font-medium text-muted">
+                            Gallery photo #{idx + 1}
+                          </Text>
+                        )}
+                      </View>
+                      <View className="flex-row flex-wrap gap-1.5">
+                        {!isPrimary && img.id ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            className="rounded-full"
+                            isDisabled={isBusy}
+                            onPress={() => void handleMakePrimaryImage(img.id!)}
+                          >
+                            <Button.Label>Set Primary</Button.Label>
+                          </Button>
+                        ) : null}
+                        {img.id ? (
+                          <Button
+                            size="sm"
+                            variant="danger-soft"
+                            className="rounded-full"
+                            isDisabled={isBusy}
+                            onPress={() => void handleRemoveImage(img.id!)}
+                          >
+                            <Button.Label>{isBusy ? '...' : 'Remove'}</Button.Label>
+                          </Button>
+                        ) : null}
+                      </View>
+                    </View>
+                  </View>
+                );
+              })}
             </View>
           ) : (
-            <Text className="text-xs text-muted">No product images yet.</Text>
+            <Text className="text-xs text-muted">No product images yet. Upload one below.</Text>
           )}
-          <Input
-            value={imageUrl}
-            onChangeText={(text) => {
-              setImageUrl(text);
-              if (imageError) setImageError(null);
-            }}
-            placeholder="https://example.com/product.jpg"
-            autoCapitalize="none"
-            keyboardType="url"
+
+          <FileUpload
+            label="Add Photo (Camera or Gallery)"
+            accept="image/jpeg"
+            maxSizeMb={10}
+            isUploading={uploadingImage}
+            onUpload={handleUploadProductPhoto}
           />
-          <Input
-            value={imageAltText}
-            onChangeText={setImageAltText}
-            placeholder="Alt text (optional)"
-          />
-          {isValidHttpsUrl(imageUrl) ? (
-            <Image
-              source={{ uri: imageUrl.trim() }}
-              accessibilityLabel={imageAltText.trim() || 'New product image preview'}
-              className="h-36 w-full rounded-2xl border border-border bg-background"
-              resizeMode="cover"
-            />
-          ) : null}
-          {imageError ? (
-            <View className="flex-row items-center justify-between gap-2 rounded-2xl border border-danger/40 bg-danger/10 px-3 py-2">
-              <Text className="flex-1 text-xs text-danger">{imageError}</Text>
+
+          <Pressable
+            onPress={() => setShowUrlImageInput((prev) => !prev)}
+            accessibilityRole="button"
+            className="self-start py-0.5"
+          >
+            <Text className="text-xs font-semibold text-accent">
+              {showUrlImageInput ? 'Hide URL form' : 'Or add image by URL'}
+            </Text>
+          </Pressable>
+
+          {showUrlImageInput ? (
+            <View className="gap-2">
+              <Input
+                value={imageUrl}
+                onChangeText={(text) => {
+                  setImageUrl(text);
+                  if (imageError) setImageError(null);
+                }}
+                placeholder="https://..., http://..., or /api/media/..."
+                autoCapitalize="none"
+                keyboardType="url"
+              />
+              <Input
+                value={imageAltText}
+                onChangeText={setImageAltText}
+                placeholder="Alt text (optional)"
+              />
+              {isValidMediaInput(imageUrl) ? (
+                <Image
+                  source={{ uri: resolveMerchantMediaUrl(imageUrl) ?? imageUrl.trim() }}
+                  accessibilityLabel={imageAltText.trim() || 'New product image preview'}
+                  className="h-36 w-full rounded-2xl border border-border bg-background"
+                  resizeMode="cover"
+                />
+              ) : null}
               <Button
                 size="sm"
-                variant="secondary"
-                onPress={handleAddImage}
-                isDisabled={uploadingImage}
+                className="rounded-full"
+                isDisabled={uploadingImage || !imageUrl.trim()}
+                onPress={handleAddImageByUrl}
               >
-                <Button.Label>Retry</Button.Label>
+                <Button.Label>{uploadingImage ? 'Adding...' : 'Add Image URL'}</Button.Label>
               </Button>
             </View>
           ) : null}
-          <Button
-            size="sm"
-            className="rounded-full"
-            isDisabled={uploadingImage || !imageUrl.trim()}
-            onPress={handleAddImage}
-          >
-            <Button.Label>{uploadingImage ? 'Adding...' : 'Add Image'}</Button.Label>
-          </Button>
+
+          {imageError ? <Text className="text-xs text-danger">{imageError}</Text> : null}
         </View>
       </Card>
 

@@ -25,15 +25,12 @@ import type {
   DishDiscoveryItem,
   DishDiscoveryResponse,
   NearbyStoreResult,
-  OrderSummary,
   SpotlightRestaurant,
 } from '@org/types';
 import {
   AppEmptyState,
-  BundlePromoBanner,
   CartFloatingBar,
   DishRowSkeleton,
-  OrderCard,
   PromoBannerCard,
   QuickLinkCard,
   ScreenErrorState,
@@ -51,12 +48,12 @@ import {
   AppRefreshControl,
 } from '@org/ui-mobile';
 import { LocationPickerSheet } from '../../../components/location-picker-sheet';
+import { resolveApiMediaUrl } from '../../../config/api';
 import { mobileCustomerApi } from '../../../lib/auth';
 import { reverseCustomerAddress } from '../../../lib/geocoder';
 import { detectCustomerCurrentLocation } from '../../../lib/location';
 import { addressesApi } from '../../../services/api/addresses.api';
 import { type ApiServiceCategory } from '../../../services/api/catalog.api';
-import { ordersApi } from '../../../services/api/orders.api';
 import { useBannersByPlacement, useCatalogStore } from '../../../store/catalog.store';
 import { useLocationStore } from '../../../store/location.store';
 import { useUnreadNotificationCount } from '../../../store/notifications.store';
@@ -118,9 +115,9 @@ function DishCard({
         className="gap-1.5"
       >
         <View className="relative">
-          {dish.imageUrl ? (
+          {resolveApiMediaUrl(dish.imageUrl) ? (
             <Image
-              source={{ uri: dish.imageUrl }}
+              source={{ uri: resolveApiMediaUrl(dish.imageUrl)! }}
               className={`${imageHeight} w-full rounded-2xl bg-surface-secondary ${dish.isOpen ? '' : 'opacity-50'}`}
               resizeMode="cover"
             />
@@ -269,7 +266,6 @@ export default function CustomerHomeScreen() {
   const [stores, setStores] = useState<NearbyStoreResult[]>([]);
   const [popularDishes, setPopularDishes] = useState<DishDiscoveryItem[]>([]);
   const [spotlightRestaurant, setSpotlightRestaurant] = useState<SpotlightRestaurant | null>(null);
-  const [recentOrders, setRecentOrders] = useState<OrderSummary[]>([]);
   const [unserviceable, setUnserviceable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -367,12 +363,9 @@ export default function CustomerHomeScreen() {
   const loadHomeData = useCallback(async () => {
     setError(null);
     try {
-      const [servicesItems, , ordersRes] = await Promise.all([
+      const [servicesItems] = await Promise.all([
         fetchServices({ homeOnly: true }),
         fetchBanners('home_carousel'),
-        identity?.customerProfile
-          ? ordersApi.listMine(3, 0).catch(() => [] as OrderSummary[])
-          : Promise.resolve([] as OrderSummary[]),
       ]);
       const apiItems = servicesItems.filter((item) => item.status === 'active');
       const existingTypes = new Set(apiItems.map((item) => item.serviceType));
@@ -380,7 +373,6 @@ export default function CustomerHomeScreen() {
         ...apiItems,
         ...FALLBACK_SERVICES.filter((svc) => !existingTypes.has(svc.serviceType)),
       ]);
-      setRecentOrders(Array.isArray(ordersRes) ? ordersRes : []);
 
       if (coords) {
         const storeServices = apiItems.filter((service) =>
@@ -430,7 +422,7 @@ export default function CustomerHomeScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [coords, identity?.customerProfile]);
+  }, [coords]);
 
   useEffect(() => {
     void resolveCustomerLocation();
@@ -514,7 +506,7 @@ export default function CustomerHomeScreen() {
     const otherName = cartsByStore[otherStoreId]?.storeName ?? '';
     Alert.alert(
       'Cart from another store',
-      `Your cart has items from ${otherName}. Keep both for a bundle or clear the previous cart?`,
+      `Your cart has items from ${otherName}. Keep both carts or clear the previous cart?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -703,38 +695,12 @@ export default function CustomerHomeScreen() {
                 key={banner.id}
                 title={banner.title}
                 subtitle={banner.subtitle}
-                imageUrl={banner.imageUrl}
+                imageUrl={resolveApiMediaUrl(banner.imageUrl) ?? undefined}
                 width={BANNER_WIDTH}
                 onPress={banner.deepLink ? () => router.push(banner.deepLink as never) : undefined}
               />
             ))}
           </ScrollView>
-        ) : null}
-
-        <BundlePromoBanner
-          badgeLabel="OneGo bundle"
-          title="Bundle stores, 1 delivery fee"
-          description="Combine 2–3 food or grocery stores in one delivery."
-          ctaLabel="Build bundle"
-          onPress={() => router.push('/bundle')}
-        />
-
-        {recentOrders.length > 0 ? (
-          <View className="gap-1">
-            <SectionHeader title="Recent orders" onAction={() => router.push('/orders')} />
-            <View className="gap-3">
-              {recentOrders.map((order) => (
-                <PressableFeedback
-                  key={order.id}
-                  onPress={() => router.push(`/orders/${order.id}`)}
-                  accessibilityRole="button"
-                  accessibilityLabel="Open order details"
-                >
-                  <OrderCard order={order} />
-                </PressableFeedback>
-              ))}
-            </View>
-          </View>
         ) : null}
 
         {/* Popular dishes */}
@@ -789,9 +755,9 @@ export default function CustomerHomeScreen() {
                 className="flex-row items-center gap-3"
               >
                 <View className="h-14 w-14 items-center justify-center overflow-hidden rounded-2xl bg-accent/10">
-                  {spotlightRestaurant.coverImageUrl ? (
+                  {resolveApiMediaUrl(spotlightRestaurant.coverImageUrl) ? (
                     <Image
-                      source={{ uri: spotlightRestaurant.coverImageUrl }}
+                      source={{ uri: resolveApiMediaUrl(spotlightRestaurant.coverImageUrl)! }}
                       className="h-full w-full"
                       resizeMode="cover"
                     />

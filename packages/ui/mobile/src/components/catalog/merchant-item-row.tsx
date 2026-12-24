@@ -1,10 +1,13 @@
-import { Text, View } from 'react-native';
-import { Switch } from 'heroui-native';
+import { Image, Text, View } from 'react-native';
+import { HugeiconsIcon } from '@hugeicons/react-native';
+import { PackageIcon } from '@hugeicons/core-free-icons';
+import { Switch, useThemeColor } from 'heroui-native';
 import { MoneyText } from '../primitives/money-text';
 
 export interface MerchantItemRowProps {
   id: string;
   name: string;
+  imageUrl?: string | null;
   price: number | string;
   compareAtPrice?: number | string | null;
   stock: number;
@@ -18,6 +21,7 @@ export interface MerchantItemRowProps {
 export function MerchantItemRow({
   id,
   name,
+  imageUrl,
   price,
   compareAtPrice,
   stock,
@@ -27,6 +31,7 @@ export function MerchantItemRow({
   comboSummary,
   onToggleAvailability,
 }: MerchantItemRowProps) {
+  const [muted] = useThemeColor(['muted']);
   const isLowStock = stock <= 5;
   const numericPrice = typeof price === 'string' ? Number.parseFloat(price) : price;
   const numericCompareAt =
@@ -41,7 +46,19 @@ export function MerchantItemRow({
     numericCompareAt > numericPrice;
 
   return (
-    <View className="flex-row items-center justify-between gap-3 rounded-3xl border border-border bg-surface p-4 shadow-none">
+    <View className="flex-row items-center justify-between gap-3 rounded-3xl border border-border bg-surface p-3.5 shadow-none">
+      {imageUrl ? (
+        <Image
+          source={{ uri: imageUrl }}
+          accessibilityLabel={name}
+          className="h-14 w-14 rounded-2xl border border-border bg-background"
+          resizeMode="cover"
+        />
+      ) : (
+        <View className="h-14 w-14 items-center justify-center rounded-2xl border border-border bg-background">
+          <HugeiconsIcon icon={PackageIcon} size={20} color={muted} />
+        </View>
+      )}
       <View className="flex-1 gap-1.5">
         <View className="flex-row flex-wrap items-center gap-2">
           <Text className="text-sm font-bold text-foreground" numberOfLines={1}>

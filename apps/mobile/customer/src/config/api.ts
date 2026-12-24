@@ -1,3 +1,4 @@
+import { resolveMediaUrl } from '@org/app-core';
 import { ApiClientError } from '@org/api-client';
 import { mobileCustomerApi } from '../lib/auth';
 
@@ -55,7 +56,6 @@ export const API_ENDPOINTS = {
     mine: (limit = 50, offset = 0) => `/orders/mine?limit=${limit}&offset=${offset}`,
     detail: (orderId: string) => `/orders/${encodeURIComponent(orderId)}`,
     quote: () => '/orders/quote',
-    bundleQuote: () => '/orders/bundle/quote',
     cancel: (orderId: string) => `/orders/${encodeURIComponent(orderId)}/cancel`,
     review: (orderId: string) => `/orders/${encodeURIComponent(orderId)}/review`,
     invoice: (orderId: string) => `/orders/${encodeURIComponent(orderId)}/invoice`,
@@ -148,13 +148,7 @@ export const API_ENDPOINTS = {
  * Resolve API media paths against `API_CONFIG.baseUrl`.
  */
 export function resolveApiMediaUrl(url: string | null | undefined): string | null {
-  if (!url) return null;
-  const trimmed = url.trim();
-  if (!trimmed) return null;
-  if (trimmed.startsWith('/')) {
-    return API_CONFIG.baseUrl ? `${API_CONFIG.baseUrl}${trimmed}` : trimmed;
-  }
-  return trimmed;
+  return resolveMediaUrl(url, API_CONFIG.baseUrl);
 }
 
 /**

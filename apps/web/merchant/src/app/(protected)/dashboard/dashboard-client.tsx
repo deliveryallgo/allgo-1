@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button, Card, Form, Link } from '@heroui/react';
 import {
@@ -22,8 +22,8 @@ import {
   type SessionRow,
 } from '@org/ui-web';
 import type { AuthenticatedIdentity, SubscriptionPlanSummary } from '@org/types';
-import { formatCurrency } from '@org/utils';
-import { merchantApi, merchantAuthClient } from '../../../lib/auth';
+import { formatCurrency, isValidMediaInput, resolveMediaUrl } from '@org/utils';
+import { API_BASE, merchantApi, merchantAuthClient } from '../../../lib/auth';
 import { MerchantBranchPanel } from './merchant-branch-panel';
 import { MerchantLaundryPanel } from './merchant-laundry-panel';
 import { MerchantOffersPanel } from './merchant-offers-panel';
@@ -67,12 +67,16 @@ interface StoreOrderRow {
 interface CatalogItemRow {
   id: string;
   name: string;
+  description?: string | null;
   itemType: string;
   basePrice: string;
+  unitLabel?: string | null;
   currency: string;
   isAvailable: boolean;
   quantityOnHand: number | null;
   snoozedUntil?: string | null;
+  imageUrl?: string | null;
+  images?: Array<{ id: string; url: string; altText?: string | null }>;
 }
 
 const NAV_ITEMS = [
@@ -119,6 +123,11 @@ export default function MerchantStudioPage() {
   const [itemName, setItemName] = useState('');
   const [itemPrice, setItemPrice] = useState('');
   const [itemType, setItemType] = useState('food');
+  const [itemDescription, setItemDescription] = useState('');
+  const [itemUnitLabel, setItemUnitLabel] = useState('');
+  const [itemStockQty, setItemStockQty] = useState('100');
+  const [itemImageUrl, setItemImageUrl] = useState('');
+  const [uploadingItemImage, setUploadingItemImage] = useState(false);
   const [prepMinutesByOrder, setPrepMinutesByOrder] = useState<Record<string, number>>({});
   const [kotOrder, setKotOrder] = useState<StoreOrderRow | null>(null);
 
@@ -132,7 +141,9 @@ export default function MerchantStudioPage() {
     }
     const [ordersRes, itemsRes] = await Promise.allSettled([
       merchantApi.get<StoreOrderRow[]>(`/orders/store/${storeId}`),
-      merchantApi.get<CatalogItemRow[]>(`/catalog/stores/${storeId}/items`),
+      merchantApi
+        .get<CatalogItemRow[]>(`/catalog/stores/${storeId}/inventory`)
+        .catch(() => merchantApi.get<CatalogItemRow[]>(`/catalog/stores/${storeId}/items`)),
     ]);
     if (ordersRes.status === 'fulfilled') setOrders(ordersRes.value);
     if (itemsRes.status === 'fulfilled') setCatalogItems(itemsRes.value);
@@ -234,6 +245,26 @@ export default function MerchantStudioPage() {
     }
   }
 
+  async function handleItemImageUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingItemImage(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const uploaded = await merchantApi.request<{ url: string }>('/uploads/catalog-image', {
+        method: 'POST',
+        body: formData,
+      });
+      setItemImageUrl(uploaded.url);
+      appToast.success('Product image uploaded', 'Saved to database storage.');
+    } catch (err) {
+      appToast.danger('Upload failed', err instanceof Error ? err.message : 'Unable to upload');
+    } finally {
+      setUploadingItemImage(false);
+    }
+  }
+
   async function handleCreateItem(e: FormEvent) {
     e.preventDefault();
     if (!selectedStoreId) return;
@@ -242,14 +273,29 @@ export default function MerchantStudioPage() {
       appToast.danger('Invalid price', 'Enter a valid item price greater than 0.');
       return;
     }
+    const trimmedImage = itemImageUrl.trim();
+    if (!isValidMediaInput(trimmedImage)) {
+      appToast.danger('Product photo required', 'Upload an image or paste a valid image URL.');
+      return;
+    }
+    const parsedStock = Math.max(0, Number.parseInt(itemStockQty, 10) || 100);
     try {
       await merchantApi.post('/catalog/items', {
         storeId: selectedStoreId,
         name: itemName,
+        description: itemDescription.trim() || undefined,
+        unitLabel: itemUnitLabel.trim() || undefined,
+        stockQuantity: parsedStock,
+        imageUrl: trimmedImage,
         itemType,
         basePrice: parsedPrice,
       });
       setItemName('');
+      setItemPrice('');
+      setItemDescription('');
+      setItemUnitLabel('');
+      setItemStockQty('100');
+      setItemImageUrl('');
       setStatusMessage('Catalog item added');
       await loadStoreData(selectedStoreId);
     } catch (err) {
@@ -591,38 +637,95 @@ export default function MerchantStudioPage() {
               <Card.Title className="text-lg font-semibold">Add Product or Menu Item</Card.Title>
             </Card.Header>
             <Card.Content>
-              <Form onSubmit={handleCreateItem} className="grid items-end gap-3 sm:grid-cols-4">
-                <AppInput
-                  name="itemName"
-                  label="Item Name"
-                  placeholder="Item Name"
-                  isRequired
-                  value={itemName}
-                  onChange={setItemName}
-                />
-                <AppSelect
-                  label="Category"
-                  value={itemType}
-                  onChange={setItemType}
-                  options={[
-                    { value: 'food', label: 'Food Menu Item' },
-                    { value: 'home_food', label: 'Home-Cooked Meal' },
-                    { value: 'grocery', label: 'Grocery' },
-                    { value: 'product', label: 'General Product' },
-                  ]}
-                />
-                <AppInput
-                  name="itemPrice"
-                  type="number"
-                  label="Price"
-                  placeholder="199"
-                  isRequired
-                  value={itemPrice}
-                  onChange={setItemPrice}
-                />
-                <AppButton type="submit" variant="primary" className="w-full">
-                  Add Item
-                </AppButton>
+              <Form onSubmit={handleCreateItem} className="space-y-3">
+                <div className="grid items-end gap-3 sm:grid-cols-4">
+                  <AppInput
+                    name="itemName"
+                    label="Item Name"
+                    placeholder="Item Name"
+                    isRequired
+                    value={itemName}
+                    onChange={setItemName}
+                  />
+                  <AppSelect
+                    label="Category"
+                    value={itemType}
+                    onChange={setItemType}
+                    options={[
+                      { value: 'food', label: 'Food Menu Item' },
+                      { value: 'home_food', label: 'Home-Cooked Meal' },
+                      { value: 'grocery', label: 'Grocery' },
+                      { value: 'product', label: 'General Product' },
+                    ]}
+                  />
+                  <AppInput
+                    name="itemPrice"
+                    type="number"
+                    label="Price"
+                    placeholder="199"
+                    isRequired
+                    value={itemPrice}
+                    onChange={setItemPrice}
+                  />
+                  <AppInput
+                    name="itemStockQty"
+                    type="number"
+                    label="Stock Qty"
+                    placeholder="100"
+                    value={itemStockQty}
+                    onChange={setItemStockQty}
+                  />
+                </div>
+                <div className="grid items-end gap-3 sm:grid-cols-3">
+                  <AppInput
+                    name="itemUnitLabel"
+                    label="Pack / Unit (optional)"
+                    placeholder="e.g. 1 plate, 500 g"
+                    value={itemUnitLabel}
+                    onChange={setItemUnitLabel}
+                  />
+                  <AppInput
+                    name="itemDescription"
+                    label="Description (optional)"
+                    placeholder="Freshly prepared..."
+                    value={itemDescription}
+                    onChange={setItemDescription}
+                  />
+                  <AppInput
+                    name="itemImageUrl"
+                    label="Photo URL or /api/media/ path"
+                    placeholder="Upload below or paste URL"
+                    value={itemImageUrl}
+                    onChange={setItemImageUrl}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-border bg-background px-3 py-2 text-xs font-medium text-foreground">
+                    <span>{uploadingItemImage ? 'Uploading photo...' : 'Upload Product Photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      className="hidden"
+                      disabled={uploadingItemImage}
+                      onChange={(e) => void handleItemImageUpload(e)}
+                    />
+                  </label>
+                  {isValidMediaInput(itemImageUrl) ? (
+                    <img
+                      src={resolveMediaUrl(itemImageUrl, API_BASE) ?? itemImageUrl}
+                      alt={itemName || 'New item preview'}
+                      className="h-12 w-12 rounded-xl border border-border object-cover"
+                    />
+                  ) : null}
+                  <AppButton
+                    type="submit"
+                    variant="primary"
+                    isDisabled={uploadingItemImage}
+                    className="sm:ml-auto"
+                  >
+                    Add Item
+                  </AppButton>
+                </div>
               </Form>
             </Card.Content>
           </Card>
@@ -633,22 +736,37 @@ export default function MerchantStudioPage() {
               {catalogItems.length === 0 ? (
                 <p className="py-4 text-sm text-muted">No catalog items for this store yet.</p>
               ) : (
-                catalogItems.map((item) => (
+                catalogItems.map((item) => {
+                  const thumbUrl = resolveMediaUrl(
+                    item.imageUrl ?? item.images?.[0]?.url,
+                    API_BASE,
+                  );
+                  return (
                   <div
                     key={item.id}
                     className="flex flex-wrap items-center justify-between gap-3 py-3"
                   >
-                    <div>
-                      <p className="text-sm font-medium text-foreground">
-                        {item.name} · {formatCurrency(item.basePrice, item.currency)}
-                      </p>
-                      <p className="text-xs text-muted">
-                        Stock: {item.quantityOnHand ?? 0} ·{' '}
-                        {item.isAvailable ? 'Available' : 'Unavailable'}
-                        {item.snoozedUntil && new Date(item.snoozedUntil).getTime() > Date.now()
-                          ? ` · Snoozed until ${new Date(item.snoozedUntil).toLocaleTimeString()}`
-                          : ''}
-                      </p>
+                    <div className="flex items-center gap-3">
+                      {thumbUrl ? (
+                        <img
+                          src={thumbUrl}
+                          alt={item.name}
+                          className="h-12 w-12 rounded-xl border border-border object-cover"
+                        />
+                      ) : null}
+                      <div>
+                        <p className="text-sm font-medium text-foreground">
+                          {item.name} · {formatCurrency(item.basePrice, item.currency)}
+                          {item.unitLabel ? ` (${item.unitLabel})` : ''}
+                        </p>
+                        <p className="text-xs text-muted">
+                          Stock: {item.quantityOnHand ?? 0} ·{' '}
+                          {item.isAvailable ? 'Available' : 'Unavailable'}
+                          {item.snoozedUntil && new Date(item.snoozedUntil).getTime() > Date.now()
+                            ? ` · Snoozed until ${new Date(item.snoozedUntil).toLocaleTimeString()}`
+                            : ''}
+                        </p>
+                      </div>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       <Button
@@ -704,7 +822,8 @@ export default function MerchantStudioPage() {
                       </Button>
                     </div>
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>

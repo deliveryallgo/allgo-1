@@ -13,7 +13,9 @@ import {
   inventory,
   inventoryMovements,
   isNull,
+  like,
   lte,
+  mediaObjects,
   menuItems,
   menus,
   merchantAccounts,
@@ -94,6 +96,64 @@ export class CatalogService {
   private hasMinimumComboUnits(comboItems: ComboItemEntry[] | undefined): boolean {
     if (!comboItems || comboItems.length === 0) return false;
     return comboItems.reduce((sum, entry) => sum + entry.quantity, 0) >= 2;
+  }
+
+  private async loadImagesByItemIds(
+    db: Pick<ReturnType<typeof getDb>, 'select'>,
+    itemIds: string[],
+  ) {
+    const map = new Map<string, Array<typeof productImages.$inferSelect>>();
+    if (itemIds.length === 0) {
+      return map;
+    }
+    const rows = await db
+      .select()
+      .from(productImages)
+      .where(inArray(productImages.catalogItemId, itemIds))
+      .orderBy(asc(productImages.sortOrder));
+    for (const row of rows) {
+      const list = map.get(row.catalogItemId);
+      if (list) {
+        list.push(row);
+      } else {
+        map.set(row.catalogItemId, [row]);
+      }
+    }
+    return map;
+  }
+
+  private async assertItemCatalogAccess(identity: AuthenticatedIdentity, itemId: string) {
+    const db = getDb();
+    const [item] = await db
+      .select()
+      .from(catalogItems)
+      .where(and(eq(catalogItems.id, itemId), isNull(catalogItems.deletedAt)))
+      .limit(1);
+
+    if (!item) {
+      throw new NotFoundException('Catalog item not found');
+    }
+
+    const [store] = await db.select().from(stores).where(eq(stores.id, item.storeId)).limit(1);
+    if (!store) {
+      throw new NotFoundException('Store not found');
+    }
+
+    assertMerchantAccess(identity, store.merchantAccountId, 'catalog:manage', {
+      storeId: store.id,
+      brandId: store.brandId,
+      allowUnverified: true,
+    });
+
+    return { db, item, store };
+  }
+
+  private extractMediaKeyFromUrl(url: string): string | null {
+    const marker = '/api/media/';
+    const idx = url.indexOf(marker);
+    if (idx === -1) return null;
+    const rawKey = url.slice(idx + marker.length).split('?')[0]?.trim();
+    return rawKey ? decodeURIComponent(rawKey) : null;
   }
 
   private async validateComboItemsForStore(
@@ -557,6 +617,7 @@ export class CatalogService {
       .select({
         id: catalogItems.id,
         storeId: catalogItems.storeId,
+        categoryId: catalogItems.categoryId,
         name: catalogItems.name,
         slug: catalogItems.slug,
         description: catalogItems.description,
@@ -571,6 +632,7 @@ export class CatalogService {
         sku: catalogItems.sku,
         currency: catalogItems.currency,
         isAvailable: catalogItems.isAvailable,
+        snoozedUntil: catalogItems.snoozedUntil,
         isFeatured: catalogItems.isFeatured,
         isCombo: catalogItems.isCombo,
         comboItems: catalogItems.comboItems,
@@ -587,7 +649,7 @@ export class CatalogService {
       throw new NotFoundException('Catalog item not found');
     }
 
-    const [variants, images, inventoryRows] = await Promise.all([
+    const [variants, images, inventoryRows, foodDetails, categoryRows] = await Promise.all([
       db.select().from(productVariants).where(eq(productVariants.catalogItemId, itemId)),
       db
         .select()
@@ -602,7 +664,13 @@ export class CatalogService {
         })
         .from(inventory)
         .where(eq(inventory.catalogItemId, itemId)),
+      db.select().from(foodItemDetails).where(eq(foodItemDetails.catalogItemId, itemId)),
+      row.categoryId
+        ? db.select().from(catalogCategories).where(eq(catalogCategories.id, row.categoryId))
+        : Promise.resolve([]),
     ]);
+    const foodDetail = foodDetails[0] ?? null;
+    const category = categoryRows[0] ?? null;
 
     const stockAvailable =
       inventoryRows.length > 0
@@ -641,6 +709,8 @@ export class CatalogService {
 
     return {
       ...row,
+      categoryId: row.categoryId ?? null,
+      categoryName: category?.name ?? null,
       compareAtPrice: row.compareAtPrice ?? null,
       mrp: row.mrp ?? null,
       discountPercent: calculateCatalogDiscountPercent(
@@ -651,6 +721,16 @@ export class CatalogService {
       unitLabel: row.unitLabel ?? null,
       shelfLifeDays: row.shelfLifeDays ?? null,
       countryOfOrigin: row.countryOfOrigin ?? null,
+      snoozedUntil: row.snoozedUntil ?? null,
+      rawIsAvailable: row.isAvailable,
+      isVegetarian: foodDetail ? foodDetail.isVegetarian : null,
+      isVegan: foodDetail ? (foodDetail.isVegan ?? false) : null,
+      spiceLevel: foodDetail ? (foodDetail.spiceLevel ?? null) : null,
+      calories: foodDetail ? (foodDetail.calories ?? null) : null,
+      preparationTimeMinutes: foodDetail ? (foodDetail.preparationTimeMinutes ?? null) : null,
+      allergens: foodDetail && Array.isArray(foodDetail.allergens) ? foodDetail.allergens : [],
+      ingredients:
+        foodDetail && Array.isArray(foodDetail.ingredients) ? foodDetail.ingredients : [],
       isCombo: Boolean(row.isCombo),
       comboItems: Array.isArray(row.comboItems) ? row.comboItems : [],
       stockAvailable,
@@ -736,6 +816,9 @@ export class CatalogService {
           ingredients: body.ingredients ?? [],
           allergens: body.allergens ?? [],
           isVegetarian: body.isVegetarian ?? false,
+          isVegan: body.isVegan ?? false,
+          spiceLevel: body.spiceLevel ?? null,
+          calories: body.calories ?? null,
         });
       }
 
@@ -749,12 +832,21 @@ export class CatalogService {
         })
         .returning();
 
-      await tx.insert(productImages).values({
-        catalogItemId: item.id,
-        url: body.imageUrl.trim(),
-        altText: body.name,
-        sortOrder: 0,
-      });
+      const uniqueImageUrls = Array.from(
+        new Set(
+          [body.imageUrl, ...(body.imageUrls ?? [])]
+            .map((u) => u.trim())
+            .filter(Boolean),
+        ),
+      );
+      await tx.insert(productImages).values(
+        uniqueImageUrls.map((url, idx) => ({
+          catalogItemId: item.id,
+          url,
+          altText: body.name,
+          sortOrder: idx,
+        })),
+      );
 
       return { item, inventory: inv };
     });
@@ -902,6 +994,7 @@ export class CatalogService {
     assertMerchantAccess(identity, store.merchantAccountId, 'inventory:manage', {
       storeId: store.id,
       brandId: store.brandId,
+      allowUnverified: true,
     });
 
     const rows = await db
@@ -909,6 +1002,7 @@ export class CatalogService {
         id: catalogItems.id,
         storeId: catalogItems.storeId,
         name: catalogItems.name,
+        description: catalogItems.description,
         sku: catalogItems.sku,
         itemType: catalogItems.itemType,
         basePrice: catalogItems.basePrice,
@@ -918,7 +1012,11 @@ export class CatalogService {
         unitLabel: catalogItems.unitLabel,
         shelfLifeDays: catalogItems.shelfLifeDays,
         countryOfOrigin: catalogItems.countryOfOrigin,
+        currency: catalogItems.currency,
         isAvailable: catalogItems.isAvailable,
+        snoozedUntil: catalogItems.snoozedUntil,
+        isCombo: catalogItems.isCombo,
+        comboItems: catalogItems.comboItems,
         quantityOnHand: inventory.quantityOnHand,
         reservedQuantity: inventory.reservedQuantity,
       })
@@ -930,16 +1028,26 @@ export class CatalogService {
       .where(and(eq(catalogItems.storeId, storeId), isNull(catalogItems.deletedAt)))
       .orderBy(asc(catalogItems.name));
 
-    return rows.map((row) =>
-      Object.assign({}, row, {
+    const imagesByItem = await this.loadImagesByItemIds(
+      db,
+      rows.map((r) => r.id),
+    );
+
+    return rows.map((row) => {
+      const itemImages = imagesByItem.get(row.id) ?? [];
+      return Object.assign({}, row, {
         quantityOnHand: row.quantityOnHand ?? 0,
         reservedQuantity: row.reservedQuantity ?? 0,
+        isCombo: Boolean(row.isCombo),
+        comboItems: Array.isArray(row.comboItems) ? row.comboItems : [],
+        imageUrl: itemImages[0]?.url ?? null,
+        images: itemImages,
         discountPercent: calculateCatalogDiscountPercent(
           row.basePrice,
           row.mrp ?? row.compareAtPrice,
         ),
-      }),
-    );
+      });
+    });
   }
 
   async bulkImportItems(
@@ -1226,36 +1334,128 @@ export class CatalogService {
       }
     }
 
-    const [updated] = await db
-      .update(catalogItems)
-      .set({
-        ...(body.categoryId !== undefined ? { categoryId: body.categoryId } : {}),
-        ...(body.name !== undefined ? { name: body.name } : {}),
-        ...(body.description !== undefined ? { description: body.description } : {}),
-        ...(body.basePrice !== undefined ? { basePrice: toMoneyString(body.basePrice) } : {}),
-        ...(body.compareAtPrice !== undefined
-          ? {
-              compareAtPrice:
-                body.compareAtPrice === null ? null : toMoneyString(body.compareAtPrice),
-            }
-          : {}),
-        ...(body.mrp !== undefined
-          ? { mrp: body.mrp === null ? null : toMoneyString(body.mrp) }
-          : {}),
-        ...(body.brandName !== undefined ? { brandName: body.brandName } : {}),
-        ...(body.unitLabel !== undefined ? { unitLabel: body.unitLabel } : {}),
-        ...(body.shelfLifeDays !== undefined ? { shelfLifeDays: body.shelfLifeDays } : {}),
-        ...(body.countryOfOrigin !== undefined ? { countryOfOrigin: body.countryOfOrigin } : {}),
-        ...(body.sku !== undefined ? { sku: body.sku } : {}),
-        ...(body.isAvailable !== undefined ? { isAvailable: body.isAvailable } : {}),
-        ...(body.isFeatured !== undefined ? { isFeatured: body.isFeatured } : {}),
-        ...(body.isCombo !== undefined ? { isCombo: body.isCombo } : {}),
-        ...(body.comboItems !== undefined ? { comboItems: body.comboItems } : {}),
-      })
-      .where(eq(catalogItems.id, itemId))
-      .returning();
+    const itemUpdateSet = {
+      ...(body.categoryId !== undefined ? { categoryId: body.categoryId } : {}),
+      ...(body.name !== undefined ? { name: body.name } : {}),
+      ...(body.description !== undefined ? { description: body.description } : {}),
+      ...(body.basePrice !== undefined ? { basePrice: toMoneyString(body.basePrice) } : {}),
+      ...(body.compareAtPrice !== undefined
+        ? {
+            compareAtPrice:
+              body.compareAtPrice === null ? null : toMoneyString(body.compareAtPrice),
+          }
+        : {}),
+      ...(body.mrp !== undefined
+        ? { mrp: body.mrp === null ? null : toMoneyString(body.mrp) }
+        : {}),
+      ...(body.brandName !== undefined ? { brandName: body.brandName } : {}),
+      ...(body.unitLabel !== undefined ? { unitLabel: body.unitLabel } : {}),
+      ...(body.shelfLifeDays !== undefined ? { shelfLifeDays: body.shelfLifeDays } : {}),
+      ...(body.countryOfOrigin !== undefined ? { countryOfOrigin: body.countryOfOrigin } : {}),
+      ...(body.sku !== undefined ? { sku: body.sku } : {}),
+      ...(body.isAvailable !== undefined ? { isAvailable: body.isAvailable } : {}),
+      ...(body.isFeatured !== undefined ? { isFeatured: body.isFeatured } : {}),
+      ...(body.isCombo !== undefined ? { isCombo: body.isCombo } : {}),
+      ...(body.comboItems !== undefined ? { comboItems: body.comboItems } : {}),
+    };
 
-    return updated;
+    const hasFoodUpdate =
+      (item.itemType === 'food' || item.itemType === 'home_food') &&
+      (body.preparationTimeMinutes !== undefined ||
+        body.ingredients !== undefined ||
+        body.allergens !== undefined ||
+        body.isVegetarian !== undefined ||
+        body.isVegan !== undefined ||
+        body.spiceLevel !== undefined ||
+        body.calories !== undefined);
+
+    if (body.stockQuantity === undefined && !hasFoodUpdate) {
+      const [updated] = await db
+        .update(catalogItems)
+        .set(itemUpdateSet)
+        .where(eq(catalogItems.id, itemId))
+        .returning();
+      return updated;
+    }
+
+    return db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(catalogItems)
+        .set(itemUpdateSet)
+        .where(eq(catalogItems.id, itemId))
+        .returning();
+
+      if (body.stockQuantity !== undefined) {
+        const [existingInv] = await tx
+          .select()
+          .from(inventory)
+          .where(and(eq(inventory.catalogItemId, itemId), isNull(inventory.variantId)))
+          .limit(1);
+
+        if (existingInv) {
+          const delta = body.stockQuantity - existingInv.quantityOnHand;
+          await tx
+            .update(inventory)
+            .set({ quantityOnHand: body.stockQuantity })
+            .where(eq(inventory.id, existingInv.id));
+          if (delta !== 0) {
+            await tx.insert(inventoryMovements).values({
+              inventoryId: existingInv.id,
+              delta,
+              reason: 'adjustment',
+            });
+          }
+        } else {
+          const [createdInv] = await tx
+            .insert(inventory)
+            .values({
+              storeId: item.storeId,
+              catalogItemId: item.id,
+              quantityOnHand: body.stockQuantity,
+              reservedQuantity: 0,
+            })
+            .returning();
+          if (createdInv && body.stockQuantity !== 0) {
+            await tx.insert(inventoryMovements).values({
+              inventoryId: createdInv.id,
+              delta: body.stockQuantity,
+              reason: 'restock',
+            });
+          }
+        }
+      }
+
+      if (hasFoodUpdate) {
+        await tx
+          .insert(foodItemDetails)
+          .values({
+            catalogItemId: item.id,
+            preparationTimeMinutes: body.preparationTimeMinutes ?? 20,
+            ingredients: body.ingredients ?? [],
+            allergens: body.allergens ?? [],
+            isVegetarian: body.isVegetarian ?? false,
+            isVegan: body.isVegan ?? false,
+            spiceLevel: body.spiceLevel ?? null,
+            calories: body.calories ?? null,
+          })
+          .onConflictDoUpdate({
+            target: foodItemDetails.catalogItemId,
+            set: {
+              ...(body.preparationTimeMinutes !== undefined
+                ? { preparationTimeMinutes: body.preparationTimeMinutes }
+                : {}),
+              ...(body.ingredients !== undefined ? { ingredients: body.ingredients } : {}),
+              ...(body.allergens !== undefined ? { allergens: body.allergens } : {}),
+              ...(body.isVegetarian !== undefined ? { isVegetarian: body.isVegetarian } : {}),
+              ...(body.isVegan !== undefined ? { isVegan: body.isVegan } : {}),
+              ...(body.spiceLevel !== undefined ? { spiceLevel: body.spiceLevel } : {}),
+              ...(body.calories !== undefined ? { calories: body.calories } : {}),
+            },
+          });
+      }
+
+      return updated;
+    });
   }
 
   async deleteItem(identity: AuthenticatedIdentity, itemId: string) {
@@ -1345,44 +1545,125 @@ export class CatalogService {
     });
   }
 
+  private async applyImageSortOrders(
+    tx: Pick<ReturnType<typeof getDb>, 'update'>,
+    orderedRows: Array<typeof productImages.$inferSelect>,
+    offset = 0,
+  ) {
+    const updates = orderedRows.map((row, idx) => {
+      const nextSortOrder = idx + offset;
+      if (row.sortOrder === nextSortOrder) {
+        return Promise.resolve(row);
+      }
+      return tx
+        .update(productImages)
+        .set({ sortOrder: nextSortOrder })
+        .where(eq(productImages.id, row.id))
+        .returning()
+        .then(([saved]) => saved ?? { ...row, sortOrder: nextSortOrder });
+    });
+    return Promise.all(updates);
+  }
+
   async addImage(
     identity: AuthenticatedIdentity,
     itemId: string,
     body: z.infer<typeof addProductImageSchema>,
   ) {
-    const db = getDb();
-    const [item] = await db
-      .select()
-      .from(catalogItems)
-      .where(and(eq(catalogItems.id, itemId), isNull(catalogItems.deletedAt)))
-      .limit(1);
+    const { db, item } = await this.assertItemCatalogAccess(identity, itemId);
 
-    if (!item) {
-      throw new NotFoundException('Catalog item not found');
-    }
+    return db.transaction(async (tx) => {
+      const existing = await tx
+        .select()
+        .from(productImages)
+        .where(eq(productImages.catalogItemId, item.id))
+        .orderBy(asc(productImages.sortOrder));
 
-    const [store] = await db.select().from(stores).where(eq(stores.id, item.storeId)).limit(1);
-    if (!store) {
-      throw new NotFoundException('Store not found');
-    }
+      let targetSortOrder = body.sortOrder;
+      if (body.isPrimary) {
+        await this.applyImageSortOrders(tx, existing, 1);
+        targetSortOrder = 0;
+      } else if (body.sortOrder === 0 && existing.length > 0) {
+        const maxOrder = existing.reduce((max, row) => Math.max(max, row.sortOrder), -1);
+        targetSortOrder = maxOrder + 1;
+      }
 
-    assertMerchantAccess(identity, store.merchantAccountId, 'catalog:manage', {
-      storeId: store.id,
-      brandId: store.brandId,
-      allowUnverified: true,
+      const [image] = await tx
+        .insert(productImages)
+        .values({
+          catalogItemId: item.id,
+          url: body.url,
+          altText: body.altText ?? null,
+          sortOrder: targetSortOrder,
+        })
+        .returning();
+
+      return image;
     });
+  }
 
-    const [image] = await db
-      .insert(productImages)
-      .values({
-        catalogItemId: item.id,
-        url: body.url,
-        altText: body.altText ?? null,
-        sortOrder: body.sortOrder,
-      })
-      .returning();
+  async setPrimaryImage(identity: AuthenticatedIdentity, itemId: string, imageId: string) {
+    const { db, item } = await this.assertItemCatalogAccess(identity, itemId);
 
-    return image;
+    return db.transaction(async (tx) => {
+      const existing = await tx
+        .select()
+        .from(productImages)
+        .where(eq(productImages.catalogItemId, item.id))
+        .orderBy(asc(productImages.sortOrder));
+
+      const target = existing.find((img) => img.id === imageId);
+      if (!target) {
+        throw new NotFoundException('Product image not found');
+      }
+
+      const reordered = [target, ...existing.filter((img) => img.id !== imageId)];
+      return this.applyImageSortOrders(tx, reordered, 0);
+    });
+  }
+
+  async removeImage(identity: AuthenticatedIdentity, itemId: string, imageId: string) {
+    const { db, item } = await this.assertItemCatalogAccess(identity, itemId);
+
+    return db.transaction(async (tx) => {
+      const existing = await tx
+        .select()
+        .from(productImages)
+        .where(eq(productImages.catalogItemId, item.id))
+        .orderBy(asc(productImages.sortOrder));
+
+      const target = existing.find((img) => img.id === imageId);
+      if (!target) {
+        throw new NotFoundException('Product image not found');
+      }
+
+      await tx.delete(productImages).where(eq(productImages.id, imageId));
+
+      const remaining = existing.filter((img) => img.id !== imageId);
+      await this.applyImageSortOrders(tx, remaining, 0);
+
+      const mediaKey = this.extractMediaKeyFromUrl(target.url);
+      if (mediaKey) {
+        const [stillReferenced] = await tx
+          .select({ id: productImages.id })
+          .from(productImages)
+          .where(like(productImages.url, `%/api/media/${mediaKey}`))
+          .limit(1);
+        const [storeReferenced] = stillReferenced
+          ? [stillReferenced]
+          : await tx
+              .select({ id: stores.id })
+              .from(stores)
+              .where(like(stores.coverImageUrl, `%/api/media/${mediaKey}`))
+              .limit(1);
+
+        if (!stillReferenced && !storeReferenced) {
+          await tx.delete(mediaObjects).where(eq(mediaObjects.key, mediaKey));
+        }
+      }
+
+      return { deleted: true, remainingCount: remaining.length };
+    });
   }
 
   async listStoreMenus(storeId: string) {

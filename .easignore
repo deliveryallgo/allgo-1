@@ -1,0 +1,29 @@
+# Dependencies & caches
+node_modules/
+.nx/
+.turbo/
+.expo/
+.next/
+dist/
+out/
+coverage/
+uploads/
+
+# Local native build artifacts & locks (EAS runs gradlew cleanly in the cloud)
+**/android/.gradle/
+**/android/build/
+**/android/app/build/
+**/android/.cxx/
+**/ios/build/
+**/ios/Pods/
+
+# Local secrets & logs
+.env
+.env.*
+!.env.example
+*.log
+*.pid
+*.lock.tmp
+test-results/
+playwright-report/
+blob-report/

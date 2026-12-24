@@ -21,6 +21,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import { Button, PressableFeedback } from 'heroui-native';
 import { useThemeColor } from 'heroui-native/hooks';
+import { resolveApiMediaUrl } from '../../../config/api';
 import type { DishDiscoveryItem, DishDiscoveryResponse } from '@org/types';
 import {
   AppEmptyState,
@@ -243,7 +244,7 @@ export default function DishesExplorerScreen() {
     const otherName = cartsByStore[otherStoreId]?.storeName ?? '';
     Alert.alert(
       'Cart from another store',
-      `Your cart has items from ${otherName}. Keep both for a bundle or clear the previous cart?`,
+      `Your cart has items from ${otherName}. Keep both carts or clear the previous cart?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -592,9 +593,9 @@ export default function DishesExplorerScreen() {
                         accessibilityRole="button"
                         accessibilityLabel={`Open ${dish.name}`}
                       >
-                        {dish.imageUrl ? (
+                        {resolveApiMediaUrl(dish.imageUrl) ? (
                           <Image
-                            source={{ uri: dish.imageUrl }}
+                            source={{ uri: resolveApiMediaUrl(dish.imageUrl)! }}
                             className="h-20 w-24 rounded-2xl bg-background"
                             resizeMode="cover"
                           />

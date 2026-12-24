@@ -153,3 +153,53 @@ export function generatePlaceholderEmail(phoneNumber: string): string {
 export function isPlaceholderEmail(email: string): boolean {
   return email.endsWith('@no-email.allgo.internal');
 }
+
+const API_MEDIA_MARKER = '/api/media/';
+
+/**
+ * Normalizes stored media URLs so relative `/api/media/...` paths and legacy-origin
+ * `/api/media/...` URLs resolve against the caller's active API base URL while
+ * leaving external CDN or direct object storage URLs untouched.
+ */
+export function resolveMediaUrl(
+  rawUrl: string | null | undefined,
+  apiBaseUrl?: string,
+): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  const normalizedBase = apiBaseUrl ? apiBaseUrl.trim().replace(/\/+$/, '') : '';
+  const markerIndex = trimmed.indexOf(API_MEDIA_MARKER);
+  if (markerIndex !== -1) {
+    const mediaPath = trimmed.slice(markerIndex);
+    return normalizedBase ? `${normalizedBase}${mediaPath}` : mediaPath;
+  }
+
+  if (trimmed.startsWith('/')) {
+    return normalizedBase ? `${normalizedBase}${trimmed}` : trimmed;
+  }
+
+  return trimmed;
+}
+
+/**
+ * Checks whether a user-entered or uploaded media path/URL is valid
+ * (`http://...`, `https://...`, or an app-relative `/...` path).
+ */
+export function isValidMediaInput(rawUrl: string | null | undefined): boolean {
+  if (!rawUrl) return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/')) {
+    return trimmed.length > 1;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      (parsed.protocol === 'https:' || parsed.protocol === 'http:') && Boolean(parsed.hostname)
+    );
+  } catch {
+    return false;
+  }
+}

@@ -26,10 +26,6 @@ export default function ProtectedLayout() {
           name="addresses/index"
           options={{ headerShown: true, title: 'Saved Addresses' }}
         />
-        <Stack.Screen
-          name="bundle/index"
-          options={{ headerShown: true, title: 'OneGo Bundle' }}
-        />
         <Stack.Screen name="cart/index" options={{ headerShown: true, title: 'Your Cart' }} />
         <Stack.Screen name="checkout/index" options={{ headerShown: true, title: 'Checkout' }} />
         <Stack.Screen name="content/[slug]" options={{ headerShown: true, title: 'Information' }} />
@@ -97,7 +93,7 @@ export default function ProtectedLayout() {
           options={{ headerShown: true, title: 'All Services' }}
         />
         <Stack.Screen name="stores/index" options={{ headerShown: false }} />
-        <Stack.Screen name="stores/[storeId]" options={{ headerShown: true, title: 'Store' }} />
+        <Stack.Screen name="stores/[storeId]" options={{ headerShown: false }} />
         <Stack.Screen
           name="support/index"
           options={{ headerShown: true, title: 'Help & Support' }}

@@ -175,6 +175,7 @@ export class MediaController {
     const hasStream = typeof this.storageService.readObjectStream === 'function';
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'");
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.setHeader('Cache-Control', cacheControl);
 
     if (hasStream) {

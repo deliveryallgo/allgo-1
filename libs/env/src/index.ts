@@ -67,7 +67,7 @@ export const serverEnvSchema = z
     MAPS_PROVIDER: z.enum(['osm', 'google']).default('osm'),
     GOOGLE_MAPS_API_KEY: z.string().optional().default(''),
 
-    STORAGE_PROVIDER: z.enum(['local', 's3']).default('local'),
+    STORAGE_PROVIDER: z.enum(['db', 'local', 's3']).default('db'),
     STORAGE_BUCKET: z.string().optional().default('allgo-uploads'),
     S3_REGION: z.string().optional().default('us-east-1'),
     S3_ENDPOINT: z.string().optional().default(''),

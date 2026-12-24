@@ -33,16 +33,7 @@ import { useSession } from '../../../../store/session';
 
 type OrderFilter = 'all' | 'new' | 'preparing' | 'ready' | 'completed' | 'cancelled';
 
-interface MerchantOrderSummary extends OrderSummary {
-  bundleId?: string | null;
-  bundleStopIndex?: number | null;
-  bundleTotalStops?: number | null;
-  bundle?: {
-    id: string;
-    bundleNumber?: string | null;
-    status?: string | null;
-  } | null;
-}
+interface MerchantOrderSummary extends OrderSummary {}
 
 interface LaundryBookingSummary {
   id: string;
@@ -546,25 +537,6 @@ export default function MerchantOrdersScreen() {
               const vertical = mapOrderTypeToMerchantVertical(order.orderType);
               return (
                 <View key={order.id} className="gap-1.5">
-                  {order.bundleId ? (
-                    <View className="flex-row items-center gap-2 px-1">
-                      <Chip size="sm" variant="secondary" color="accent">
-                        <Chip.Label>OneGo Bundle</Chip.Label>
-                      </Chip>
-                      {typeof order.bundleStopIndex === 'number' ? (
-                        <Text className="text-xs font-medium text-muted">
-                          Stop {order.bundleStopIndex + 1}
-                          {typeof order.bundleTotalStops === 'number'
-                            ? ` of ${order.bundleTotalStops}`
-                            : ''}
-                        </Text>
-                      ) : order.bundle?.bundleNumber ? (
-                        <Text className="text-xs font-medium text-muted">
-                          #{order.bundle.bundleNumber}
-                        </Text>
-                      ) : null}
-                    </View>
-                  ) : null}
                   <OrderCard
                     order={order}
                     verticalLabel={
