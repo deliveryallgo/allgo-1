@@ -39,9 +39,9 @@ export class EventsService {
     const activeApp = appHeader ?? identity.sessionAppId ?? undefined;
 
     const matchesAdmin = () => {
-      const isAdmin = identity.role === 'admin' || identity.platformStaff?.status === 'active';
+      const isAdmin = identity.platformStaff?.status === 'active';
       if (!isAdmin) return false;
-      return audience.broadcastAdmins !== false || Boolean(audience.roles?.includes('admin'));
+      return audience.broadcastAdmins === true || Boolean(audience.roles?.includes('admin'));
     };
 
     const matchesCustomer = () =>
@@ -50,7 +50,7 @@ export class EventsService {
       );
 
     const matchesDriver = () => {
-      if (!identity.mobilityPartner) return false;
+      if (!identity.mobilityPartner || identity.mobilityPartner.status !== 'active') return false;
       if (audience.partnerIds?.includes(identity.mobilityPartner.id)) {
         return true;
       }

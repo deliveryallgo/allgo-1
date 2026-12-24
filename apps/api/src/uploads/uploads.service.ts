@@ -8,6 +8,7 @@ import {
   NotFoundException,
   type OnModuleDestroy,
 } from '@nestjs/common';
+import { APP_IDS } from '@org/constants';
 import { customerProfiles, deliveryJobs, eq, getDb, user } from '@org/database';
 import { assertPartnerOwnership } from '@org/permissions';
 import type { AuthenticatedIdentity } from '@org/types';
@@ -232,6 +233,18 @@ export class UploadsService implements OnModuleDestroy {
     file: UploadedAvatarImage | undefined,
     originUrl: string | undefined,
   ) {
+    const isPartnerOrMerchantContext =
+      identity.sessionAppId === APP_IDS.DRIVER ||
+      identity.sessionAppId === APP_IDS.MERCHANT ||
+      identity.sessionAppId === APP_IDS.ADMIN ||
+      Boolean(identity.mobilityPartner) ||
+      identity.merchantMemberships.length > 0 ||
+      identity.platformStaff?.status === 'active';
+    if (!isPartnerOrMerchantContext) {
+      throw new ForbiddenException(
+        'Partner, merchant, or admin access is required to upload verification documents',
+      );
+    }
     return this.uploadImageObject(identity, file, originUrl, {
       folder: 'partner-documents',
       mediaPrefix: '/api/media/partner-documents',
@@ -244,6 +257,16 @@ export class UploadsService implements OnModuleDestroy {
     file: UploadedAvatarImage | undefined,
     originUrl: string | undefined,
   ) {
+    const isMerchantOrAdminContext =
+      identity.sessionAppId === APP_IDS.MERCHANT ||
+      identity.sessionAppId === APP_IDS.ADMIN ||
+      identity.merchantMemberships.length > 0 ||
+      identity.platformStaff?.status === 'active';
+    if (!isMerchantOrAdminContext) {
+      throw new ForbiddenException(
+        'Merchant or admin access is required to upload catalog images',
+      );
+    }
     return this.uploadImageObject(identity, file, originUrl, {
       folder: 'catalog-images',
       mediaPrefix: '/api/media/catalog-images',

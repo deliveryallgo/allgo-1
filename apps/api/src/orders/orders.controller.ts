@@ -47,8 +47,6 @@ const quoteOrderSchema = z.object({
   addressId: z.string().uuid(),
   offerCode: z.string().trim().max(64).optional(),
   deliveryTip: z.number().min(0).max(500).optional(),
-  handlingFee: z.number().min(0).max(500).optional(),
-  smallCartFee: z.number().min(0).max(500).optional(),
   substitutionPreference: z.enum(['call_me', 'best_match', 'refund_item']).optional(),
   deliverySlotStart: z.string().datetime().optional(),
   deliverySlotEnd: z.string().datetime().optional(),
@@ -68,8 +66,6 @@ const groceryCreateOrderSchema = createOrderSchema.extend({
   substitutionPreference: z.enum(['call_me', 'best_match', 'refund_item']).optional(),
   deliverySlotStart: z.string().datetime().optional(),
   deliverySlotEnd: z.string().datetime().optional(),
-  handlingFee: z.number().min(0).max(500).optional(),
-  smallCartFee: z.number().min(0).max(500).optional(),
 });
 
 const substituteOrderItemSchema = z

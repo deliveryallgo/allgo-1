@@ -59,9 +59,12 @@ export const upsertMerchantLegalSchema = z.object({
   ownerName: z.string().trim().min(2).max(120),
   ownerPhone: z.string().trim().min(7).max(24),
   ownerEmail: z.string().trim().email().optional().nullable(),
-  commissionBps: z.number().int().min(0).max(10_000).optional(),
   agreementVersion: z.string().trim().min(1).max(40).optional(),
   agreementAccepted: z.boolean().optional(),
+});
+
+export const updateMerchantCommissionSchema = z.object({
+  commissionBps: z.number().int().min(0).max(10_000),
 });
 
 export const upsertPayoutAccountSchema = z

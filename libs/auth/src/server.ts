@@ -5,11 +5,12 @@ import type { APIError as APIErrorClass, createAuthMiddleware as CreateAuthMiddl
 import type { admin as AdminPluginFn } from 'better-auth/plugins/admin';
 import type { adminAc as AdminAcValue, userAc as UserAcValue } from 'better-auth/plugins/admin/access';
 import type { bearer as BearerPluginFn } from 'better-auth/plugins/bearer';
-import type { jwt as JwtPluginFn } from 'better-auth/plugins/jwt';
+import type { jwt as JwtPluginFn, JwtOptions } from 'better-auth/plugins/jwt';
 import type { organization as OrganizationPluginFn } from 'better-auth/plugins/organization';
-import type { phoneNumber as PhoneNumberPluginFn } from 'better-auth/plugins/phone-number';
-import type { PhoneNumberOptions } from 'better-auth/plugins/phone-number';
-import type { JwtOptions } from 'better-auth/plugins/jwt';
+import type {
+  phoneNumber as PhoneNumberPluginFn,
+  PhoneNumberOptions,
+} from 'better-auth/plugins/phone-number';
 import {
   ALL_PLATFORM_ROLES,
   APP_IDS,
@@ -280,7 +281,10 @@ function buildAuthServer(mods: BetterAuthModules) {
       useSecureCookies: env.NODE_ENV === 'production',
       cookiePrefix: 'allgo',
       ipAddress: {
-        ipAddressHeaders: ['cf-connecting-ip', 'true-client-ip', 'x-real-ip', 'x-forwarded-for'],
+        ipAddressHeaders:
+          process.env['TRUST_CLOUDFLARE_HEADERS'] === 'false'
+            ? ['x-forwarded-for', 'x-real-ip']
+            : ['cf-connecting-ip', 'true-client-ip', 'x-real-ip', 'x-forwarded-for'],
       },
       defaultCookieAttributes: {
         sameSite: 'lax',

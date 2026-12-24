@@ -1,9 +1,11 @@
 import { Injectable, Logger, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
+import { type NotificationChannel } from '@org/constants';
 import {
   getDb,
   inAppNotifications,
   sql,
 } from '@org/database';
+import { dispatchNotification } from '@org/notifications';
 
 const STOCK_REAPER_INTERVAL_MS = 30_000;
 const OUTBOX_POLL_INTERVAL_MS = 10_000;
@@ -21,6 +23,7 @@ interface OutboxRow {
   body: string;
   payload: Record<string, unknown> | null;
   attempts: string;
+  processed_at: Date | null;
   created_at: Date;
 }
 
@@ -115,12 +118,32 @@ export class BackgroundWorkersService implements OnModuleInit, OnApplicationShut
         const db = getDb();
         const rows = await db.transaction(async (tx) => {
           const claimed = await tx.execute(sql`
-            SELECT id, user_id, channel, template_key, recipient, title, body, payload, attempts, created_at
-            FROM notification_outbox
-            WHERE status = 'pending'
-            ORDER BY created_at ASC
-            LIMIT ${OUTBOX_BATCH_SIZE}
-            FOR UPDATE SKIP LOCKED
+            WITH next_batch AS (
+              SELECT id
+              FROM notification_outbox
+              WHERE (
+                status = 'pending'
+                AND (
+                  COALESCE(NULLIF(attempts, ''), '0')::int = 0
+                  OR COALESCE(processed_at, created_at) <= NOW() - (
+                    LEAST(300, 10 * POWER(2, GREATEST(0, COALESCE(NULLIF(attempts, ''), '0')::int - 1)))
+                    * INTERVAL '1 second'
+                  )
+                )
+              ) OR (
+                status = 'processing'
+                AND processed_at < NOW() - INTERVAL '5 minutes'
+              )
+              ORDER BY created_at ASC
+              LIMIT ${OUTBOX_BATCH_SIZE}
+              FOR UPDATE SKIP LOCKED
+            )
+            UPDATE notification_outbox o
+            SET status = 'processing',
+                processed_at = NOW()
+            FROM next_batch
+            WHERE o.id = next_batch.id
+            RETURNING o.id, o.user_id, o.channel, o.template_key, o.recipient, o.title, o.body, o.payload, o.attempts, o.processed_at, o.created_at
           `);
           return claimed.rows as unknown as OutboxRow[];
         });
@@ -129,14 +152,6 @@ export class BackgroundWorkersService implements OnModuleInit, OnApplicationShut
           if (this.stopped) break;
 
           const currentAttempts = Number.parseInt(row.attempts || '0', 10) || 0;
-          if (currentAttempts > 0) {
-            const backoffMs = Math.min(300_000, 10_000 * 2 ** (currentAttempts - 1));
-            const createdAtMs = new Date(row.created_at).getTime();
-            if (Date.now() - createdAtMs < backoffMs) {
-              continue;
-            }
-          }
-
           const nextAttempts = currentAttempts + 1;
           try {
             // oxlint-disable-next-line eslint/no-await-in-loop
@@ -157,7 +172,7 @@ export class BackgroundWorkersService implements OnModuleInit, OnApplicationShut
               UPDATE notification_outbox
               SET status = ${nextStatus},
                   attempts = ${String(nextAttempts)},
-                  processed_at = ${nextStatus === 'failed' ? sql`NOW()` : sql`NULL`}
+                  processed_at = NOW()
               WHERE id = ${row.id}
             `);
             if (nextStatus === 'failed') {
@@ -189,24 +204,32 @@ export class BackgroundWorkersService implements OnModuleInit, OnApplicationShut
       if (!row.user_id) {
         return;
       }
+      const appId =
+        typeof row.payload?.['appId'] === 'string' && row.payload['appId'].trim()
+          ? row.payload['appId'].trim()
+          : 'customer';
       await getDb().insert(inAppNotifications).values({
         userId: row.user_id,
+        appId,
         title: row.title ?? row.template_key,
         body: row.body,
-        category: row.template_key,
-        data: row.payload ?? undefined,
+        eventType: row.template_key,
       });
       return;
     }
 
-    // Console-safe dispatch for sms / email / push while external providers remain optional
-    this.logger.log(
-      JSON.stringify({
-        event: 'outbox_dispatched',
-        outboxId: row.id,
-        channel: row.channel,
-        templateKey: row.template_key,
-      }),
-    );
+    const result = await dispatchNotification({
+      userId: row.user_id ?? undefined,
+      channel: row.channel as NotificationChannel,
+      recipient: row.recipient,
+      templateKey: row.template_key,
+      title: row.title ?? undefined,
+      body: row.body,
+      metadata: row.payload ?? undefined,
+    });
+
+    if (!result.delivered && result.status !== 'queued' && result.status !== 'accepted') {
+      throw new Error(result.error ?? `Notification delivery failed (${result.status})`);
+    }
   }
 }

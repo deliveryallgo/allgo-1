@@ -30,6 +30,22 @@ services:
         generateValue: true
       - key: SENTRY_DSN
         sync: false
+      - key: METRICS_TOKEN
+        generateValue: true
+      - key: EMAIL_PROVIDER
+        value: smtp
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: '587'
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        sync: false
+      - key: PUSH_PROVIDER
+        value: expo
       - key: SMS_PROVIDER
         value: console
       - key: ALLOW_CONSOLE_SMS_IN_PROD

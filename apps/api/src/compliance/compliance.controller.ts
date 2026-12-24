@@ -20,6 +20,7 @@ import {
   reviewKycDocumentSchema,
   submitKycDocumentSchema,
   updateCustomerComplianceProfileSchema,
+  updateMerchantCommissionSchema,
   upsertKycRequirementSchema,
   upsertMerchantLegalSchema,
   upsertPartnerPersonalSchema,
@@ -177,8 +178,27 @@ export class ComplianceController {
     @Query('status') status?: string,
     @Query('subjectType') subjectType?: string,
     @Query('docType') docType?: string,
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string,
   ) {
-    return this.service.listAdminKycDocuments(identity, { status, subjectType, docType });
+    return this.service.listAdminKycDocuments(identity, {
+      status,
+      subjectType,
+      docType,
+      limit,
+      offset,
+    });
+  }
+
+  @Patch('admin/merchants/:merchantId/commission')
+  @RequirePlatformPermission('finance:manage')
+  updateMerchantCommission(
+    @CurrentIdentity() identity: AuthenticatedIdentity,
+    @Param('merchantId', ParseUUIDPipe) merchantId: string,
+    @Body(new ZodValidationPipe(updateMerchantCommissionSchema))
+    body: z.infer<typeof updateMerchantCommissionSchema>,
+  ) {
+    return this.service.updateMerchantCommission(identity, merchantId, body.commissionBps);
   }
 
   @Patch('admin/kyc/documents/:docId/review')

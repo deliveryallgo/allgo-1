@@ -178,7 +178,7 @@ export class LocationsController {
       throw new ServiceUnavailableException('A licensed geocoding provider is not configured');
     }
     url.searchParams.set('key', env.GOOGLE_MAPS_API_KEY);
-    const response = await fetch(url);
+    const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
     if (!response.ok) throw new ServiceUnavailableException('Geocoding provider is unavailable');
     const payload = (await response.json()) as GoogleGeocodeResponse;
     if (payload.status !== 'OK' && payload.status !== 'ZERO_RESULTS') {

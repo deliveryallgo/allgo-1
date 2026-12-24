@@ -17,6 +17,8 @@ export function getDbPool(): Pool {
       max: env.DB_POOL_MAX,
       idleTimeoutMillis: 20_000,
       connectionTimeoutMillis: 15_000,
+      statement_timeout: Number(process.env['DB_STATEMENT_TIMEOUT_MS'] ?? 30_000),
+      query_timeout: Number(process.env['DB_QUERY_TIMEOUT_MS'] ?? 30_000),
       maxUses: 7_500,
       allowExitOnIdle: true,
     });

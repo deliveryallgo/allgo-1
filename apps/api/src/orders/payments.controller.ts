@@ -14,7 +14,7 @@ import {
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { Response as ExpressResponse } from 'express';
-import { SkipThrottle } from '../common/rate-limit.guard.js';
+import { SkipThrottle, Throttle } from '../common/rate-limit.guard.js';
 import { SkipResponseEnvelope } from '../common/response.interceptor.js';
 import { normalizeProviderWebhookPayload } from '@org/payments';
 import { paymentWebhookSchema } from '@org/validation';
@@ -62,14 +62,15 @@ function serializeForScript(value: unknown): string {
 
 @ApiTags('Payments')
 @Controller('payments')
-@SkipThrottle()
 export class PaymentsController {
   constructor(private readonly service: PaymentWebhookService) {}
 
   @Get('checkout/razorpay')
+  @Throttle({ limit: 30, ttlMs: 60_000 })
   @SkipResponseEnvelope()
   @Header('Content-Type', 'text/html; charset=utf-8')
   @Header('Cache-Control', 'no-store')
+  @Header('Referrer-Policy', 'no-referrer')
   @Header('X-Frame-Options', 'DENY')
   renderRazorpayCheckout(
     @Query() rawQuery: Record<string, unknown>,
@@ -155,15 +156,38 @@ export class PaymentsController {
   }
 
   @Get('checkout/stripe')
+  @Throttle({ limit: 30, ttlMs: 60_000 })
   @SkipResponseEnvelope()
   @Header('Content-Type', 'text/html; charset=utf-8')
   @Header('Cache-Control', 'no-store')
+  @Header('Referrer-Policy', 'no-referrer')
   @Header('X-Frame-Options', 'DENY')
   renderStripeCheckout(
     @Query() rawQuery: Record<string, unknown>,
     @Res({ passthrough: true }) res: ExpressResponse,
   ): string {
-    const parsed = stripeCheckoutQuerySchema.safeParse(rawQuery ?? {});
+    return this.buildStripeCheckoutHtml(rawQuery, res);
+  }
+
+  @Post('checkout/stripe')
+  @Throttle({ limit: 30, ttlMs: 60_000 })
+  @SkipResponseEnvelope()
+  @Header('Content-Type', 'text/html; charset=utf-8')
+  @Header('Cache-Control', 'no-store')
+  @Header('Referrer-Policy', 'no-referrer')
+  @Header('X-Frame-Options', 'DENY')
+  renderStripeCheckoutPost(
+    @Body() rawBody: Record<string, unknown>,
+    @Res({ passthrough: true }) res: ExpressResponse,
+  ): string {
+    return this.buildStripeCheckoutHtml(rawBody, res);
+  }
+
+  private buildStripeCheckoutHtml(
+    rawInput: Record<string, unknown>,
+    res: ExpressResponse,
+  ): string {
+    const parsed = stripeCheckoutQuerySchema.safeParse(rawInput ?? {});
     if (!parsed.success) {
       throw new BadRequestException({
         message: 'Invalid Stripe checkout parameters',
@@ -246,6 +270,7 @@ export class PaymentsController {
   }
 
   @Post('webhook/:provider')
+  @SkipThrottle()
   async handleWebhook(
     @Param('provider') provider: string,
     @Headers('x-webhook-signature') xWebhookSignature: string | undefined,

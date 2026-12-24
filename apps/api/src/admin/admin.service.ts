@@ -723,9 +723,16 @@ export class AdminService {
     return { accepted: true };
   }
 
-  async listMerchants() {
+  async listMerchants(query?: z.infer<typeof paginationQuerySchema>) {
     const db = getDb();
-    return db.select().from(merchantAccounts).orderBy(desc(merchantAccounts.createdAt)).limit(100);
+    const limit = Math.min(100, Math.max(1, query?.limit ?? 100));
+    const offset = ((query?.page ?? 1) - 1) * limit;
+    return db
+      .select()
+      .from(merchantAccounts)
+      .orderBy(desc(merchantAccounts.createdAt))
+      .limit(limit)
+      .offset(offset);
   }
 
   async verifyMerchant(
@@ -851,13 +858,16 @@ export class AdminService {
     });
   }
 
-  async listPartners() {
+  async listPartners(query?: z.infer<typeof paginationQuerySchema>) {
     const db = getDb();
+    const limit = Math.min(100, Math.max(1, query?.limit ?? 100));
+    const offset = ((query?.page ?? 1) - 1) * limit;
     return db
       .select()
       .from(mobilityPartnerProfiles)
       .orderBy(desc(mobilityPartnerProfiles.createdAt))
-      .limit(100);
+      .limit(limit)
+      .offset(offset);
   }
 
   async verifyPartner(
@@ -916,19 +926,30 @@ export class AdminService {
     });
   }
 
-  async listAllOrders() {
+  async listAllOrders(query?: z.infer<typeof paginationQuerySchema>) {
     const db = getDb();
-    return db.select().from(orders).orderBy(desc(orders.createdAt)).limit(100);
+    const limit = Math.min(100, Math.max(1, query?.limit ?? 100));
+    const offset = ((query?.page ?? 1) - 1) * limit;
+    return db.select().from(orders).orderBy(desc(orders.createdAt)).limit(limit).offset(offset);
   }
 
-  async listAllRides() {
+  async listAllRides(query?: z.infer<typeof paginationQuerySchema>) {
     const db = getDb();
-    return db.select().from(rideRequests).orderBy(desc(rideRequests.createdAt)).limit(100);
+    const limit = Math.min(100, Math.max(1, query?.limit ?? 100));
+    const offset = ((query?.page ?? 1) - 1) * limit;
+    return db
+      .select()
+      .from(rideRequests)
+      .orderBy(desc(rideRequests.createdAt))
+      .limit(limit)
+      .offset(offset);
   }
 
-  async listPlans() {
+  async listPlans(query?: z.infer<typeof paginationQuerySchema>) {
     const db = getDb();
-    return db.select().from(merchantPlans);
+    const limit = Math.min(100, Math.max(1, query?.limit ?? 100));
+    const offset = ((query?.page ?? 1) - 1) * limit;
+    return db.select().from(merchantPlans).limit(limit).offset(offset);
   }
 
   async listSettings() {

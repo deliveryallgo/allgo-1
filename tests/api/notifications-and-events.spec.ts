@@ -120,7 +120,7 @@ describe('dispatchNotification', () => {
     expect(failed.provider).toBe('twilio');
   });
 
-  it('returns failed/unsupported for SMTP email when unconfigured or nodemailer is absent', async () => {
+  it('returns failed for SMTP email when unconfigured or unreachable', async () => {
     process.env['NODE_ENV'] = 'test';
     process.env['EMAIL_PROVIDER'] = 'smtp';
     delete process.env['SMTP_HOST'];
@@ -140,18 +140,19 @@ describe('dispatchNotification', () => {
       provider: 'smtp',
     });
 
-    process.env['SMTP_HOST'] = 'smtp.example.com';
-    const noNodemailer = await dispatchNotification({
+    process.env['SMTP_HOST'] = '127.0.0.1';
+    process.env['SMTP_PORT'] = '1';
+    const unreachableSmtp = await dispatchNotification({
       channel: NOTIFICATION_CHANNELS.EMAIL,
       recipient: 'user@example.com',
       templateKey: 'welcome',
       title: 'Welcome',
       body: 'Hello',
     });
-    expect(noNodemailer).toMatchObject({
+    expect(unreachableSmtp).toMatchObject({
       channel: 'email',
       delivered: false,
-      status: 'unsupported',
+      status: 'failed',
       provider: 'smtp',
     });
   });

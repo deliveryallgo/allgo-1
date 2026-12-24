@@ -227,8 +227,11 @@ export class AdminController {
 
   @Get('merchants')
   @RequirePlatformPermission('merchants:read')
-  async listMerchants() {
-    return this.service.listMerchants();
+  async listMerchants(
+    @Query(new ZodValidationPipe(paginationQuerySchema))
+    query?: z.infer<typeof paginationQuerySchema>,
+  ) {
+    return this.service.listMerchants(query);
   }
 
   @Patch('merchants/:merchantId/verify')
@@ -244,8 +247,11 @@ export class AdminController {
 
   @Get('partners')
   @RequirePlatformPermission('partners:read')
-  async listPartners() {
-    return this.service.listPartners();
+  async listPartners(
+    @Query(new ZodValidationPipe(paginationQuerySchema))
+    query?: z.infer<typeof paginationQuerySchema>,
+  ) {
+    return this.service.listPartners(query);
   }
 
   @Patch('partners/:partnerId/verify')
@@ -261,20 +267,29 @@ export class AdminController {
 
   @Get('orders')
   @RequirePlatformPermission('orders:read')
-  async listAllOrders() {
-    return this.service.listAllOrders();
+  async listAllOrders(
+    @Query(new ZodValidationPipe(paginationQuerySchema))
+    query?: z.infer<typeof paginationQuerySchema>,
+  ) {
+    return this.service.listAllOrders(query);
   }
 
   @Get('rides')
   @RequirePlatformPermission('rides:read')
-  async listAllRides() {
-    return this.service.listAllRides();
+  async listAllRides(
+    @Query(new ZodValidationPipe(paginationQuerySchema))
+    query?: z.infer<typeof paginationQuerySchema>,
+  ) {
+    return this.service.listAllRides(query);
   }
 
   @Get('subscriptions/plans')
   @RequirePlatformPermission('subscriptions:read')
-  async listPlans() {
-    return this.service.listPlans();
+  async listPlans(
+    @Query(new ZodValidationPipe(paginationQuerySchema))
+    query?: z.infer<typeof paginationQuerySchema>,
+  ) {
+    return this.service.listPlans(query);
   }
 
   @Get('services')

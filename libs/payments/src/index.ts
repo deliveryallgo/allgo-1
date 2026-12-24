@@ -308,6 +308,7 @@ async function createRazorpayOrderIntent(input: PaymentIntentInput): Promise<Pay
         ...input.metadata,
       },
     }),
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!response.ok) {
@@ -378,6 +379,7 @@ async function createStripePaymentIntent(input: PaymentIntentInput): Promise<Pay
       'Idempotency-Key': input.idempotencyKey,
     },
     body: form.toString(),
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!response.ok) {

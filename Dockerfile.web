@@ -15,6 +15,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml nx.json tsconfig.base.json tsconfig.json ./
 COPY apps/web/${APP_NAME} ./apps/web/${APP_NAME}
 COPY libs ./libs
+COPY packages ./packages
 COPY tools ./tools
 RUN pnpm install --frozen-lockfile
 RUN pnpm nx build web-${APP_NAME} && node tools/scripts/prepare-standalone.mjs ${APP_NAME}

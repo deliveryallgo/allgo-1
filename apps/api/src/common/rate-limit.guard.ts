@@ -18,6 +18,9 @@ const THROTTLE_OPTIONS_KEY = 'allgo:throttle_options';
 const DEFAULT_TTL_MS = 60_000;
 const DEFAULT_LIMIT = 120;
 
+const MAX_IN_MEMORY_BUCKETS = 10_000;
+const REDIS_CMD_TIMEOUT_MS = 500;
+
 export interface ThrottleOptions {
   limit: number;
   ttlMs: number;
@@ -41,77 +44,239 @@ function encodeResp(args: string[]): string {
   return parts.join('');
 }
 
-async function incrementRedisWindow(
-  redisUrl: string,
-  key: string,
-  ttlMs: number,
-): Promise<{ count: number; ttlMs: number } | null> {
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (value: { count: number; ttlMs: number } | null) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      socket.destroy();
-      resolve(value);
+interface RespReply {
+  type: '+' | '-' | ':' | '$';
+  value: string | number | null;
+}
+
+function parseSingleRespReply(buffer: Buffer): { reply: RespReply; rest: Buffer } | null {
+  if (buffer.length === 0) return null;
+  const lineEnd = buffer.indexOf('\r\n');
+  if (lineEnd === -1) return null;
+  const prefix = String.fromCharCode(buffer[0]) as '+' | '-' | ':' | '$';
+  const payload = buffer.subarray(1, lineEnd).toString('utf8');
+
+  if (prefix === '+' || prefix === '-') {
+    return { reply: { type: prefix, value: payload }, rest: buffer.subarray(lineEnd + 2) };
+  }
+  if (prefix === ':') {
+    return { reply: { type: ':', value: Number(payload) }, rest: buffer.subarray(lineEnd + 2) };
+  }
+  if (prefix === '$') {
+    const len = Number.parseInt(payload, 10);
+    if (len === -1) {
+      return { reply: { type: '$', value: null }, rest: buffer.subarray(lineEnd + 2) };
+    }
+    const dataStart = lineEnd + 2;
+    const dataEnd = dataStart + len;
+    if (dataEnd + 2 > buffer.length) return null;
+    return {
+      reply: { type: '$', value: buffer.subarray(dataStart, dataEnd).toString('utf8') },
+      rest: buffer.subarray(dataEnd + 2),
     };
+  }
+  return { reply: { type: '+', value: payload }, rest: buffer.subarray(lineEnd + 2) };
+}
 
-    const parsed = new URL(redisUrl);
-    const port = Number(parsed.port || (parsed.protocol === 'rediss:' ? 6380 : 6379));
-    const host = parsed.hostname || '127.0.0.1';
-    const socket =
-      parsed.protocol === 'rediss:'
-        ? tls.connect({ host, port, servername: host })
-        : net.createConnection({ host, port });
+class PooledRedisRateClient {
+  private socket: net.Socket | tls.TLSSocket | null = null;
+  private readBuffer: Buffer = Buffer.alloc(0);
+  private ready = false;
+  private connecting: Promise<boolean> | null = null;
+  private queue: Promise<void> = Promise.resolve();
+  private waiters: Array<{
+    resolve: (reply: RespReply | null) => void;
+    timer: NodeJS.Timeout;
+  }> = [];
 
-    const timer = setTimeout(() => finish(null), 500);
-    timer.unref?.();
+  constructor(private readonly redisUrl: string) {}
 
-    let buffer = '';
-    socket.on('error', () => finish(null));
-    socket.on('connect', () => {
-      if (parsed.password) {
-        const password = decodeURIComponent(parsed.password);
-        if (parsed.username) {
-          socket.write(encodeResp(['AUTH', decodeURIComponent(parsed.username), password]));
-        } else {
-          socket.write(encodeResp(['AUTH', password]));
+  destroy(): void {
+    this.ready = false;
+    this.flushWaiters(null);
+    this.socket?.destroy();
+    this.socket = null;
+    this.readBuffer = Buffer.alloc(0);
+  }
+
+  private flushWaiters(value: RespReply | null): void {
+    while (this.waiters.length > 0) {
+      const w = this.waiters.shift();
+      if (w) {
+        clearTimeout(w.timer);
+        w.resolve(value);
+      }
+    }
+  }
+
+  private sendRaw(args: string[]): Promise<RespReply | null> {
+    const sock = this.socket;
+    if (!sock || sock.destroyed || !sock.writable) {
+      return Promise.resolve(null);
+    }
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        const idx = this.waiters.findIndex((w) => w.resolve === resolve);
+        if (idx !== -1) this.waiters.splice(idx, 1);
+        resolve(null);
+      }, REDIS_CMD_TIMEOUT_MS);
+      timer.unref?.();
+      this.waiters.push({ resolve, timer });
+      sock.write(encodeResp(args));
+    });
+  }
+
+  private async ensureConnected(): Promise<boolean> {
+    if (this.ready && this.socket && !this.socket.destroyed && this.socket.writable) {
+      return true;
+    }
+    if (this.connecting) return this.connecting;
+
+    this.connecting = (async () => {
+      try {
+        const parsed = new URL(this.redisUrl);
+        const port = Number(parsed.port || (parsed.protocol === 'rediss:' ? 6380 : 6379));
+        const host = parsed.hostname || '127.0.0.1';
+        const sock =
+          parsed.protocol === 'rediss:'
+            ? tls.connect({ host, port, servername: host })
+            : net.createConnection({ host, port });
+
+        this.socket = sock;
+        this.readBuffer = Buffer.alloc(0);
+
+        sock.on('data', (chunk: Buffer) => {
+          this.readBuffer = Buffer.concat([this.readBuffer, chunk]);
+          while (this.waiters.length > 0) {
+            const parsedReply = parseSingleRespReply(this.readBuffer);
+            if (!parsedReply) break;
+            this.readBuffer = parsedReply.rest;
+            const waiter = this.waiters.shift();
+            if (waiter) {
+              clearTimeout(waiter.timer);
+              waiter.resolve(parsedReply.reply);
+            }
+          }
+        });
+
+        sock.on('error', () => {
+          this.ready = false;
+          this.flushWaiters(null);
+        });
+
+        sock.on('close', () => {
+          if (this.socket === sock) {
+            this.socket = null;
+          }
+          this.ready = false;
+          this.flushWaiters(null);
+        });
+
+        const connected = await new Promise<boolean>((resolve) => {
+          const timer = setTimeout(() => resolve(false), REDIS_CMD_TIMEOUT_MS);
+          timer.unref?.();
+          sock.once('connect', () => {
+            clearTimeout(timer);
+            resolve(true);
+          });
+          sock.once('error', () => {
+            clearTimeout(timer);
+            resolve(false);
+          });
+        });
+
+        if (!connected) {
+          this.destroy();
+          return false;
         }
+
+        if (parsed.password) {
+          const password = decodeURIComponent(parsed.password);
+          const authArgs = parsed.username
+            ? ['AUTH', decodeURIComponent(parsed.username), password]
+            : ['AUTH', password];
+          const authReply = await this.sendRaw(authArgs);
+          if (!authReply || authReply.type === '-') {
+            this.destroy();
+            return false;
+          }
+        }
+
+        const db = parsed.pathname.replace(/^\//, '');
+        if (db && /^\d+$/.test(db) && db !== '0') {
+          const selectReply = await this.sendRaw(['SELECT', db]);
+          if (!selectReply || selectReply.type === '-') {
+            this.destroy();
+            return false;
+          }
+        }
+
+        this.ready = true;
+        return true;
+      } finally {
+        this.connecting = null;
       }
-      const db = parsed.pathname.replace(/^\//, '');
-      if (db && /^\d+$/.test(db) && db !== '0') {
-        socket.write(encodeResp(['SELECT', db]));
+    })();
+
+    return this.connecting;
+  }
+
+  incrementWindow(key: string, ttlMs: number): Promise<{ count: number; ttlMs: number } | null> {
+    const run = this.queue.then(async () => {
+      const ok = await this.ensureConnected();
+      if (!ok) return null;
+
+      const incrReply = await this.sendRaw(['INCR', key]);
+      if (!incrReply || incrReply.type !== ':' || typeof incrReply.value !== 'number') {
+        return null;
       }
-      socket.write(encodeResp(['INCR', key]));
-      socket.write(encodeResp(['PTTL', key]));
+      const count = incrReply.value;
+
+      if (count === 1) {
+        await this.sendRaw(['PEXPIRE', key, String(ttlMs)]);
+        return { count, ttlMs };
+      }
+
+      const pttlReply = await this.sendRaw(['PTTL', key]);
+      let remaining =
+        pttlReply && pttlReply.type === ':' && typeof pttlReply.value === 'number'
+          ? pttlReply.value
+          : -1;
+      if (remaining < 0) {
+        await this.sendRaw(['PEXPIRE', key, String(ttlMs)]);
+        remaining = ttlMs;
+      }
+      return { count, ttlMs: remaining > 0 ? remaining : ttlMs };
     });
 
-    socket.on('data', (chunk: Buffer) => {
-      buffer += chunk.toString('utf8');
-      const lines = buffer.split('\r\n').filter(Boolean);
-      const intReplies = lines.filter((line) => line.startsWith(':')).map((l) => Number(l.slice(1)));
-      if (intReplies.length >= 2) {
-        const count = intReplies[0];
-        let pttl = intReplies[1];
-        if (count === 1 || pttl < 0) {
-          socket.write(encodeResp(['PEXPIRE', key, String(ttlMs)]));
-          pttl = ttlMs;
-        }
-        finish({ count, ttlMs: pttl > 0 ? pttl : ttlMs });
-      }
-    });
-  });
+    this.queue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
 }
 
 @Injectable()
 export class RateLimitGuard implements CanActivate, OnModuleDestroy {
   private readonly logger = new Logger(RateLimitGuard.name);
   private readonly buckets = new Map<string, RateLimitBucket>();
+  private redisClient: { url: string; client: PooledRedisRateClient } | null = null;
 
   constructor(private readonly reflector: Reflector) {}
 
   onModuleDestroy(): void {
     this.buckets.clear();
+    this.redisClient?.client.destroy();
+    this.redisClient = null;
+  }
+
+  private getRedisClient(redisUrl: string): PooledRedisRateClient {
+    if (!this.redisClient || this.redisClient.url !== redisUrl) {
+      this.redisClient?.client.destroy();
+      this.redisClient = { url: redisUrl, client: new PooledRedisRateClient(redisUrl) };
+    }
+    return this.redisClient.client;
   }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -140,7 +305,10 @@ export class RateLimitGuard implements CanActivate, OnModuleDestroy {
     const redisUrl = process.env['REDIS_URL'];
     if (redisUrl && process.env['NODE_ENV'] !== 'test') {
       try {
-        const result = await incrementRedisWindow(redisUrl, `allgo:rl:${key}`, ttlMs);
+        const result = await this.getRedisClient(redisUrl).incrementWindow(
+          `allgo:rl:${key}`,
+          ttlMs,
+        );
         if (result) {
           if (result.count > limit) {
             const retryAfterSec = Math.max(1, Math.ceil(result.ttlMs / 1000));
@@ -166,11 +334,16 @@ export class RateLimitGuard implements CanActivate, OnModuleDestroy {
 
     bucket.count += 1;
 
-    if (this.buckets.size > 10_000) {
+    if (this.buckets.size > MAX_IN_MEMORY_BUCKETS) {
       for (const [k, v] of this.buckets) {
         if (now >= v.resetAt) {
           this.buckets.delete(k);
         }
+      }
+      while (this.buckets.size > MAX_IN_MEMORY_BUCKETS) {
+        const oldestKey = this.buckets.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.buckets.delete(oldestKey);
       }
     }
 

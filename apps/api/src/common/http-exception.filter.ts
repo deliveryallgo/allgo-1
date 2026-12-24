@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { AuthorizationError } from '@org/permissions';
 import type { Request, Response } from 'express';
+import { captureExceptionIfConfigured } from './sentry.js';
 
 const SENSITIVE_ERROR_PATTERN =
   /failed query:|postgres|drizzle|econnrefused|etimedout|password|secret|token|select\s+["\w]|insert\s+into|update\s+["\w]|delete\s+from/i;
@@ -61,6 +62,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         }
       }
     } else if (exception instanceof Error) {
+      captureExceptionIfConfigured(exception);
       message = toSafeClientErrorMessage(exception, isProduction);
       const cause = (exception as { cause?: unknown }).cause;
       const causeObj =
@@ -81,6 +83,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         exception.stack,
       );
     } else {
+      captureExceptionIfConfigured(exception);
       this.logger.error(
         JSON.stringify({
           method: req?.method,

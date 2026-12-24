@@ -27,6 +27,14 @@ function parseRespMessages(buffer: Buffer): { messages: string[][]; rest: Buffer
   while (offset < buffer.length) {
     const startOffset = offset;
     const prefix = buffer[offset];
+    if (prefix === 0x2d /* '-' */) {
+      const lineEnd = buffer.indexOf('\r\n', offset);
+      if (lineEnd === -1) break;
+      const errMsg = buffer.subarray(offset + 1, lineEnd).toString('utf8');
+      messages.push(['__redis_error__', errMsg]);
+      offset = lineEnd + 2;
+      continue;
+    }
     if (prefix !== 0x2a /* '*' */) {
       const lineEnd = buffer.indexOf('\r\n', offset);
       if (lineEnd === -1) break;
@@ -163,6 +171,10 @@ export class RedisEventBusService extends EventBusService implements OnModuleIni
 
     if (this.pendingPublishes.length < 500) {
       this.pendingPublishes.push(frame);
+    } else {
+      this.logger.warn(
+        `Redis event bus pending publish queue full (500); dropping event ${event.eventType} (${event.id})`,
+      );
     }
   }
 
@@ -245,6 +257,10 @@ export class RedisEventBusService extends EventBusService implements OnModuleIni
       this.subBuffer = rest;
 
       for (const msg of messages) {
+        if (msg[0] === '__redis_error__') {
+          this.logger.warn(`Redis subscriber protocol error: ${msg[1]}`);
+          continue;
+        }
         if (msg[0] === 'message' && msg[1] === this.channel && msg[2]) {
           try {
             const event = JSON.parse(msg[2]) as DomainStatusEvent;

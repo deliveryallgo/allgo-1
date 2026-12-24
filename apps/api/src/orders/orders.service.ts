@@ -480,8 +480,6 @@ const quoteOrderSchema = z.object({
   addressId: z.string().uuid(),
   offerCode: z.string().trim().max(64).optional(),
   deliveryTip: z.number().min(0).max(500).optional(),
-  handlingFee: z.number().min(0).max(500).optional(),
-  smallCartFee: z.number().min(0).max(500).optional(),
   substitutionPreference: z.enum(['call_me', 'best_match', 'refund_item']).optional(),
   deliverySlotStart: z.string().datetime().optional(),
   deliverySlotEnd: z.string().datetime().optional(),
@@ -501,8 +499,6 @@ export interface GroceryOrderOptions {
   substitutionPreference?: 'call_me' | 'best_match' | 'refund_item';
   deliverySlotStart?: string;
   deliverySlotEnd?: string;
-  handlingFee?: number;
-  smallCartFee?: number;
 }
 
 export interface SubstituteOrderItemInput {
@@ -559,11 +555,23 @@ export class OrdersService {
           .where(and(eq(pricingRules.serviceType, 'default'), eq(pricingRules.isActive, true)))
           .limit(1);
 
+    const extraMultipliers = defaultRule?.sizeMultipliers ?? {};
+    const handlingFeePaise = Number(extraMultipliers['handlingFeePaise'] ?? 0);
+    const smallCartFeePaise = Number(extraMultipliers['smallCartFeePaise'] ?? 0);
+    const smallCartThresholdPaise = Number(extraMultipliers['smallCartThresholdPaise'] ?? 0);
+
     return {
       baseDeliveryFee: defaultRule ? defaultRule.baseDeliveryFeePaise / 100 : 25,
       perKmFee: defaultRule ? defaultRule.perKmFeePaise / 100 : 8,
       platformFee: defaultRule ? defaultRule.platformFeePaise / 100 : 0,
       taxRateBps: defaultRule?.taxRateBps ?? 500,
+      handlingFee: Number.isFinite(handlingFeePaise) && handlingFeePaise > 0 ? handlingFeePaise / 100 : 0,
+      smallCartFee:
+        Number.isFinite(smallCartFeePaise) && smallCartFeePaise > 0 ? smallCartFeePaise / 100 : 0,
+      smallCartThreshold:
+        Number.isFinite(smallCartThresholdPaise) && smallCartThresholdPaise > 0
+          ? smallCartThresholdPaise / 100
+          : 0,
     };
   }
 
@@ -765,8 +773,11 @@ export class OrdersService {
     const pricingConfig = await this.getSingleOrderPricingConfig(db, 'default');
     const storePackagingFee = Number.parseFloat(store.packagingFee ?? '0') || 0;
     const requestedTip = body.deliveryTip ?? 0;
-    const requestedHandlingFee = body.handlingFee ?? 0;
-    const requestedSmallCartFee = body.smallCartFee ?? 0;
+    const serverHandlingFee = pricingConfig.handlingFee;
+    const serverSmallCartFee =
+      pricingConfig.smallCartThreshold > 0 && subtotal < pricingConfig.smallCartThreshold
+        ? pricingConfig.smallCartFee
+        : 0;
     parseDeliverySlotWindow(body.deliverySlotStart, body.deliverySlotEnd);
     const pricing = calculateSingleOrderPricing(
       subtotal,
@@ -776,8 +787,8 @@ export class OrdersService {
       {
         packagingFee: storePackagingFee,
         deliveryTip: requestedTip,
-        handlingFee: requestedHandlingFee,
-        smallCartFee: requestedSmallCartFee,
+        handlingFee: serverHandlingFee,
+        smallCartFee: serverSmallCartFee,
       },
     );
 
@@ -1187,8 +1198,11 @@ export class OrdersService {
     const pricingConfig = await this.getSingleOrderPricingConfig(db, body.orderType);
     const storePackagingFee = Number.parseFloat(store.packagingFee ?? '0') || 0;
     const requestedTip = body.deliveryTip ?? 0;
-    const requestedHandlingFee = body.handlingFee ?? 0;
-    const requestedSmallCartFee = body.smallCartFee ?? 0;
+    const serverHandlingFee = pricingConfig.handlingFee;
+    const serverSmallCartFee =
+      pricingConfig.smallCartThreshold > 0 && subtotal < pricingConfig.smallCartThreshold
+        ? pricingConfig.smallCartFee
+        : 0;
     const { deliverySlotStart, deliverySlotEnd } = parseDeliverySlotWindow(
       body.deliverySlotStart,
       body.deliverySlotEnd,
@@ -1206,8 +1220,8 @@ export class OrdersService {
     } = calculateSingleOrderPricing(subtotal, distanceKm, discountAmount, pricingConfig, {
       packagingFee: storePackagingFee,
       deliveryTip: requestedTip,
-      handlingFee: requestedHandlingFee,
-      smallCartFee: requestedSmallCartFee,
+      handlingFee: serverHandlingFee,
+      smallCartFee: serverSmallCartFee,
     });
 
     if (

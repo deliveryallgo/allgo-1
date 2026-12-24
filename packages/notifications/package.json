@@ -23,6 +23,7 @@
   "dependencies": {
     "@org/constants": "workspace:*",
     "@org/env": "workspace:*",
-    "@org/types": "workspace:*"
+    "@org/types": "workspace:*",
+    "nodemailer": "^11.1.0"
   }
 }

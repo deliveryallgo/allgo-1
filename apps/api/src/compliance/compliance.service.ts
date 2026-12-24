@@ -13,6 +13,7 @@ import {
   desc,
   eq,
   getDb,
+  inArray,
   isNull,
   kycDocuments,
   kycRequirements,
@@ -29,6 +30,8 @@ import {
   assertMerchantAccess,
   assertPartnerOwnership,
   assertPlatformPermission,
+  AuthorizationError,
+  hasPlatformPermission,
 } from '@org/permissions';
 import type { AuthenticatedIdentity } from '@org/types';
 import {
@@ -263,7 +266,6 @@ export class ComplianceService {
         ownerName: body.ownerName,
         ownerPhone: body.ownerPhone,
         ownerEmail: body.ownerEmail ?? null,
-        commissionBps: body.commissionBps ?? null,
         agreementVersion: body.agreementVersion ?? null,
         agreementAcceptedAt: acceptedAt,
       })
@@ -276,13 +278,37 @@ export class ComplianceService {
           ownerName: body.ownerName,
           ownerPhone: body.ownerPhone,
           ownerEmail: body.ownerEmail ?? null,
-          commissionBps: body.commissionBps ?? null,
           agreementVersion: body.agreementVersion ?? null,
           ...(acceptedAt ? { agreementAcceptedAt: acceptedAt } : {}),
         },
       })
       .returning();
     return saved;
+  }
+
+  async updateMerchantCommission(
+    identity: AuthenticatedIdentity,
+    merchantId: string,
+    commissionBps: number,
+  ) {
+    assertPlatformPermission(identity, 'finance:manage');
+    const db = getDb();
+    const [updated] = await db
+      .update(merchantLegal)
+      .set({ commissionBps })
+      .where(eq(merchantLegal.merchantAccountId, merchantId))
+      .returning();
+    if (!updated) {
+      throw new NotFoundException('Merchant legal profile not found');
+    }
+    await db.insert(auditLogs).values({
+      actorUserId: identity.userId,
+      action: 'merchant.commission.updated',
+      resourceType: 'merchant_legal',
+      resourceId: merchantId,
+      metadata: { commissionBps },
+    });
+    return updated;
   }
 
   // ---------------- Payout Accounts ----------------
@@ -506,27 +532,66 @@ export class ComplianceService {
 
   async listAdminKycDocuments(
     identity: AuthenticatedIdentity,
-    filters: { status?: string; subjectType?: string; docType?: string },
+    filters: {
+      status?: string;
+      subjectType?: string;
+      docType?: string;
+      limit?: string | number;
+      offset?: string | number;
+    },
   ) {
     if (!identity.platformStaff || identity.platformStaff.status !== 'active') {
       throw new ForbiddenException('Admin staff access required');
     }
+    const role = identity.platformStaff.role;
+    const canVerifyMerchants = hasPlatformPermission(role, 'merchants:verify');
+    const canVerifyPartners = hasPlatformPermission(role, 'partners:verify');
+
+    if (filters.subjectType === 'merchant' || filters.subjectType === 'store') {
+      assertPlatformPermission(identity, 'merchants:verify');
+    } else if (filters.subjectType === 'partner' || filters.subjectType === 'vehicle') {
+      assertPlatformPermission(identity, 'partners:verify');
+    } else if (!canVerifyMerchants && !canVerifyPartners) {
+      throw new AuthorizationError('Missing platform permission: merchants:verify or partners:verify');
+    }
+
+    const parsedLimit = Math.min(200, Math.max(1, Number(filters.limit) || 50));
+    const parsedOffset = Math.max(0, Number(filters.offset) || 0);
+
     const db = getDb();
     const conditions = [];
     if (filters.status) conditions.push(eq(kycDocuments.status, filters.status));
-    if (filters.subjectType) conditions.push(eq(kycDocuments.subjectType, filters.subjectType));
+    if (filters.subjectType) {
+      conditions.push(eq(kycDocuments.subjectType, filters.subjectType));
+    } else if (canVerifyMerchants && !canVerifyPartners) {
+      conditions.push(inArray(kycDocuments.subjectType, ['merchant', 'store']));
+    } else if (canVerifyPartners && !canVerifyMerchants) {
+      conditions.push(inArray(kycDocuments.subjectType, ['partner', 'vehicle']));
+    }
     if (filters.docType) conditions.push(eq(kycDocuments.docType, filters.docType));
 
     const rows = await (conditions.length > 0
       ? db.select().from(kycDocuments).where(and(...conditions))
       : db.select().from(kycDocuments)
-    ).orderBy(desc(kycDocuments.createdAt));
+    )
+      .orderBy(desc(kycDocuments.createdAt))
+      .limit(parsedLimit)
+      .offset(parsedOffset);
 
     await db.insert(auditLogs).values({
       actorUserId: identity.userId,
       action: 'kyc.queue.view',
       resourceType: 'kyc_documents',
-      metadata: { filters, count: rows.length },
+      metadata: {
+        filters: {
+          status: filters.status ?? null,
+          subjectType: filters.subjectType ?? null,
+          docType: filters.docType ?? null,
+          limit: parsedLimit,
+          offset: parsedOffset,
+        },
+        count: rows.length,
+      },
     });
 
     return rows.map(toSafeKycDocumentView);
