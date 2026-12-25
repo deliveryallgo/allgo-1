@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -144,13 +144,26 @@ export default function GlobalSearchScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchInput]);
 
+  const coordsLat = coords?.latitude ?? null;
+  const coordsLon = coords?.longitude ?? null;
+  const requestIdRef = useRef(0);
+  const inFlightQueryKeyRef = useRef<string | null>(null);
+
+  const updateCoordsIfChanged = useCallback((latitude: number, longitude: number) => {
+    setCoords((prev) =>
+      prev && prev.latitude === latitude && prev.longitude === longitude
+        ? prev
+        : { latitude, longitude },
+    );
+  }, []);
+
   const resolveCoordinates = useCallback(async () => {
     if (selectedLocation) {
-      setCoords({ latitude: selectedLocation.latitude, longitude: selectedLocation.longitude });
+      updateCoordsIfChanged(selectedLocation.latitude, selectedLocation.longitude);
       return;
     }
     if (isValidGeoPoint(profileLat, profileLon)) {
-      setCoords({ latitude: profileLat as number, longitude: profileLon as number });
+      updateCoordsIfChanged(profileLat as number, profileLon as number);
       return;
     }
     try {
@@ -165,7 +178,7 @@ export default function GlobalSearchScreen() {
       if (preferred && isValidGeoPoint(preferred.latitude, preferred.longitude)) {
         const lat = preferred.latitude as number;
         const lon = preferred.longitude as number;
-        setCoords({ latitude: lat, longitude: lon });
+        updateCoordsIfChanged(lat, lon);
         setSelectedLocation({
           label: preferred.label || preferred.city || 'Saved Location',
           latitude: lat,
@@ -178,32 +191,37 @@ export default function GlobalSearchScreen() {
     }
     const detected = await detectCurrentLocation();
     if (detected) {
-      setCoords({ latitude: detected.latitude, longitude: detected.longitude });
+      updateCoordsIfChanged(detected.latitude, detected.longitude);
       setSelectedLocation({
         label: detected.city || detected.displayName || 'Current Location',
         latitude: detected.latitude,
         longitude: detected.longitude,
       });
     }
-  }, [profileLat, profileLon, selectedLocation, setSelectedLocation]);
+  }, [profileLat, profileLon, selectedLocation, setSelectedLocation, updateCoordsIfChanged]);
 
   useEffect(() => {
+    if (coordsLat !== null && coordsLon !== null) return;
     void resolveCoordinates();
-  }, [resolveCoordinates]);
+  }, [coordsLat, coordsLon, resolveCoordinates]);
 
   const isStoreVertical = vertical === 'all' || vertical === 'food' || vertical === 'grocery';
 
-  const loadStores = useCallback(async () => {
-    if (!isStoreVertical || !coords) {
+  const loadStores = useCallback(async (force = false) => {
+    if (!isStoreVertical || coordsLat === null || coordsLon === null) {
       setLoading(false);
       setRefreshing(false);
       return;
     }
+    const queryKey = `${coordsLat},${coordsLon}|${vertical}|${debouncedSearch}`;
+    if (!force && inFlightQueryKeyRef.current === queryKey) return;
+    const requestId = ++requestIdRef.current;
+    inFlightQueryKeyRef.current = queryKey;
     setError(null);
     try {
       const query = new URLSearchParams({
-        latitude: String(coords.latitude),
-        longitude: String(coords.longitude),
+        latitude: String(coordsLat),
+        longitude: String(coordsLon),
         limit: '40',
       });
       if (vertical === 'food' || vertical === 'grocery') {
@@ -213,14 +231,21 @@ export default function GlobalSearchScreen() {
         query.set('search', debouncedSearch);
       }
       const res = (await catalogApi.getNearbyStores(query)) as DiscoveryResponse | NearbyStoreResult[];
+      if (requestId !== requestIdRef.current) return;
       setStores(Array.isArray(res) ? res : (res.items ?? []));
     } catch (err) {
+      if (requestId !== requestIdRef.current) return;
       setError(getApiErrorMessage(err, 'Unable to search nearby stores'));
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (inFlightQueryKeyRef.current === queryKey) {
+        inFlightQueryKeyRef.current = null;
+      }
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [coords, debouncedSearch, isStoreVertical, vertical]);
+  }, [coordsLat, coordsLon, debouncedSearch, isStoreVertical, vertical]);
 
   useEffect(() => {
     setLoading(true);

@@ -43,10 +43,23 @@ const finalConfig = withUniwindConfig(nxConfig, {
 });
 
 const appHeroUiDir = path.dirname(require.resolve('heroui-native/package.json'));
+const appSrcDir = path.join(__dirname, 'src');
 const upstreamResolveRequest = finalConfig.resolver?.resolveRequest;
 finalConfig.resolver = {
   ...finalConfig.resolver,
+  extraNodeModules: {
+    ...finalConfig.resolver?.extraNodeModules,
+    '@': appSrcDir,
+  },
   resolveRequest: (context, moduleName, platform) => {
+    if (moduleName.startsWith('@/')) {
+      const target = path.join(appSrcDir, moduleName.slice(2));
+      const relativeTarget = path
+        .relative(path.dirname(context.originModulePath), target)
+        .replace(/\\/g, '/');
+      const normalized = relativeTarget.startsWith('.') ? relativeTarget : `./${relativeTarget}`;
+      return context.resolveRequest(context, normalized, platform);
+    }
     if (moduleName === 'heroui-native' || moduleName.startsWith('heroui-native/')) {
       const nextContext = {
         ...context,

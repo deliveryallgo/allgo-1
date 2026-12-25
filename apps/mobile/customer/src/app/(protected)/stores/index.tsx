@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState } from 'react';
 import {
   Alert,
@@ -10,7 +11,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import {
   Location01Icon,
@@ -29,13 +30,14 @@ import {
   AppEmptyState,
   CartFloatingBar,
   DishCard,
+  DishRowSkeleton,
   formatPaiseAsInr,
   MobileScreenHeader,
   parseDecimalStringToPaise,
   SearchBar,
   SegmentedControl,
-  SkeletonCard,
   StoreCard,
+  StoreCardSkeleton,
   detectCurrentLocation,
   isValidGeoPoint,
   useToast,
@@ -45,6 +47,8 @@ import {
 import { resolveApiMediaUrl } from '../../../config/api';
 import { LocationPickerSheet } from '../../../components/location-picker-sheet';
 import { mobileCustomerApi } from '../../../lib/auth';
+import { useCatalogStore } from '../../../store/catalog.store';
+import { useLocationStore } from '../../../store/location.store';
 import { useSession } from '../../../store/session';
 
 interface ServicesResponse {
@@ -109,14 +113,24 @@ export default function StoreListingScreen() {
     addItemToCart,
     clearStoreCart,
   } = useSession();
+  const fetchServices = useCatalogStore((s) => s.fetchServices);
+  const selectedLocation = useLocationStore((s) => s.selectedLocation);
   const serviceType = typeof params.service === 'string' ? params.service : '';
   const profileLat = identity?.customerProfile?.defaultLatitude;
   const profileLon = identity?.customerProfile?.defaultLongitude;
-  const [coords, setCoords] = useState<Coordinates | null>(() =>
-    isValidGeoPoint(profileLat, profileLon)
+  const [coords, setCoords] = useState<Coordinates | null>(() => {
+    if (selectedLocation && isValidGeoPoint(selectedLocation.latitude, selectedLocation.longitude)) {
+      return { latitude: selectedLocation.latitude, longitude: selectedLocation.longitude };
+    }
+    return isValidGeoPoint(profileLat, profileLon)
       ? { latitude: profileLat as number, longitude: profileLon as number }
-      : null,
-  );
+      : null;
+  });
+  const coordsLat = coords?.latitude ?? null;
+  const coordsLon = coords?.longitude ?? null;
+  const requestIdRef = useRef(0);
+  const lastDishesKeyRef = useRef<string | null>(null);
+  const inFlightQueryKeyRef = useRef<string | null>(null);
   const [services, setServices] = useState<ServicesResponse['items']>([]);
   const [stores, setStores] = useState<NearbyStoreResult[]>([]);
   const [popularDishes, setPopularDishes] = useState<DishDiscoveryItem[]>([]);
@@ -148,9 +162,21 @@ export default function StoreListingScreen() {
     return () => clearTimeout(timer);
   }, [search]);
 
+  const updateCoordsIfChanged = useCallback((latitude: number, longitude: number) => {
+    setCoords((prev) =>
+      prev && prev.latitude === latitude && prev.longitude === longitude
+        ? prev
+        : { latitude, longitude },
+    );
+  }, []);
+
   const resolveCoordinates = useCallback(async () => {
+    if (selectedLocation && isValidGeoPoint(selectedLocation.latitude, selectedLocation.longitude)) {
+      updateCoordsIfChanged(selectedLocation.latitude, selectedLocation.longitude);
+      return;
+    }
     if (isValidGeoPoint(profileLat, profileLon)) {
-      setCoords({ latitude: profileLat as number, longitude: profileLon as number });
+      updateCoordsIfChanged(profileLat as number, profileLon as number);
       return;
     }
     const addresses =
@@ -159,20 +185,34 @@ export default function StoreListingScreen() {
       >('/customers/addresses');
     const preferred = addresses.find((address) => address.isDefault) ?? addresses[0];
     if (preferred && isValidGeoPoint(preferred.latitude, preferred.longitude)) {
-      setCoords({
-        latitude: preferred.latitude as number,
-        longitude: preferred.longitude as number,
-      });
+      updateCoordsIfChanged(preferred.latitude as number, preferred.longitude as number);
       return;
     }
     const detected = await detectCurrentLocation();
-    if (detected) setCoords({ latitude: detected.latitude, longitude: detected.longitude });
-  }, [profileLat, profileLon]);
+    if (detected) updateCoordsIfChanged(detected.latitude, detected.longitude);
+  }, [profileLat, profileLon, selectedLocation, updateCoordsIfChanged]);
+
+  // Fetch service metadata once via shared catalog store cache
+  useEffect(() => {
+    let active = true;
+    const loadServices = async () => {
+      try {
+        const items = await fetchServices();
+        if (active) setServices(items);
+      } catch {
+        // Keep existing services list on transient errors
+      }
+    };
+    void loadServices();
+    return () => {
+      active = false;
+    };
+  }, [fetchServices]);
 
   const loadData = useCallback(
-    async (nextPage = 1, append = false) => {
+    async (nextPage = 1, append = false, forceDishes = false) => {
       setError(null);
-      if (!coords) {
+      if (coordsLat === null || coordsLon === null) {
         try {
           await resolveCoordinates();
         } catch (err) {
@@ -184,10 +224,30 @@ export default function StoreListingScreen() {
         }
         return;
       }
+
+      const queryKey = [
+        coordsLat,
+        coordsLon,
+        serviceType,
+        nextPage,
+        sortBy,
+        debouncedSearch,
+        serviceType === 'food' ? selectedCuisine : '',
+        quickFilter,
+        append ? 'append' : 'replace',
+      ].join('|');
+
+      if (!forceDishes && inFlightQueryKeyRef.current === queryKey) {
+        return;
+      }
+
+      const requestId = ++requestIdRef.current;
+      inFlightQueryKeyRef.current = queryKey;
+
       try {
         const query = new URLSearchParams({
-          latitude: String(coords.latitude),
-          longitude: String(coords.longitude),
+          latitude: String(coordsLat),
+          longitude: String(coordsLon),
           page: String(nextPage),
           limit: String(PAGE_SIZE),
           sortBy,
@@ -203,16 +263,21 @@ export default function StoreListingScreen() {
           ...(quickFilter === 'open' ? { openNow: 'true' } : {}),
           ...(quickFilter === 'top_rated' ? { minRating: '4' } : {}),
         });
-        const shouldFetchDishes = serviceType === 'food' && !append;
+
+        const dishesKey = `${coordsLat},${coordsLon}|${debouncedSearch}`;
+        const shouldFetchDishes =
+          serviceType === 'food' &&
+          !append &&
+          (forceDishes || lastDishesKeyRef.current !== dishesKey);
+
         const dishQuery = new URLSearchParams({
-          latitude: String(coords.latitude),
-          longitude: String(coords.longitude),
+          latitude: String(coordsLat),
+          longitude: String(coordsLon),
           limit: '12',
           ...(debouncedSearch ? { search: debouncedSearch } : {}),
         });
 
-        const [serviceResult, discovery, dishesRes] = await Promise.all([
-          mobileCustomerApi.request<ServicesResponse>('/services'),
+        const [discovery, dishesRes] = await Promise.all([
           mobileCustomerApi.request<DiscoveryResponse>(`/discovery/nearby?${query.toString()}`),
           shouldFetchDishes
             ? mobileCustomerApi
@@ -220,27 +285,38 @@ export default function StoreListingScreen() {
                 .catch(() => null)
             : Promise.resolve(null),
         ]);
-        setServices(serviceResult.items ?? []);
+
+        if (requestId !== requestIdRef.current) return;
+
         setStores((current) => (append ? [...current, ...discovery.items] : discovery.items));
         setPage(discovery.page);
         setTotal(discovery.total);
         if (serviceType !== 'food') {
+          lastDishesKeyRef.current = null;
           setPopularDishes([]);
           setSpotlightRestaurant(null);
         } else if (shouldFetchDishes) {
+          lastDishesKeyRef.current = dishesKey;
           setPopularDishes(Array.isArray(dishesRes?.items) ? dishesRes.items : []);
           setSpotlightRestaurant(dishesRes?.spotlightRestaurant ?? null);
         }
       } catch (err) {
+        if (requestId !== requestIdRef.current) return;
         setError(err instanceof Error ? err.message : 'Unable to load nearby stores');
       } finally {
-        setLoading(false);
-        setRefreshing(false);
-        setLoadingMore(false);
+        if (inFlightQueryKeyRef.current === queryKey) {
+          inFlightQueryKeyRef.current = null;
+        }
+        if (requestId === requestIdRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+          setLoadingMore(false);
+        }
       }
     },
     [
-      coords,
+      coordsLat,
+      coordsLon,
       debouncedSearch,
       quickFilter,
       resolveCoordinates,
@@ -251,21 +327,24 @@ export default function StoreListingScreen() {
   );
 
   useEffect(() => {
+    if (coordsLat !== null && coordsLon !== null) return;
     void resolveCoordinates().catch((err: unknown) => {
       setError(err instanceof Error ? err.message : 'Unable to resolve delivery location');
       setLoading(false);
     });
-  }, [resolveCoordinates]);
+  }, [coordsLat, coordsLon, resolveCoordinates]);
 
   useEffect(() => {
-    if (coords) void loadData(1, false);
-  }, [coords, loadData]);
+    if (coordsLat !== null && coordsLon !== null) {
+      void loadData(1, false);
+    }
+  }, [coordsLat, coordsLon, loadData]);
 
   const retry = () => {
     setLoading(true);
     setError(null);
-    if (coords) {
-      void loadData(1, false);
+    if (coordsLat !== null && coordsLon !== null) {
+      void loadData(1, false, true);
     } else {
       void resolveCoordinates().catch((err: unknown) => {
         setError(err instanceof Error ? err.message : 'Unable to resolve delivery location');
@@ -460,23 +539,16 @@ export default function StoreListingScreen() {
 
   return (
     <View className="flex-1 bg-background">
-      <Stack.Screen
-        options={{
-          headerShown: true,
-          header: () => (
-            <MobileScreenHeader
-              title={title || 'Nearby Stores'}
-              description="Serviceable stores near your location"
-              onBack={() => router.back()}
-              actionLabel="Location"
-              actionIcon={Location01Icon}
-              onActionPress={() => setLocationSheetOpen(true)}
-              actionAccessibilityLabel="Change delivery location"
-              withSafeAreaTop
-              bordered
-            />
-          ),
-        }}
+      <MobileScreenHeader
+        title={title || 'Nearby Stores'}
+        description="Serviceable stores near your location"
+        onBack={() => router.back()}
+        actionLabel="Location"
+        actionIcon={Location01Icon}
+        onActionPress={() => setLocationSheetOpen(true)}
+        actionAccessibilityLabel="Change delivery location"
+        withSafeAreaTop
+        bordered
       />
       <ScrollView
         className="flex-1"
@@ -486,7 +558,7 @@ export default function StoreListingScreen() {
             refreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);
-              void loadData(1, false);
+              void loadData(1, false, true);
             }}
           />
         }
@@ -788,10 +860,25 @@ export default function StoreListingScreen() {
             description="Store discovery is currently available for Food and Grocery services."
           />
         ) : loading ? (
-          <View className="gap-3">
-            <SkeletonCard />
-            <SkeletonCard />
-            <SkeletonCard />
+          <View className="gap-5">
+            {serviceType === 'food' && !debouncedSearch ? (
+              <View className="gap-2.5">
+                <Text className="text-sm font-bold text-foreground">Popular Dishes</Text>
+                <ScrollView
+                  horizontal
+                  scrollEnabled={false}
+                  showsHorizontalScrollIndicator={false}
+                  className="-mx-4"
+                  contentContainerClassName="px-4"
+                >
+                  <DishRowSkeleton count={3} />
+                </ScrollView>
+              </View>
+            ) : null}
+            <View className="gap-2.5">
+              <Text className="text-sm font-bold text-foreground">{categoryHeading}</Text>
+              <StoreCardSkeleton count={3} />
+            </View>
           </View>
         ) : error ? (
           <AppEmptyState

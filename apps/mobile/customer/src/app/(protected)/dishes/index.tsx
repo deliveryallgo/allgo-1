@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState } from 'react';
 import {
   Alert,
@@ -37,6 +38,7 @@ import {
 } from '@org/ui-mobile';
 import { LocationPickerSheet } from '../../../components/location-picker-sheet';
 import { mobileCustomerApi } from '../../../lib/auth';
+import { useLocationStore } from '../../../store/location.store';
 import { useSession } from '../../../store/session';
 
 type SortOption = 'recommended' | 'rating' | 'price';
@@ -67,13 +69,21 @@ export default function DishesExplorerScreen() {
     clearStoreCart,
   } = useSession();
 
+  const selectedLocation = useLocationStore((s) => s.selectedLocation);
   const profileLat = identity?.customerProfile?.defaultLatitude;
   const profileLon = identity?.customerProfile?.defaultLongitude;
-  const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(() =>
-    isValidGeoPoint(profileLat, profileLon)
+  const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(() => {
+    if (selectedLocation && isValidGeoPoint(selectedLocation.latitude, selectedLocation.longitude)) {
+      return { latitude: selectedLocation.latitude, longitude: selectedLocation.longitude };
+    }
+    return isValidGeoPoint(profileLat, profileLon)
       ? { latitude: profileLat as number, longitude: profileLon as number }
-      : null,
-  );
+      : null;
+  });
+  const coordsLat = coords?.latitude ?? null;
+  const coordsLon = coords?.longitude ?? null;
+  const requestIdRef = useRef(0);
+  const inFlightQueryKeyRef = useRef<string | null>(null);
 
   const [dishes, setDishes] = useState<DishDiscoveryItem[]>([]);
   const [addingDishId, setAddingDishId] = useState<string | null>(null);
@@ -100,9 +110,21 @@ export default function DishesExplorerScreen() {
     return () => clearTimeout(timer);
   }, [search]);
 
+  const updateCoordsIfChanged = useCallback((latitude: number, longitude: number) => {
+    setCoords((prev) =>
+      prev && prev.latitude === latitude && prev.longitude === longitude
+        ? prev
+        : { latitude, longitude },
+    );
+  }, []);
+
   const resolveCoordinates = useCallback(async () => {
+    if (selectedLocation && isValidGeoPoint(selectedLocation.latitude, selectedLocation.longitude)) {
+      updateCoordsIfChanged(selectedLocation.latitude, selectedLocation.longitude);
+      return;
+    }
     if (isValidGeoPoint(profileLat, profileLon)) {
-      setCoords({ latitude: profileLat as number, longitude: profileLon as number });
+      updateCoordsIfChanged(profileLat as number, profileLon as number);
       return;
     }
     try {
@@ -112,10 +134,7 @@ export default function DishesExplorerScreen() {
         >('/customers/addresses');
       const preferred = addresses.find((address) => address.isDefault) ?? addresses[0];
       if (preferred && isValidGeoPoint(preferred.latitude, preferred.longitude)) {
-        setCoords({
-          latitude: preferred.latitude as number,
-          longitude: preferred.longitude as number,
-        });
+        updateCoordsIfChanged(preferred.latitude as number, preferred.longitude as number);
         return;
       }
     } catch {
@@ -123,14 +142,14 @@ export default function DishesExplorerScreen() {
     }
     const detected = await detectCurrentLocation();
     if (detected) {
-      setCoords({ latitude: detected.latitude, longitude: detected.longitude });
+      updateCoordsIfChanged(detected.latitude, detected.longitude);
     }
-  }, [profileLat, profileLon]);
+  }, [profileLat, profileLon, selectedLocation, updateCoordsIfChanged]);
 
   const loadDishes = useCallback(
-    async (nextPage = 1, append = false) => {
+    async (nextPage = 1, append = false, force = false) => {
       setError(null);
-      if (!coords) {
+      if (coordsLat === null || coordsLon === null) {
         try {
           await resolveCoordinates();
         } catch (err) {
@@ -143,10 +162,27 @@ export default function DishesExplorerScreen() {
         return;
       }
 
+      const queryKey = [
+        coordsLat,
+        coordsLon,
+        nextPage,
+        debouncedSearch,
+        vegOnly ? 'veg' : 'all',
+        comboOnly ? 'combo' : 'all',
+        append ? 'append' : 'replace',
+      ].join('|');
+
+      if (!force && inFlightQueryKeyRef.current === queryKey) {
+        return;
+      }
+
+      const requestId = ++requestIdRef.current;
+      inFlightQueryKeyRef.current = queryKey;
+
       try {
         const query = new URLSearchParams({
-          latitude: String(coords.latitude),
-          longitude: String(coords.longitude),
+          latitude: String(coordsLat),
+          longitude: String(coordsLon),
           page: String(nextPage),
           limit: String(PAGE_SIZE),
           ...(debouncedSearch ? { search: debouncedSearch } : {}),
@@ -156,40 +192,48 @@ export default function DishesExplorerScreen() {
         const response = await mobileCustomerApi.request<DishDiscoveryResponse>(
           `/discovery/dishes?${query.toString()}`,
         );
+        if (requestId !== requestIdRef.current) return;
         const nextItems = Array.isArray(response.items) ? response.items : [];
         setDishes((current) => (append ? [...current, ...nextItems] : nextItems));
         setPage(response.page ?? nextPage);
         setTotal(response.total ?? nextItems.length);
       } catch (err) {
+        if (requestId !== requestIdRef.current) return;
         setError(err instanceof Error ? err.message : 'Unable to load dishes');
       } finally {
-        setLoading(false);
-        setRefreshing(false);
-        setLoadingMore(false);
+        if (inFlightQueryKeyRef.current === queryKey) {
+          inFlightQueryKeyRef.current = null;
+        }
+        if (requestId === requestIdRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+          setLoadingMore(false);
+        }
       }
     },
-    [comboOnly, coords, debouncedSearch, resolveCoordinates, vegOnly],
+    [comboOnly, coordsLat, coordsLon, debouncedSearch, resolveCoordinates, vegOnly],
   );
 
   useEffect(() => {
+    if (coordsLat !== null && coordsLon !== null) return;
     void resolveCoordinates().catch((err: unknown) => {
       setError(err instanceof Error ? err.message : 'Unable to resolve delivery location');
       setLoading(false);
     });
-  }, [resolveCoordinates]);
+  }, [coordsLat, coordsLon, resolveCoordinates]);
 
   useEffect(() => {
-    if (coords) {
+    if (coordsLat !== null && coordsLon !== null) {
       setLoading(true);
       void loadDishes(1, false);
     }
-  }, [coords, loadDishes]);
+  }, [coordsLat, coordsLon, loadDishes]);
 
   const retry = () => {
     setLoading(true);
     setError(null);
-    if (coords) {
-      void loadDishes(1, false);
+    if (coordsLat !== null && coordsLon !== null) {
+      void loadDishes(1, false, true);
     } else {
       void resolveCoordinates().catch((err: unknown) => {
         setError(err instanceof Error ? err.message : 'Unable to resolve delivery location');
@@ -320,7 +364,7 @@ export default function DishesExplorerScreen() {
             refreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);
-              void loadDishes(1, false);
+              void loadDishes(1, false, true);
             }}
           />
         }

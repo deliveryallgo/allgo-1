@@ -24,6 +24,10 @@ interface CatalogStoreState {
 const isFresh = (timestamp: number | null | undefined) =>
   typeof timestamp === 'number' && Date.now() - timestamp < API_CONFIG.catalogCacheTtlMs;
 
+// Module-level in-flight promise deduplication so concurrent callers share one request
+const inFlightServices = new Map<string, Promise<ApiServiceCategory[]>>();
+const inFlightBanners = new Map<string, Promise<ApiBanner[]>>();
+
 export const useCatalogStore = create<CatalogStoreState>()((set, get) => ({
   services: [],
   homeServices: [],
@@ -43,31 +47,44 @@ export const useCatalogStore = create<CatalogStoreState>()((set, get) => ({
       return cached;
     }
 
-    set({ servicesLoading: true, servicesError: null });
-    try {
-      const res = await catalogApi.getServices(homeOnly);
-      const items = res.items ?? [];
-      set(
-        homeOnly
-          ? {
-              homeServices: items,
-              homeServicesLoadedAt: Date.now(),
-              servicesLoading: false,
-              servicesError: null,
-            }
-          : {
-              services: items,
-              servicesLoadedAt: Date.now(),
-              servicesLoading: false,
-              servicesError: null,
-            },
-      );
-      return items;
-    } catch (err) {
-      const message = getApiErrorMessage(err, 'Unable to load services');
-      set({ servicesLoading: false, servicesError: message });
-      throw err;
+    const key = homeOnly ? 'home' : 'all';
+    const existing = inFlightServices.get(key);
+    if (!force && existing) {
+      return existing;
     }
+
+    const request = (async () => {
+      set({ servicesLoading: true, servicesError: null });
+      try {
+        const res = await catalogApi.getServices(homeOnly);
+        const items = res.items ?? [];
+        set(
+          homeOnly
+            ? {
+                homeServices: items,
+                homeServicesLoadedAt: Date.now(),
+                servicesLoading: false,
+                servicesError: null,
+              }
+            : {
+                services: items,
+                servicesLoadedAt: Date.now(),
+                servicesLoading: false,
+                servicesError: null,
+              },
+        );
+        return items;
+      } catch (err) {
+        const message = getApiErrorMessage(err, 'Unable to load services');
+        set({ servicesLoading: false, servicesError: message });
+        throw err;
+      } finally {
+        inFlightServices.delete(key);
+      }
+    })();
+
+    inFlightServices.set(key, request);
+    return request;
   },
 
   fetchBanners: async (placement, { force = false } = {}) => {
@@ -77,19 +94,31 @@ export const useCatalogStore = create<CatalogStoreState>()((set, get) => ({
       return cached;
     }
 
-    try {
-      const res = await catalogApi.getBanners(placement);
-      const items = res.items ?? [];
-      set((prev) => ({
-        bannersByPlacement: { ...prev.bannersByPlacement, [placement]: items },
-        bannersLoadedAt: { ...prev.bannersLoadedAt, [placement]: Date.now() },
-        bannersError: null,
-      }));
-      return items;
-    } catch (err) {
-      set({ bannersError: getApiErrorMessage(err, 'Unable to load banners') });
-      return cached ?? [];
+    const existing = inFlightBanners.get(placement);
+    if (!force && existing) {
+      return existing;
     }
+
+    const request = (async () => {
+      try {
+        const res = await catalogApi.getBanners(placement);
+        const items = res.items ?? [];
+        set((prev) => ({
+          bannersByPlacement: { ...prev.bannersByPlacement, [placement]: items },
+          bannersLoadedAt: { ...prev.bannersLoadedAt, [placement]: Date.now() },
+          bannersError: null,
+        }));
+        return items;
+      } catch (err) {
+        set({ bannersError: getApiErrorMessage(err, 'Unable to load banners') });
+        return cached ?? [];
+      } finally {
+        inFlightBanners.delete(placement);
+      }
+    })();
+
+    inFlightBanners.set(placement, request);
+    return request;
   },
 
   resetCatalog: () =>

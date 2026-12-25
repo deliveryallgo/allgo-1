@@ -1,5 +1,6 @@
 import { createElement, useMemo, type ReactNode } from 'react';
 import { Platform } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useThemeColor } from 'heroui-native/hooks';
 import { MobileScreenHeader } from '../components/navigation/mobile-screen-header';
 import { mobileTheme } from '../theme';
@@ -74,6 +75,7 @@ export function useMobileStackScreenOptions() {
  * Theme-reactive Expo Router Tabs options resolved from HeroUI Native CSS variables.
  */
 export function useMobileTabScreenOptions() {
+  const insets = useSafeAreaInsets();
   const [background, accent, muted, surface, border] = useThemeColor([
     'background',
     'accent',
@@ -90,12 +92,13 @@ export function useMobileTabScreenOptions() {
       tabBarInactiveTintColor: muted,
       sceneStyle: {
         backgroundColor: background,
+        paddingTop: insets.top,
       },
       tabBarStyle: {
         backgroundColor: surface,
         borderTopColor: border,
       },
     }),
-    [accent, background, border, muted, surface],
+    [accent, background, border, insets.top, muted, surface],
   );
 }

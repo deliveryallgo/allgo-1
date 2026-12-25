@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState } from 'react';
 import { Image,
   ScrollView,
@@ -28,6 +29,7 @@ import {
 import { LocationPickerSheet } from '../../../components/location-picker-sheet';
 import { resolveApiMediaUrl } from '../../../config/api';
 import { mobileCustomerApi } from '../../../lib/auth';
+import { useLocationStore } from '../../../store/location.store';
 import { useSession } from '../../../store/session';
 
 interface ApiBanner {
@@ -72,12 +74,20 @@ export default function OffersScreen() {
   } = useSession();
 
   const profileLat = identity?.customerProfile?.defaultLatitude;
+  const selectedLocation = useLocationStore((s) => s.selectedLocation);
   const profileLon = identity?.customerProfile?.defaultLongitude;
-  const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(() =>
-    isValidGeoPoint(profileLat, profileLon)
+  const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(() => {
+    if (selectedLocation && isValidGeoPoint(selectedLocation.latitude, selectedLocation.longitude)) {
+      return { latitude: selectedLocation.latitude, longitude: selectedLocation.longitude };
+    }
+    return isValidGeoPoint(profileLat, profileLon)
       ? { latitude: profileLat as number, longitude: profileLon as number }
-      : null,
-  );
+      : null;
+  });
+  const coordsLat = coords?.latitude ?? null;
+  const coordsLon = coords?.longitude ?? null;
+  const requestIdRef = useRef(0);
+  const inFlightKeyRef = useRef<string | null>(null);
   const [locationSheetOpen, setLocationSheetOpen] = useState(false);
 
   const [banners, setBanners] = useState<ApiBanner[]>([]);
@@ -86,9 +96,21 @@ export default function OffersScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const updateCoordsIfChanged = useCallback((latitude: number, longitude: number) => {
+    setCoords((prev) =>
+      prev && prev.latitude === latitude && prev.longitude === longitude
+        ? prev
+        : { latitude, longitude },
+    );
+  }, []);
+
   const resolveCoordinates = useCallback(async () => {
+    if (selectedLocation && isValidGeoPoint(selectedLocation.latitude, selectedLocation.longitude)) {
+      updateCoordsIfChanged(selectedLocation.latitude, selectedLocation.longitude);
+      return;
+    }
     if (isValidGeoPoint(profileLat, profileLon)) {
-      setCoords({ latitude: profileLat as number, longitude: profileLon as number });
+      updateCoordsIfChanged(profileLat as number, profileLon as number);
       return;
     }
     try {
@@ -98,10 +120,7 @@ export default function OffersScreen() {
         >('/customers/addresses');
       const preferred = addresses.find((a) => a.isDefault) ?? addresses[0];
       if (preferred && isValidGeoPoint(preferred.latitude, preferred.longitude)) {
-        setCoords({
-          latitude: preferred.latitude as number,
-          longitude: preferred.longitude as number,
-        });
+        updateCoordsIfChanged(preferred.latitude as number, preferred.longitude as number);
         return;
       }
     } catch {
@@ -109,39 +128,46 @@ export default function OffersScreen() {
     }
     const detected = await detectCurrentLocation();
     if (detected) {
-      setCoords({ latitude: detected.latitude, longitude: detected.longitude });
+      updateCoordsIfChanged(detected.latitude, detected.longitude);
     }
-  }, [profileLat, profileLon]);
+  }, [profileLat, profileLon, selectedLocation, updateCoordsIfChanged]);
 
   useEffect(() => {
+    if (coordsLat !== null && coordsLon !== null) return;
     void resolveCoordinates();
-  }, [resolveCoordinates]);
+  }, [coordsLat, coordsLon, resolveCoordinates]);
 
-  const loadOffers = useCallback(async () => {
+  const loadOffers = useCallback(async (force = false) => {
+    const key = coordsLat !== null && coordsLon !== null ? `${coordsLat},${coordsLon}` : 'no-coords';
+    if (!force && inFlightKeyRef.current === key) return;
+    const requestId = ++requestIdRef.current;
+    inFlightKeyRef.current = key;
     setError(null);
     try {
       const bannersRes = await mobileCustomerApi.request<{ items: ApiBanner[] }>('/banners');
+      if (requestId !== requestIdRef.current) return;
       setBanners(bannersRes.items ?? []);
 
-      if (!coords) {
+      if (coordsLat === null || coordsLon === null) {
         setStoreOffers([]);
         return;
       }
 
       const query = new URLSearchParams({
-        latitude: String(coords.latitude),
-        longitude: String(coords.longitude),
+        latitude: String(coordsLat),
+        longitude: String(coordsLon),
         limit: '40',
       });
       const nearbyRes = await mobileCustomerApi.request<{ items?: NearbyStoreResult[] }>(
         `/discovery/nearby?${query.toString()}`,
       );
+      if (requestId !== requestIdRef.current) return;
       const nearbyStores = nearbyRes.items ?? [];
       const candidateStores = nearbyStores
         .filter((store) => Boolean(store.activeOfferTitle?.trim()))
-        .slice(0, 15);
+        .slice(0, 10);
       const storesToQuery =
-        candidateStores.length > 0 ? candidateStores : nearbyStores.slice(0, 10);
+        candidateStores.length > 0 ? candidateStores : nearbyStores.slice(0, 5);
 
       const detailedLists = await Promise.all(
         storesToQuery.map(async (store) => {
@@ -176,14 +202,21 @@ export default function OffersScreen() {
         }),
       );
 
+      if (requestId !== requestIdRef.current) return;
       setStoreOffers(detailedLists.flat());
     } catch (err) {
+      if (requestId !== requestIdRef.current) return;
       setError(err instanceof Error ? err.message : 'Unable to load offers');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (inFlightKeyRef.current === key) {
+        inFlightKeyRef.current = null;
+      }
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [coords]);
+  }, [coordsLat, coordsLon]);
 
   useEffect(() => {
     setLoading(true);

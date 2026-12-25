@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState } from 'react';
 import { Alert,
   Image,
@@ -11,6 +12,7 @@ import { router } from 'expo-router';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import {
   ArrowDown01Icon,
+  CheckmarkBadge01Icon,
   Clock01Icon,
   Location01Icon,
   Notification01Icon,
@@ -31,7 +33,6 @@ import {
   DishCard,
   DishRowSkeleton,
   PromoBannerCard,
-  QuickLinkCard,
   ScreenErrorState,
   SearchTrigger,
   SectionHeader,
@@ -76,9 +77,10 @@ const BANNER_GAP = 12;
 
 export default function CustomerHomeScreen() {
   const { showToast } = useToast();
-  const [accent, foreground, warning] = useThemeColor([
+  const [accent, foreground, success, warning] = useThemeColor([
     'accent',
     'foreground',
+    'success',
     'warning',
   ]);
   const {
@@ -105,6 +107,7 @@ export default function CustomerHomeScreen() {
 
   const rawLat = identity?.customerProfile?.defaultLatitude;
   const rawLon = identity?.customerProfile?.defaultLongitude;
+  const hasCustomerProfile = Boolean(identity?.customerProfile);
   const selectedLocation = useLocationStore((s) => s.selectedLocation);
   const setSelectedLocation = useLocationStore((s) => s.setSelectedLocation);
   const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(() => {
@@ -115,6 +118,10 @@ export default function CustomerHomeScreen() {
       ? { latitude: rawLat as number, longitude: rawLon as number }
       : null;
   });
+  const coordsLat = coords?.latitude ?? null;
+  const coordsLon = coords?.longitude ?? null;
+  const homeRequestIdRef = useRef(0);
+  const inFlightHomeKeyRef = useRef<string | null>(null);
   const [locationLabel, setLocationLabel] = useState<string>(
     () => selectedLocation?.label || 'Locating…',
   );
@@ -122,13 +129,17 @@ export default function CustomerHomeScreen() {
 
   const resolveCustomerLocation = useCallback(async () => {
     const applyLocation = (lat: number, lon: number, label: string, addressLine?: string | null) => {
-      setCoords({ latitude: lat, longitude: lon });
+      setCoords((prev) =>
+        prev && prev.latitude === lat && prev.longitude === lon
+          ? prev
+          : { latitude: lat, longitude: lon },
+      );
       setLocationLabel(label);
       setSelectedLocation({ label, addressLine: addressLine ?? null, latitude: lat, longitude: lon });
     };
 
     // 1. Check saved addresses first for a real human-readable default label
-    if (identity?.customerProfile) {
+    if (hasCustomerProfile) {
       try {
         const addresses = await addressesApi.list<{
           label?: string;
@@ -190,15 +201,22 @@ export default function CustomerHomeScreen() {
     }
 
     setLocationLabel('Select location');
-  }, [identity?.customerProfile, rawLat, rawLon, setSelectedLocation]);
+  }, [hasCustomerProfile, rawLat, rawLon, setSelectedLocation]);
 
-  const loadHomeData = useCallback(async () => {
+  const loadHomeData = useCallback(async (force = false) => {
+    const key = coordsLat !== null && coordsLon !== null ? `${coordsLat},${coordsLon}` : 'no-coords';
+    if (!force && inFlightHomeKeyRef.current === key) {
+      return;
+    }
+    const requestId = ++homeRequestIdRef.current;
+    inFlightHomeKeyRef.current = key;
     setError(null);
     try {
       const [servicesItems] = await Promise.all([
-        fetchServices({ homeOnly: true }),
-        fetchBanners('home_carousel'),
+        fetchServices({ homeOnly: true, force }),
+        fetchBanners('home_carousel', { force }),
       ]);
+      if (requestId !== homeRequestIdRef.current) return;
       const apiItems = servicesItems.filter((item) => item.status === 'active');
       const existingTypes = new Set(apiItems.map((item) => item.serviceType));
       setServices([
@@ -206,13 +224,13 @@ export default function CustomerHomeScreen() {
         ...FALLBACK_SERVICES.filter((svc) => !existingTypes.has(svc.serviceType)),
       ]);
 
-      if (coords) {
+      if (coordsLat !== null && coordsLon !== null) {
         const storeServices = apiItems.filter((service) =>
           ['food', 'grocery'].includes(service.serviceType),
         );
         const params = new URLSearchParams({
-          latitude: String(coords.latitude),
-          longitude: String(coords.longitude),
+          latitude: String(coordsLat),
+          longitude: String(coordsLon),
         });
         const dishParams = new URLSearchParams(params);
         dishParams.set('limit', '12');
@@ -232,6 +250,7 @@ export default function CustomerHomeScreen() {
             .request<DishDiscoveryResponse>(`/discovery/dishes?${dishParams.toString()}`)
             .catch(() => null),
         ]);
+        if (requestId !== homeRequestIdRef.current) return;
         const merged = Array.from(
           new Map(lists.flat().map((store) => [store.storeId, store])).values(),
         )
@@ -249,12 +268,18 @@ export default function CustomerHomeScreen() {
         setUnserviceable(false);
       }
     } catch (err) {
+      if (requestId !== homeRequestIdRef.current) return;
       setError(err instanceof Error ? err.message : 'Unable to load home data');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (inFlightHomeKeyRef.current === key) {
+        inFlightHomeKeyRef.current = null;
+      }
+      if (requestId === homeRequestIdRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [coords]);
+  }, [coordsLat, coordsLon, fetchBanners, fetchServices]);
 
   useEffect(() => {
     void resolveCustomerLocation();
@@ -502,22 +527,45 @@ export default function CustomerHomeScreen() {
           )}
         </View>
 
-        {/* Quick links */}
-        <View className="flex-row gap-2.5">
-          <QuickLinkCard
-            icon={<HugeiconsIcon icon={Tag01Icon} size={16} color={accent} />}
-            title="Offers"
-            caption="Deals"
+        {/* Quick links: Offers & Orders */}
+        <View className="flex-row gap-3">
+          <PressableFeedback
             onPress={() => router.push('/offers')}
-            className="min-h-14 border-border/60 p-2.5"
-          />
-          <QuickLinkCard
-            icon={<HugeiconsIcon icon={Clock01Icon} size={16} color={accent} />}
-            title="Orders"
-            caption="Track"
+            accessibilityRole="button"
+            accessibilityLabel="Offers and deals"
+            className="min-h-[60px] flex-1 flex-row items-center gap-3 rounded-2xl border border-border/70 bg-surface px-3.5 py-2.5"
+          >
+            <View className="h-10 w-10 items-center justify-center rounded-xl bg-accent/10">
+              <HugeiconsIcon icon={Tag01Icon} size={18} color={accent} />
+            </View>
+            <View className="min-w-0 flex-1">
+              <Typography className="text-sm font-bold text-foreground" numberOfLines={1}>
+                Offers
+              </Typography>
+              <Typography className="text-[11px] text-muted" numberOfLines={1}>
+                Coupons & deals
+              </Typography>
+            </View>
+          </PressableFeedback>
+
+          <PressableFeedback
             onPress={() => router.push('/orders')}
-            className="min-h-14 border-border/60 p-2.5"
-          />
+            accessibilityRole="button"
+            accessibilityLabel="Orders and tracking"
+            className="min-h-[60px] flex-1 flex-row items-center gap-3 rounded-2xl border border-border/70 bg-surface px-3.5 py-2.5"
+          >
+            <View className="h-10 w-10 items-center justify-center rounded-xl bg-success/15">
+              <HugeiconsIcon icon={Clock01Icon} size={18} color={success} />
+            </View>
+            <View className="min-w-0 flex-1">
+              <Typography className="text-sm font-bold text-foreground" numberOfLines={1}>
+                Orders
+              </Typography>
+              <Typography className="text-[11px] text-muted" numberOfLines={1}>
+                Track & reorder
+              </Typography>
+            </View>
+          </PressableFeedback>
         </View>
 
         {/* Banners: edge-to-edge, snap to each card */}
@@ -578,90 +626,109 @@ export default function CustomerHomeScreen() {
 
         {/* Featured restaurant */}
         {!loading && spotlightRestaurant && spotlightRestaurant.dishes.length > 0 ? (
-          <View className="gap-1">
+          <View className="gap-2">
             <SectionHeader
               title="Featured restaurant"
-              subtitle="Our pick near you"
               onAction={() => router.push(`/stores/${spotlightRestaurant.storeId}`)}
-              actionLabel="Open"
+              actionLabel="View store"
             />
 
-            <View className="gap-3 rounded-3xl border border-border bg-surface p-3.5">
+            <View className="overflow-hidden rounded-3xl border border-border bg-surface">
+              {/* Top cover banner */}
               <PressableFeedback
                 onPress={() => router.push(`/stores/${spotlightRestaurant.storeId}`)}
                 accessibilityRole="button"
                 accessibilityLabel={`Open ${spotlightRestaurant.storeName}`}
-                className="flex-row items-center gap-3"
               >
-                <View className="h-14 w-14 items-center justify-center overflow-hidden rounded-2xl bg-accent/10">
+                <View className="h-24 w-full bg-accent/10">
                   {resolveApiMediaUrl(spotlightRestaurant.coverImageUrl) ? (
                     <Image
                       source={{ uri: resolveApiMediaUrl(spotlightRestaurant.coverImageUrl)! }}
                       className="h-full w-full"
                       resizeMode="cover"
+                      accessible={false}
                     />
-                  ) : (
-                    <Typography className="text-lg font-extrabold text-accent">
-                      {(spotlightRestaurant.storeName || 'R').trim().charAt(0).toUpperCase()}
-                    </Typography>
-                  )}
-                </View>
-
-                <View className="min-w-0 flex-1 gap-0.5">
-                  <View className="flex-row items-center justify-between gap-2">
-                    <Typography
-                      className="flex-1 text-base font-bold text-foreground"
-                      numberOfLines={1}
-                    >
-                      {spotlightRestaurant.storeName}
-                    </Typography>
+                  ) : null}
+                  <View
+                    className={`absolute top-2.5 right-2.5 flex-row items-center gap-1 rounded-full px-2.5 py-0.5 ${
+                      spotlightRestaurant.isOpen ? 'bg-surface/95' : 'bg-foreground/80'
+                    }`}
+                  >
                     <View
-                      className={`rounded-full px-2 py-0.5 ${
-                        spotlightRestaurant.isOpen ? 'bg-success-soft' : 'bg-danger/10'
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        spotlightRestaurant.isOpen ? 'bg-success' : 'bg-danger'
+                      }`}
+                    />
+                    <Typography
+                      className={`text-[10px] font-bold ${
+                        spotlightRestaurant.isOpen ? 'text-success' : 'text-background'
                       }`}
                     >
-                      <Typography
-                        className={`text-[11px] font-semibold ${
-                          spotlightRestaurant.isOpen ? 'text-success' : 'text-danger'
-                        }`}
-                      >
-                        {spotlightRestaurant.isOpen ? 'Open' : 'Closed'}
-                      </Typography>
-                    </View>
-                  </View>
-
-                  <View className="flex-row flex-wrap items-center gap-x-1.5">
-                    {spotlightRestaurant.ratingCount > 0 ? (
-                      <View className="flex-row items-center gap-0.5">
-                        <HugeiconsIcon icon={StarIcon} size={12} color={warning} />
-                        <Typography className="text-xs font-semibold text-foreground">
-                          {spotlightRestaurant.ratingAverage.toFixed(1)} (
-                          {spotlightRestaurant.ratingCount})
-                        </Typography>
-                      </View>
-                    ) : null}
-                    <Typography className="text-xs text-muted">
-                      {spotlightRestaurant.estimatedDeliveryMinutes} min •{' '}
-                      {spotlightRestaurant.distanceKm.toFixed(1)} km
+                      {spotlightRestaurant.isOpen ? 'Open' : 'Closed'}
                     </Typography>
                   </View>
+                </View>
 
-                  {spotlightRestaurant.activeOfferTitle ? (
-                    <View className="mt-1 flex-row items-center gap-1 self-start rounded-full bg-accent/10 px-2 py-0.5">
-                      <HugeiconsIcon icon={Tag01Icon} size={11} color={accent} />
-                      <Typography className="text-[11px] font-bold text-accent" numberOfLines={1}>
-                        {spotlightRestaurant.activeOfferTitle}
+                {/* Distinct circular logo + name + meta */}
+                <View className="flex-row items-center gap-3 px-3.5 pt-3">
+                  <View className="h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-surface-secondary">
+                    {resolveApiMediaUrl(spotlightRestaurant.logoUrl) ? (
+                      <Image
+                        source={{ uri: resolveApiMediaUrl(spotlightRestaurant.logoUrl)! }}
+                        className="h-full w-full"
+                        resizeMode="cover"
+                        accessible={false}
+                      />
+                    ) : (
+                      <Typography className="text-lg font-extrabold text-foreground">
+                        {(spotlightRestaurant.storeName || 'R').trim().charAt(0).toUpperCase()}
+                      </Typography>
+                    )}
+                  </View>
+
+                  <View className="min-w-0 flex-1 gap-0.5">
+                    <View className="flex-row items-center gap-1">
+                      <Typography
+                        className="shrink text-base font-extrabold text-foreground"
+                        numberOfLines={1}
+                      >
+                        {spotlightRestaurant.storeName}
+                      </Typography>
+                      <HugeiconsIcon icon={CheckmarkBadge01Icon} size={15} color={accent} />
+                    </View>
+
+                    <View className="flex-row flex-wrap items-center gap-x-1.5">
+                      {spotlightRestaurant.ratingCount > 0 ? (
+                        <View className="flex-row items-center gap-0.5">
+                          <HugeiconsIcon icon={StarIcon} size={11} color={warning} />
+                          <Typography className="text-xs font-semibold text-foreground">
+                            {spotlightRestaurant.ratingAverage.toFixed(1)}
+                          </Typography>
+                        </View>
+                      ) : null}
+                      <Typography className="text-xs text-muted">
+                        {spotlightRestaurant.estimatedDeliveryMinutes} min ·{' '}
+                        {spotlightRestaurant.distanceKm.toFixed(1)} km
                       </Typography>
                     </View>
-                  ) : null}
+                  </View>
                 </View>
+
+                {spotlightRestaurant.activeOfferTitle ? (
+                  <View className="mx-3.5 mt-2 flex-row items-center gap-1.5 self-start rounded-full border border-accent/25 bg-accent/10 px-2.5 py-0.5">
+                    <HugeiconsIcon icon={Tag01Icon} size={11} color={accent} />
+                    <Typography className="text-[11px] font-bold text-accent" numberOfLines={1}>
+                      {spotlightRestaurant.activeOfferTitle}
+                    </Typography>
+                  </View>
+                ) : null}
               </PressableFeedback>
 
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                className="-mx-3.5"
-                contentContainerClassName="gap-2.5 px-3.5"
+                className="mt-3"
+                contentContainerClassName="gap-3 px-3.5 pb-3.5"
               >
                 {spotlightRestaurant.dishes.map((dish) =>
                   renderDish(dish, { showStore: false, compact: true }),

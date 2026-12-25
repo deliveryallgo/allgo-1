@@ -3,6 +3,7 @@ import { Image, Text, View } from 'react-native';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import { Restaurant01Icon, StarIcon } from '@hugeicons/core-free-icons';
 import { PressableFeedback } from 'heroui-native';
+import { useThemeColor } from 'heroui-native/hooks';
 import { DishCard, formatPaiseAsInr, parseDecimalStringToPaise } from '@org/ui-mobile';
 import { resolveApiMediaUrl } from '../../config/api';
 
@@ -37,12 +38,6 @@ export interface RestaurantMenuItem {
   images: Array<{ id: string; url: string; altText?: string | null }>;
 }
 
-const MENU_GREEN = '#1BA672';
-const MENU_GREEN_SOFT = '#ECFDF5';
-const MENU_RED = '#E43B4F';
-const BESTSELLER_ORANGE = '#E46D47';
-const BESTSELLER_BG = '#FFF3EC';
-
 export function VegNonVegIndicator({
   isVegetarian,
   size = 'md',
@@ -54,29 +49,28 @@ export function VegNonVegIndicator({
 
   const boxSize = size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4';
   const dotSize = size === 'sm' ? 'h-1.5 w-1.5' : 'h-2 w-2';
-  const color = isVegetarian ? MENU_GREEN : MENU_RED;
 
   return (
     <View
       accessibilityLabel={isVegetarian ? 'Vegetarian' : 'Non-vegetarian'}
-      style={{ borderColor: color }}
-      className={`${boxSize} items-center justify-center rounded border-[1.25px] bg-white`}
+      className={`${boxSize} shrink-0 items-center justify-center rounded-[3px] border ${
+        isVegetarian ? 'border-success' : 'border-danger'
+      } bg-surface`}
     >
-      <View style={{ backgroundColor: color }} className={`${dotSize} rounded-full`} />
+      <View
+        className={`${dotSize} rounded-full ${isVegetarian ? 'bg-success' : 'bg-danger'}`}
+      />
     </View>
   );
 }
 
 export function BestsellerBadge() {
+  const [warning] = useThemeColor(['warning']);
+
   return (
-    <View
-      style={{ backgroundColor: BESTSELLER_BG }}
-      className="flex-row items-center gap-0.5 rounded px-1.5 py-0.5"
-    >
-      <HugeiconsIcon icon={StarIcon} size={10} color={BESTSELLER_ORANGE} />
-      <Text style={{ color: BESTSELLER_ORANGE }} className="text-[10px] font-bold">
-        Bestseller
-      </Text>
+    <View className="flex-row items-center gap-0.5 rounded bg-warning-soft px-1.5 py-0.5">
+      <HugeiconsIcon icon={StarIcon} size={10} color={warning} />
+      <Text className="text-[10px] font-bold text-warning">Bestseller</Text>
     </View>
   );
 }
@@ -90,23 +84,20 @@ export function RatingBadge({
   ratingCount?: number;
   compact?: boolean;
 }) {
+  const [success] = useThemeColor(['success']);
+
   if (!ratingCount || ratingCount <= 0 || typeof ratingAverage !== 'number') {
     return null;
   }
 
   return (
     <View className="flex-row items-center gap-1">
-      <View
-        style={{ backgroundColor: MENU_GREEN_SOFT }}
-        className="flex-row items-center gap-0.5 rounded px-1.5 py-0.5"
-      >
-        <HugeiconsIcon icon={StarIcon} size={compact ? 10 : 11} color={MENU_GREEN} />
-        <Text style={{ color: MENU_GREEN }} className="text-[11px] font-bold">
-          {ratingAverage.toFixed(1)}
-        </Text>
+      <View className="flex-row items-center gap-0.5 rounded bg-success-soft px-1.5 py-0.5">
+        <HugeiconsIcon icon={StarIcon} size={compact ? 10 : 11} color={success} />
+        <Text className="text-[11px] font-bold text-success">{ratingAverage.toFixed(1)}</Text>
       </View>
       {!compact ? (
-        <Text className="text-[11px] font-medium text-[#686B78]">({ratingCount})</Text>
+        <Text className="text-[11px] font-medium text-muted">({ratingCount})</Text>
       ) : null}
     </View>
   );
@@ -138,9 +129,9 @@ export function MenuAddButton({
   if (!item.isAvailable) {
     return (
       <View
-        className={`${widthClass} ${heightClass} items-center justify-center rounded-xl border border-[#E5E7EB] bg-[#F9FAFB]`}
+        className={`${widthClass} ${heightClass} items-center justify-center rounded-xl border border-border bg-surface-secondary`}
       >
-        <Text className="text-[10px] font-semibold text-[#9CA3AF]">Out of stock</Text>
+        <Text className="text-[10px] font-semibold text-muted">Out of stock</Text>
       </View>
     );
   }
@@ -149,8 +140,7 @@ export function MenuAddButton({
     return (
       <View className="items-center">
         <View
-          style={{ borderColor: MENU_GREEN }}
-          className={`${widthClass} ${heightClass} flex-row items-center justify-between rounded-xl border-[1.5px] bg-white px-1.5 shadow-sm ${
+          className={`${widthClass} ${heightClass} flex-row items-center justify-between rounded-xl border-[1.5px] border-success bg-surface px-1.5 ${
             isStoreOpen ? '' : 'opacity-50'
           }`}
         >
@@ -162,16 +152,9 @@ export function MenuAddButton({
             onPress={onDecrease}
             className="h-7 w-6 items-center justify-center"
           >
-            <Text style={{ color: MENU_GREEN }} className="text-base font-extrabold">
-              −
-            </Text>
+            <Text className="text-base font-extrabold text-success">−</Text>
           </PressableFeedback>
-          <Text
-            style={{ color: MENU_GREEN }}
-            className="text-center text-xs font-extrabold"
-          >
-            {totalQuantity}
-          </Text>
+          <Text className="text-center text-xs font-extrabold text-success">{totalQuantity}</Text>
           <PressableFeedback
             isDisabled={!isStoreOpen}
             hitSlop={6}
@@ -180,13 +163,11 @@ export function MenuAddButton({
             onPress={isCustomizable ? onOpenOptions : onAdd}
             className="h-7 w-6 items-center justify-center"
           >
-            <Text style={{ color: MENU_GREEN }} className="text-base font-extrabold">
-              +
-            </Text>
+            <Text className="text-base font-extrabold text-success">+</Text>
           </PressableFeedback>
         </View>
         {isCustomizable ? (
-          <Text className="mt-0.5 text-[9px] font-medium text-[#7E808C]">Customisable</Text>
+          <Text className="mt-0.5 text-[9px] font-medium text-muted">Customisable</Text>
         ) : null}
       </View>
     );
@@ -200,17 +181,14 @@ export function MenuAddButton({
         accessibilityRole="button"
         accessibilityLabel={`Add ${item.name} to cart`}
         onPress={isCustomizable ? onOpenOptions : onAdd}
-        style={{ borderColor: MENU_GREEN }}
-        className={`${widthClass} ${heightClass} items-center justify-center rounded-xl border-[1.5px] bg-white shadow-sm active:bg-[#ECFDF5] ${
+        className={`${widthClass} ${heightClass} items-center justify-center rounded-xl border-[1.5px] border-success bg-surface ${
           isStoreOpen ? '' : 'opacity-50'
         }`}
       >
-        <Text style={{ color: MENU_GREEN }} className="text-xs font-extrabold tracking-wide">
-          ADD
-        </Text>
+        <Text className="text-xs font-extrabold tracking-wide text-success">ADD</Text>
       </PressableFeedback>
       {isCustomizable ? (
-        <Text className="mt-0.5 text-[9px] font-medium text-[#7E808C]">Customisable</Text>
+        <Text className="mt-0.5 text-[9px] font-medium text-muted">Customisable</Text>
       ) : null}
     </View>
   );
@@ -285,6 +263,7 @@ export function CategoryMenuItemRow({
   onOpenOptions,
 }: MenuCardCallbacks & { isLast: boolean }) {
   const [expanded, setExpanded] = useState(false);
+  const [muted] = useThemeColor(['muted']);
   const firstImage = resolveApiMediaUrl(item.images[0]?.url);
   const displayPricePaise = parseDecimalStringToPaise(
     item.variants.length ? (item.variants[0]?.price ?? item.basePrice) : item.basePrice,
@@ -297,7 +276,7 @@ export function CategoryMenuItemRow({
   return (
     <View
       className={`flex-row items-start justify-between py-4 ${
-        isLast ? '' : 'border-b border-[#ECEEF2]'
+        isLast ? '' : 'border-b border-border'
       }`}
     >
       <View className="min-w-0 flex-1 pr-3.5">
@@ -313,20 +292,20 @@ export function CategoryMenuItemRow({
           </View>
 
           <Text
-            className="mt-1.5 text-[16px] leading-[21px] font-bold text-[#1C1E21]"
+            className="mt-1.5 text-[16px] leading-5.25 font-bold text-foreground"
             numberOfLines={2}
           >
             {item.name}
           </Text>
 
           <View className="mt-1 flex-row items-center gap-2">
-            <Text className="text-[15px] font-bold text-[#1C1E21]">
+            <Text className="text-[15px] font-bold text-foreground">
               {item.variants.length
                 ? `From ${formatPaiseAsInr(displayPricePaise)}`
                 : formatPaiseAsInr(displayPricePaise)}
             </Text>
             {showCompareAt ? (
-              <Text className="text-xs text-[#9CA3AF] line-through">
+              <Text className="text-xs text-muted line-through">
                 {formatPaiseAsInr(compareAtPaise)}
               </Text>
             ) : null}
@@ -342,7 +321,7 @@ export function CategoryMenuItemRow({
         {trimmedDescription ? (
           <View className="mt-1.5">
             <Text
-              className="text-[13px] leading-[18px] text-[#686B78]"
+              className="text-[13px] leading-4.5 text-muted"
               numberOfLines={expanded ? undefined : 2}
             >
               {trimmedDescription}
@@ -355,7 +334,7 @@ export function CategoryMenuItemRow({
                 accessibilityLabel={expanded ? 'Show less description' : 'Show more description'}
                 className="mt-0.5 self-start"
               >
-                <Text className="text-[12px] font-bold text-[#1BA672]">
+                <Text className="text-[12px] font-bold text-success">
                   {expanded ? 'less' : '...more'}
                 </Text>
               </PressableFeedback>
@@ -364,12 +343,12 @@ export function CategoryMenuItemRow({
         ) : null}
       </View>
 
-      <View className="w-[128px] shrink-0 items-center">
+      <View className="w-32 shrink-0 items-center">
         <PressableFeedback
           onPress={onPress}
           accessibilityRole="button"
           accessibilityLabel={`Open ${item.name}`}
-          className="h-[112px] w-[128px] overflow-hidden rounded-2xl bg-[#F3F4F6]"
+          className="h-28 w-32 overflow-hidden rounded-2xl bg-surface-secondary"
         >
           {firstImage ? (
             <Image
@@ -378,8 +357,8 @@ export function CategoryMenuItemRow({
               resizeMode="cover"
             />
           ) : (
-            <View className="h-full w-full items-center justify-center bg-[#F3F4F6]">
-              <HugeiconsIcon icon={Restaurant01Icon} size={28} color="#9CA3AF" />
+            <View className="h-full w-full items-center justify-center bg-surface-secondary">
+              <HugeiconsIcon icon={Restaurant01Icon} size={28} color={muted} />
             </View>
           )}
         </PressableFeedback>

@@ -63,6 +63,7 @@ export interface SpotlightRestaurant {
   slug: string;
   businessType: string;
   coverImageUrl: string | null;
+  logoUrl?: string | null;
   city: string;
   publicArea: string;
   distanceKm: number;

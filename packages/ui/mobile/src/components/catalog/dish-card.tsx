@@ -1,10 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Image, Text, View } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withSequence,
   withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import {
@@ -115,6 +116,7 @@ export function DishCard({
     'success-foreground',
     'warning',
   ]);
+  const [cardWidth, setCardWidth] = useState(0);
 
   const activeCurrency = currency || DEFAULT_CURRENCY;
   const formatPrice = (minorUnits: number) => {
@@ -150,6 +152,11 @@ export function DishCard({
   const showDistance =
     typeof distanceKm === 'number' && Number.isFinite(distanceKm) && distanceKm >= 0;
   const showHighlightBadge = !isDisabled && (isCombo || isFeatured);
+  const showDiscountBadge = !isDisabled && Boolean(discountTag);
+  const hasBothTopBadges = showHighlightBadge && showDiscountBadge;
+  const effectiveWidth = cardWidth > 0 ? cardWidth : size === 'compact' ? 176 : 184;
+  const showHighlightText = !(hasBothTopBadges && effectiveWidth < 190) && effectiveWidth >= 145;
+  const showDiscountText = effectiveWidth >= 145;
 
   const contextParts: string[] = [];
   if (storeName) contextParts.push(storeName);
@@ -180,6 +187,21 @@ export function DishCard({
   const badgeAnimatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: badgeScale.value }],
   }));
+
+  const loaderProgress = useSharedValue(isAdding ? 1 : 0);
+  useEffect(() => {
+    loaderProgress.value = withTiming(isAdding ? 1 : 0, { duration: 150 });
+  }, [isAdding, loaderProgress]);
+
+  const iconAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: 1 - loaderProgress.value,
+    transform: [{ scale: 1 - loaderProgress.value * 0.25 }],
+  }));
+
+  const spinnerAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: loaderProgress.value,
+    transform: [{ scale: 0.75 + loaderProgress.value * 0.25 }],
+  }));
   const formattedRating = Number.isInteger(ratingAverage)
     ? String(ratingAverage)
     : ratingAverage.toFixed(1);
@@ -198,7 +220,15 @@ export function DishCard({
     .join(', ');
 
   return (
-    <View className={`${containerWidth} relative justify-between gap-2`}>
+    <View
+      className={`${containerWidth} relative justify-between gap-2`}
+      onLayout={(event) => {
+        const nextWidth = Math.round(event.nativeEvent.layout.width);
+        if (nextWidth > 0 && nextWidth !== cardWidth) {
+          setCardWidth(nextWidth);
+        }
+      }}
+    >
       <View className="gap-2">
         {/* 1. Rounded food photo with floating cart button (bottom-right) */}
         <View className="relative overflow-hidden rounded-2xl bg-surface-secondary">
@@ -231,34 +261,48 @@ export function DishCard({
 
           {/* Top-left: Bestseller / Combo floating badge */}
           {showHighlightBadge ? (
-            <View className="absolute top-2 left-2 flex-row items-center gap-1 rounded-full border border-border/40 bg-surface/95 px-2 py-0.5">
+            <View
+              accessibilityLabel={isCombo ? 'Combo' : 'Bestseller'}
+              className={`absolute top-2 left-2 flex-row items-center rounded-full border border-border/40 bg-surface/95 ${
+                showHighlightText ? 'gap-1 px-2 py-0.5' : 'p-1.5'
+              }`}
+            >
               <HugeiconsIcon
                 icon={isCombo ? PackageIcon : Award01Icon}
-                size={10}
+                size={11}
                 color={isCombo ? accent : warning}
                 strokeWidth={2.2}
               />
-              <Text
-                className={`text-[10px] font-semibold ${isCombo ? 'text-accent' : 'text-foreground'
-                  }`}
-              >
-                {isCombo ? 'Combo' : 'Bestseller'}
-              </Text>
+              {showHighlightText ? (
+                <Text
+                  className={`text-[10px] font-semibold ${isCombo ? 'text-accent' : 'text-foreground'
+                    }`}
+                >
+                  {isCombo ? 'Combo' : 'Bestseller'}
+                </Text>
+              ) : null}
             </View>
           ) : null}
 
           {/* Top-right: Discount floating badge */}
-          {!isDisabled && discountTag ? (
-            <View className="absolute top-2 right-2 flex-row items-center gap-1 rounded-full bg-success px-2 py-0.5">
+          {showDiscountBadge && discountTag ? (
+            <View
+              accessibilityLabel={discountTag}
+              className={`absolute top-2 right-2 flex-row items-center rounded-full bg-success ${
+                showDiscountText ? 'gap-1 px-2 py-0.5' : 'p-1.5'
+              }`}
+            >
               <HugeiconsIcon
                 icon={Tag01Icon}
-                size={10}
+                size={11}
                 color={successForeground}
                 strokeWidth={2.5}
               />
-              <Text className="text-[10px] font-bold tracking-wide text-success-foreground">
-                {discountTag}
-              </Text>
+              {showDiscountText ? (
+                <Text className="text-[10px] font-bold tracking-wide text-success-foreground">
+                  {discountTag}
+                </Text>
+              ) : null}
             </View>
           ) : null}
         </View>
@@ -375,10 +419,11 @@ export function DishCard({
           <Button
             size="sm"
             variant="secondary"
+            feedbackVariant="none"
             isIconOnly
             hitSlop={8}
-            isDisabled={isAdding}
             className="h-8 w-8 rounded-lg border border-success/10 bg-success/15"
+            accessibilityState={{ busy: isAdding, disabled: isAdding }}
             accessibilityLabel={
               isAdding
                 ? `Adding ${name} to cart`
@@ -386,18 +431,33 @@ export function DishCard({
                   ? `Add another ${name} to cart (${quantityInCart} in cart)`
                   : `Add ${name} to cart for ${priceLabel}`
             }
-            onPress={onAdd}
+            onPress={() => {
+              if (!isAdding) {
+                onAdd();
+              }
+            }}
           >
-            {isAdding ? (
-              <Spinner size="sm" color={success} />
-            ) : (
-              <HugeiconsIcon
-                icon={isInCart ? ShoppingCartCheck02Icon : ShoppingCartAdd02Icon}
-                size={17}
-                color={success}
-                strokeWidth={2}
-              />
-            )}
+            <View className="relative h-5 w-5 items-center justify-center">
+              <Animated.View
+                pointerEvents="none"
+                style={iconAnimatedStyle}
+                className="absolute inset-0 items-center justify-center"
+              >
+                <HugeiconsIcon
+                  icon={isInCart ? ShoppingCartCheck02Icon : ShoppingCartAdd02Icon}
+                  size={17}
+                  color={success}
+                  strokeWidth={2}
+                />
+              </Animated.View>
+              <Animated.View
+                pointerEvents="none"
+                style={spinnerAnimatedStyle}
+                className="absolute inset-0 items-center justify-center"
+              >
+                <Spinner size="sm" color={success} />
+              </Animated.View>
+            </View>
           </Button>
           {isInCart ? (
             <Animated.View

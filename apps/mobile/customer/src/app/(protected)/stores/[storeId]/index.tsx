@@ -14,14 +14,11 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import {
-  ArrowLeft01Icon,
-  Clock01Icon,
-  FavouriteIcon,
-  Search01Icon,
+  Award01Icon,
   Share01Icon,
   ShoppingBasket01Icon,
   StarIcon,
@@ -40,7 +37,7 @@ import {
   OrderItemsList,
   ScheduleSlotPicker,
   SearchBar,
-  SkeletonCard,
+  SkeletonGroup,
   formatPaiseAsInr,
   mobileAppName,
   paiseToRupees,
@@ -52,11 +49,15 @@ import {
   CategoryMenuItemRow,
   RecommendedGridCard,
   VegNonVegIndicator,
-} from '../../../components/restaurant/menu-cards';
-import { resolveApiMediaUrl } from '../../../config/api';
-import { mobileCustomerApi } from '../../../lib/auth';
-import { normalizeCartOrderType } from '../../../store/canonical-cart';
-import { useSession } from '../../../store/session';
+} from '@/components/restaurant/menu-cards';
+import {
+  StoreChannelHero,
+  type StoreChannelTab,
+} from '@/components/restaurant/store-channel-hero';
+import { resolveApiMediaUrl } from '@/config/api';
+import { mobileCustomerApi } from '@/lib/auth';
+import { normalizeCartOrderType } from '@/store/canonical-cart';
+import { useSession } from '@/store/session';
 
 interface MenuVariant {
   id: string;
@@ -175,6 +176,7 @@ interface CustomerMenu {
     name: string;
     isOpen: boolean;
     coverImageUrl?: string | null;
+    logoUrl?: string | null;
     businessType?: string | null;
     ratingAverage?: number | null;
     ratingCount?: number | null;
@@ -197,20 +199,16 @@ interface CustomerMenu {
   }>;
 }
 
-interface CustomerFavoriteRow {
-  id: string;
-  storeId: string;
-  catalogItemId?: string | null;
-}
-
 export default function StoreDetailScreen() {
+  const navigation = useNavigation();
   const { storeId } = useLocalSearchParams<{ storeId: string }>();
   const insets = useSafeAreaInsets();
   const { showToast } = useToast();
-  const [accent, foreground, muted, warning] = useThemeColor([
+  const [accent, foreground, muted, success, warning] = useThemeColor([
     'accent',
     'foreground',
     'muted',
+    'success',
     'warning',
   ]);
   const {
@@ -237,15 +235,44 @@ export default function StoreDetailScreen() {
   const [dietaryFilter, setDietaryFilter] = useState<'all' | 'veg' | 'non_veg'>('all');
   const [ratings4PlusOnly, setRatings4PlusOnly] = useState(false);
   const [bestsellersOnly, setBestsellersOnly] = useState(false);
-  const [searchFocused, setSearchFocused] = useState(false);
+  const [channelTab, setChannelTab] = useState<StoreChannelTab>('home');
+  const [showHeaderTitle, setShowHeaderTitle] = useState(false);
+
+  const storeName = data?.store.name ?? '';
+  const storeHandleSlug = storeName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '')
+    .slice(0, 20);
+  const storeHandle = `@${storeHandleSlug || 'store'}`;
+
+  useEffect(() => {
+    navigation.setOptions({
+      title: '',
+      headerTitleAlign: 'left',
+      headerTitle:
+        showHeaderTitle && storeName
+          ? () => (
+              <View className="min-w-0 pr-2">
+                <Text
+                  className="text-[15px] leading-tight font-bold text-foreground"
+                  numberOfLines={1}
+                >
+                  {storeName}
+                </Text>
+                <Text className="text-[11px] leading-tight text-muted" numberOfLines={1}>
+                  {storeHandle}
+                </Text>
+              </View>
+            )
+          : () => null,
+    });
+  }, [navigation, showHeaderTitle, storeHandle, storeName]);
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
   const [selectedModifierIdsByGroup, setSelectedModifierIdsByGroup] = useState<
     Record<string, string[]>
   >({});
   const [itemNotes, setItemNotes] = useState('');
-  const [isFavoriteStore, setIsFavoriteStore] = useState(false);
-  const [favoriteBusy, setFavoriteBusy] = useState(false);
   const [subscriberCount, setSubscriberCount] = useState(0);
   const [isFollowingStore, setIsFollowingStore] = useState(false);
   const [storeSubscriptionId, setStoreSubscriptionId] = useState<string | null>(null);
@@ -265,14 +292,15 @@ export default function StoreDetailScreen() {
   const menuControlsYRef = useRef(0);
 
   const scrollToMenu = () => {
-    const targetY = Math.max(0, contentWrapperYRef.current + menuControlsYRef.current - 12);
-    scrollViewRef.current?.scrollTo({ y: targetY, animated: true });
+    const headerOffset = isGroceryMode ? insets.top + 56 : 0;
+    const targetY = contentWrapperYRef.current + menuControlsYRef.current - headerOffset - 12;
+    scrollViewRef.current?.scrollTo({ y: Math.max(0, targetY), animated: true });
   };
 
   const toggleFollowStore = useCallback(async () => {
     if (!storeId || followBusy) return;
     if (!identity?.customerProfile) {
-      showToast('Sign in to follow this channel.', 'error');
+      showToast({ title: 'Sign in to follow this channel.', tone: 'danger' });
       return;
     }
     setFollowBusy(true);
@@ -284,7 +312,7 @@ export default function StoreDetailScreen() {
         setIsFollowingStore(false);
         setStoreSubscriptionId(null);
         setSubscriberCount((prev) => Math.max(0, prev - 1));
-        showToast(`Unfollowed ${data?.store.name ?? 'store'}`);
+        showToast({ title: `Unfollowed ${data?.store.name ?? 'store'}`, tone: 'info' });
       } else {
         const created = await mobileCustomerApi.request<{ id: string }>(
           '/subscriptions/customer/follow',
@@ -302,27 +330,35 @@ export default function StoreDetailScreen() {
         setIsFollowingStore(true);
         setStoreSubscriptionId(created.id);
         setSubscriberCount((prev) => prev + 1);
-        showToast(
-          `Following ${data?.store.name ?? 'store'} — you'll get updates on new items & offers`,
-          'success',
-        );
+        showToast({
+          title: `Following ${data?.store.name ?? 'store'}`,
+          description: "You'll get updates on new items & offers.",
+          tone: 'success',
+        });
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to update follow status', 'error');
+      showToast({
+        title: 'Unable to update follow status',
+        description: err instanceof Error ? err.message : 'Please try again',
+        tone: 'danger',
+      });
     } finally {
       setFollowBusy(false);
     }
   }, [data?.store.name, followBusy, identity?.customerProfile, isFollowingStore, showToast, storeId, storeSubscriptionId]);
 
-  const loadMenu = useCallback(async () => {
+  const loadMenuRequestIdRef = useRef(0);
+  const inFlightStoreIdRef = useRef<string | null>(null);
+
+  const loadMenu = useCallback(async (force = false) => {
     if (!storeId) return;
+    if (!force && inFlightStoreIdRef.current === storeId) return;
+    const requestId = ++loadMenuRequestIdRef.current;
+    inFlightStoreIdRef.current = storeId;
     setError(null);
     try {
-      const [menu, favorites, channelStats] = await Promise.all([
+      const [menu, channelStats] = await Promise.all([
         mobileCustomerApi.request<CustomerMenu>(`/catalog/stores/${storeId}/customer-menu`),
-        identity?.customerProfile
-          ? mobileCustomerApi.request<CustomerFavoriteRow[]>('/customers/favorites').catch(() => [])
-          : Promise.resolve<CustomerFavoriteRow[]>([]),
         mobileCustomerApi
           .request<{
             subscriberCount: number;
@@ -332,21 +368,26 @@ export default function StoreDetailScreen() {
           .catch(() => null),
         loadStoreCart(storeId).catch(() => null),
       ]);
+      if (requestId !== loadMenuRequestIdRef.current) return;
       setData(menu);
-      const isSaved = favorites.some((fav) => fav.storeId === storeId && !fav.catalogItemId);
-      setIsFavoriteStore(isSaved);
       if (channelStats) {
         setSubscriberCount(channelStats.subscriberCount);
         setIsFollowingStore(channelStats.isFollowing);
         setStoreSubscriptionId(channelStats.subscriptionId);
       }
     } catch (err) {
+      if (requestId !== loadMenuRequestIdRef.current) return;
       setError(err instanceof Error ? err.message : 'Unable to load store menu');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (inFlightStoreIdRef.current === storeId) {
+        inFlightStoreIdRef.current = null;
+      }
+      if (requestId === loadMenuRequestIdRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [storeId, identity?.customerProfile, loadStoreCart]);
+  }, [storeId, loadStoreCart]);
 
   useEffect(() => {
     void loadMenu();
@@ -486,41 +527,6 @@ export default function StoreDetailScreen() {
     }
     return Array.from(map.entries()).map(([sectionName, items]) => ({ sectionName, items }));
   }, [visibleItems]);
-
-  const handleToggleFavorite = async () => {
-    if (!storeId || favoriteBusy) return;
-    if (!identity?.customerProfile) {
-      showToast({
-        title: 'Sign in required',
-        description: 'Sign in to save your favorite stores.',
-        tone: 'info',
-      });
-      return;
-    }
-    setFavoriteBusy(true);
-    try {
-      const res = await mobileCustomerApi.request<{ favorited: boolean }>(
-        '/customers/favorites/toggle',
-        {
-          method: 'POST',
-          body: JSON.stringify({ storeId }),
-        },
-      );
-      setIsFavoriteStore(res.favorited);
-      showToast({
-        title: res.favorited ? 'Saved to favorites' : 'Removed from favorites',
-        tone: res.favorited ? 'success' : 'info',
-      });
-    } catch (err) {
-      showToast({
-        title: 'Unable to update favorite',
-        description: err instanceof Error ? err.message : 'Please try again',
-        tone: 'danger',
-      });
-    } finally {
-      setFavoriteBusy(false);
-    }
-  };
 
   const handleShareStore = async () => {
     if (!data?.store) return;
@@ -746,8 +752,7 @@ export default function StoreDetailScreen() {
               return;
             }
             if (item.variants.length) {
-              setItemNotes('');
-              setSelectedItem(item);
+              openCustomizationSheet(item);
             } else {
               requestAdd(item);
             }
@@ -832,13 +837,13 @@ export default function StoreDetailScreen() {
               </View>
             )}
             <View className="absolute top-2 left-2 rounded-full bg-accent px-2 py-0.5">
-              <Text className="text-[10px] font-bold text-white">
+              <Text className="text-[10px] font-bold text-accent-foreground">
                 {itemsCount > 0 ? `Combo · ${itemsCount} items` : 'Value Combo'}
               </Text>
             </View>
             {savingsPaise > 0 ? (
               <View className="absolute right-2 bottom-2 rounded-full bg-success px-2 py-0.5">
-                <Text className="text-[10px] font-bold text-white">
+                <Text className="text-[10px] font-bold text-success-foreground">
                   Save {formatPaiseAsInr(savingsPaise)}
                 </Text>
               </View>
@@ -914,7 +919,7 @@ export default function StoreDetailScreen() {
                 onPress={() => requestAdd(item)}
                 className="h-6 w-6 items-center justify-center rounded-full bg-accent"
               >
-                <Text className="text-xs font-bold text-white">+</Text>
+                <Text className="text-xs font-bold text-accent-foreground">+</Text>
               </PressableFeedback>
             </View>
           ) : (
@@ -924,8 +929,7 @@ export default function StoreDetailScreen() {
               className="h-8 min-w-14 rounded-full px-3"
               onPress={() => {
                 if (item.variants.length) {
-                  setItemNotes('');
-                  setSelectedItem(item);
+                  openCustomizationSheet(item);
                 } else {
                   requestAdd(item);
                 }
@@ -941,124 +945,138 @@ export default function StoreDetailScreen() {
     );
   };
 
+  const renderHeaderRight = () => (
+    <PressableFeedback
+      onPress={() => void handleShareStore()}
+      hitSlop={6}
+      accessibilityRole="button"
+      accessibilityLabel="Share store"
+      className="h-9 w-9 items-center justify-center rounded-full"
+    >
+      <HugeiconsIcon icon={Share01Icon} size={20} color={foreground} />
+    </PressableFeedback>
+  );
+
   if (loading) {
     return (
-      <ScrollView className="flex-1 bg-background p-4">
-        <View className="gap-3">
-          <SkeletonCard />
-          <SkeletonCard />
-          <SkeletonCard />
-        </View>
-      </ScrollView>
+      <View className="flex-1 bg-background">
+        <ScrollView
+          className="flex-1"
+          contentContainerClassName="gap-3.5 pt-2 pb-10"
+          showsVerticalScrollIndicator={false}
+          accessible
+          accessibilityRole="progressbar"
+          accessibilityLabel="Loading store"
+        >
+          {/* Channel hero banner skeleton */}
+          <SkeletonGroup isLoading variant="shimmer" className="gap-3.5">
+            <SkeletonGroup.Item className="mx-4 h-28 rounded-2xl" />
+
+            {/* Avatar + store name + stats */}
+            <View className="flex-row items-center gap-3.5 px-4">
+              <SkeletonGroup.Item className="h-16 w-16 shrink-0 rounded-full" />
+              <View className="flex-1 gap-2">
+                <SkeletonGroup.Item className="h-5 w-3/5 rounded-md" />
+                <SkeletonGroup.Item className="h-3 w-4/5 rounded-md" />
+              </View>
+            </View>
+
+            {/* Description line + offers link */}
+            <View className="gap-2 px-4">
+              <SkeletonGroup.Item className="h-3 w-11/12 rounded-md" />
+              <SkeletonGroup.Item className="h-3 w-2/5 rounded-md" />
+            </View>
+
+            {/* Full-width Follow pill */}
+            <View className="px-4 pt-0.5">
+              <SkeletonGroup.Item className="h-10 w-full rounded-full" />
+            </View>
+
+            {/* Underline channel tab bar */}
+            <View className="flex-row gap-6 border-b border-border px-4 pb-2.5">
+              <SkeletonGroup.Item className="h-4 w-12 rounded-md" />
+              <SkeletonGroup.Item className="h-4 w-12 rounded-md" />
+              <SkeletonGroup.Item className="h-4 w-14 rounded-md" />
+              <SkeletonGroup.Item className="h-4 w-12 rounded-md" />
+            </View>
+          </SkeletonGroup>
+
+          {/* 2-column recommended dish grid skeleton */}
+          <SkeletonGroup isLoading variant="shimmer" className="gap-3 px-4 pt-1">
+            <SkeletonGroup.Item className="h-4 w-36 rounded-md" />
+            <View className="flex-row gap-3">
+              {[0, 1].map((col) => (
+                <View key={col} className="flex-1 gap-2">
+                  <SkeletonGroup.Item className="aspect-[4/3] w-full rounded-2xl" />
+                  <View className="flex-row items-center gap-1.5">
+                    <SkeletonGroup.Item className="h-3.5 w-3.5 rounded-sm" />
+                    <SkeletonGroup.Item className="h-3.5 flex-1 rounded-md" />
+                  </View>
+                  <SkeletonGroup.Item className="h-3 w-2/3 rounded-md" />
+                  <SkeletonGroup.Item className="h-5 w-16 rounded-md" />
+                </View>
+              ))}
+            </View>
+          </SkeletonGroup>
+
+          {/* Menu rows skeleton */}
+          <SkeletonGroup isLoading variant="shimmer" className="gap-3 px-4 pt-2">
+            {[0, 1, 2].map((row) => (
+              <View
+                key={row}
+                className="flex-row items-center justify-between gap-3 border-b border-border/60 pb-3"
+              >
+                <View className="flex-1 gap-2">
+                  <SkeletonGroup.Item className="h-3.5 w-3.5 rounded-sm" />
+                  <SkeletonGroup.Item className="h-4 w-3/4 rounded-md" />
+                  <SkeletonGroup.Item className="h-3.5 w-1/4 rounded-md" />
+                  <SkeletonGroup.Item className="h-3 w-full rounded-md" />
+                </View>
+                <SkeletonGroup.Item className="h-24 w-28 shrink-0 rounded-2xl" />
+              </View>
+            ))}
+          </SkeletonGroup>
+        </ScrollView>
+      </View>
     );
   }
 
   if (error) {
     return (
       <View className="flex-1 justify-center bg-background p-4">
-        <AppEmptyState
-          title="Unable to load menu"
-          description={error}
-          action={
-            <Button
-              onPress={() => {
-                setLoading(true);
-                void loadMenu();
-              }}
-            >
-              <Button.Label>Retry</Button.Label>
-            </Button>
-          }
-        />
+          <AppEmptyState
+            title="Unable to load menu"
+            description={error}
+            action={
+              <Button
+                onPress={() => {
+                  setLoading(true);
+                  void loadMenu();
+                }}
+              >
+                <Button.Label>Retry</Button.Label>
+              </Button>
+            }
+          />
       </View>
     );
   }
 
   return (
-    <View className={`flex-1 ${isGroceryMode ? 'bg-background' : 'bg-white'}`}>
-      {!isGroceryMode ? (
-        <View
-          style={{ paddingTop: insets.top + 6 }}
-          className="border-b border-[#ECEEF2] bg-white px-4 pb-2.5"
-        >
-          <View className="flex-row items-center justify-between gap-2">
-            <PressableFeedback
-              onPress={() => router.back()}
-              hitSlop={6}
-              accessibilityRole="button"
-              accessibilityLabel="Back"
-              className="h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#F3F4F6]"
-            >
-              <HugeiconsIcon icon={ArrowLeft01Icon} size={19} color="#1C1E21" />
-            </PressableFeedback>
-
-            <View className="min-w-0 flex-1">
-              <Text className="text-[16px] font-extrabold text-[#1C1E21]" numberOfLines={1}>
-                {data?.store.name}
-              </Text>
-              <View className="flex-row items-center gap-1.5">
-                {typeof data?.store.estimatedDeliveryMinutes === 'number' ? (
-                  <View className="flex-row items-center gap-1">
-                    <HugeiconsIcon icon={Clock01Icon} size={12} color="#1BA672" />
-                    <Text className="text-[12px] font-semibold text-[#1C1E21]">
-                      {data.store.estimatedDeliveryMinutes} mins
-                    </Text>
-                  </View>
-                ) : null}
-                {typeof data?.store.distanceKm === 'number' ? (
-                  <Text className="text-[12px] text-[#686B78]">
-                    • {data.store.distanceKm.toFixed(1)} km
-                  </Text>
-                ) : null}
-                {!data?.store.isOpen ? (
-                  <Text className="text-[11px] font-bold text-[#E43B4F]">• Closed</Text>
-                ) : null}
-              </View>
-            </View>
-
-            <View className="flex-row items-center gap-1.5">
-              <PressableFeedback
-                onPress={() => {
-                  setSearchFocused(true);
-                  scrollToMenu();
-                }}
-                hitSlop={6}
-                accessibilityRole="button"
-                accessibilityLabel="Search menu items"
-                className="h-9 w-9 items-center justify-center rounded-full bg-[#F3F4F6]"
-              >
-                <HugeiconsIcon icon={Search01Icon} size={18} color="#1C1E21" />
-              </PressableFeedback>
-              <PressableFeedback
-                onPress={() => void handleToggleFavorite()}
-                isDisabled={favoriteBusy}
-                hitSlop={6}
-                accessibilityRole="button"
-                accessibilityLabel={isFavoriteStore ? 'Remove favorite' : 'Add to favorites'}
-                className="h-9 w-9 items-center justify-center rounded-full bg-[#F3F4F6]"
-              >
-                <HugeiconsIcon
-                  icon={FavouriteIcon}
-                  size={18}
-                  color={isFavoriteStore ? '#EF4444' : '#1C1E21'}
-                />
-              </PressableFeedback>
-              <PressableFeedback
-                onPress={() => void handleShareStore()}
-                hitSlop={6}
-                accessibilityRole="button"
-                accessibilityLabel="Share store"
-                className="h-9 w-9 items-center justify-center rounded-full bg-[#F3F4F6]"
-              >
-                <HugeiconsIcon icon={Share01Icon} size={18} color="#1C1E21" />
-              </PressableFeedback>
-            </View>
-          </View>
-        </View>
-      ) : null}
+    <View className="flex-1 bg-background">
+      <Stack.Screen
+        options={{
+          headerRight: renderHeaderRight,
+        }}
+      />
 
       <ScrollView
         ref={scrollViewRef}
+        scrollEventThrottle={16}
+        onScroll={(e) => {
+          const next = e.nativeEvent.contentOffset.y > 120;
+          setShowHeaderTitle((prev) => (prev === next ? prev : next));
+        }}
         className="flex-1"
         contentContainerClassName="pb-28"
         refreshControl={
@@ -1066,206 +1084,177 @@ export default function StoreDetailScreen() {
             refreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);
-              void loadMenu();
+              void loadMenu(true);
             }}
           />
         }
       >
-        {isGroceryMode ? (
-          <View className="relative h-44 w-full bg-accent/15">
-            {resolveApiMediaUrl(data?.store.coverImageUrl) ? (
-              <Image
-                source={{ uri: resolveApiMediaUrl(data?.store.coverImageUrl)! }}
-                className="h-full w-full"
-                resizeMode="cover"
-              />
-            ) : (
-              <View className="h-full w-full items-center justify-center bg-accent/10">
-                <HugeiconsIcon icon={ShoppingBasket01Icon} size={42} color={accent} />
-              </View>
-            )}
-
-            <View
-              style={{ top: insets.top + 8 }}
-              className="absolute right-4 left-4 flex-row items-center justify-between"
-            >
-              <PressableFeedback
-                onPress={() => router.back()}
-                accessibilityRole="button"
-                accessibilityLabel="Back"
-                className="h-10 w-10 items-center justify-center rounded-full bg-surface/90 shadow-none"
-              >
-                <HugeiconsIcon icon={ArrowLeft01Icon} size={20} color={foreground} />
-              </PressableFeedback>
-
-              <View className="flex-row items-center gap-2">
-                <PressableFeedback
-                  onPress={() => void handleToggleFavorite()}
-                  isDisabled={favoriteBusy}
-                  accessibilityRole="button"
-                  accessibilityLabel={isFavoriteStore ? 'Remove favorite' : 'Add to favorites'}
-                  className="h-10 w-10 items-center justify-center rounded-full bg-surface/90 shadow-none"
-                >
-                  <HugeiconsIcon
-                    icon={FavouriteIcon}
-                    size={20}
-                    color={isFavoriteStore ? '#EF4444' : foreground}
-                  />
-                </PressableFeedback>
-                <PressableFeedback
-                  onPress={() => void handleShareStore()}
-                  accessibilityRole="button"
-                  accessibilityLabel="Share store"
-                  className="h-10 w-10 items-center justify-center rounded-full bg-surface/90 shadow-none"
-                >
-                  <HugeiconsIcon icon={Share01Icon} size={20} color={foreground} />
-                </PressableFeedback>
-              </View>
-            </View>
-          </View>
+        {data?.store ? (
+          <StoreChannelHero
+            name={data.store.name}
+            coverImageUrl={resolveApiMediaUrl(data.store.coverImageUrl)}
+            logoUrl={resolveApiMediaUrl(data.store.logoUrl)}
+            isOpen={isStoreOpen}
+            isGroceryMode={isGroceryMode}
+            isPureVeg={Boolean(data.store.isPureVeg)}
+            ratingAverage={data.store.ratingAverage}
+            ratingCount={data.store.ratingCount}
+            estimatedDeliveryMinutes={data.store.estimatedDeliveryMinutes}
+            distanceKm={data.store.distanceKm}
+            costForTwo={data.store.costForTwo}
+            cuisines={data.store.cuisines}
+            itemCount={data.items.length}
+            subscriberCount={subscriberCount}
+            isFollowing={isFollowingStore}
+            followBusy={followBusy}
+            offersCount={data.offers.length}
+            primaryOfferTitle={data.offers[0]?.title ?? null}
+            activeTab={channelTab}
+            onTabChange={setChannelTab}
+            onToggleFollow={() => void toggleFollowStore()}
+            onPressOffers={() => setChannelTab('offers')}
+          />
         ) : null}
 
         <View
-          className={isGroceryMode ? 'gap-4 px-4 pt-4' : 'gap-3 bg-white pt-3'}
+          className={isGroceryMode ? 'gap-4 px-4 pt-4' : 'gap-3 bg-background pt-3'}
           onLayout={(event) => {
             contentWrapperYRef.current = event.nativeEvent.layout.y;
           }}
         >
-          {isGroceryMode ? (
-            <View className="gap-1.5 rounded-3xl border border-border bg-surface p-4 shadow-none">
-              <View className="flex-row items-center justify-between gap-2">
-                <Text className="flex-1 text-xl font-extrabold text-foreground" numberOfLines={2}>
-                  {data?.store.name}
-                </Text>
-                <View
-                  className={`rounded-full px-2.5 py-1 ${
-                    data?.store.isOpen ? 'bg-success/15' : 'bg-danger/10'
-                  }`}
-                >
-                  <Text
-                    className={`text-xs font-semibold ${
-                      data?.store.isOpen ? 'text-success' : 'text-danger'
-                    }`}
-                  >
-                    {data?.store.isOpen ? 'Open' : 'Closed'}
+          {channelTab === 'about' && data?.store ? (
+            <View className="mx-4 gap-3 rounded-2xl border border-border bg-surface p-4">
+              <Text className="text-base font-bold text-foreground">About {data.store.name}</Text>
+              <View className="gap-2">
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-xs text-muted">Status</Text>
+                  <Text className={`text-xs font-semibold ${isStoreOpen ? 'text-success' : 'text-danger'}`}>
+                    {isStoreOpen ? 'Open for orders' : 'Currently closed'}
                   </Text>
                 </View>
-              </View>
-
-              <View className="flex-row flex-wrap items-center gap-2">
-                {typeof data?.store.ratingAverage === 'number' &&
-                (data.store.ratingCount ?? 0) > 0 ? (
-                  <View className="flex-row items-center gap-1">
-                    <HugeiconsIcon icon={StarIcon} size={13} color={warning} />
+                {typeof data.store.estimatedDeliveryMinutes === 'number' ? (
+                  <View className="flex-row items-center justify-between">
+                    <Text className="text-xs text-muted">Delivery time</Text>
                     <Text className="text-xs font-semibold text-foreground">
-                      {data.store.ratingAverage.toFixed(1)} ({data.store.ratingCount})
+                      {data.store.estimatedDeliveryMinutes} min
                     </Text>
                   </View>
                 ) : null}
-                {typeof data?.store.estimatedDeliveryMinutes === 'number' ? (
-                  <Text className="text-xs font-medium text-muted">
-                    • {data.store.estimatedDeliveryMinutes} min
-                  </Text>
-                ) : null}
-                {typeof data?.store.distanceKm === 'number' ? (
-                  <Text className="text-xs font-medium text-muted">
-                    • {data.store.distanceKm.toFixed(1)} km
-                  </Text>
-                ) : null}
-                <Text className="text-xs font-medium text-muted">• Grocery & Essentials</Text>
-              </View>
-
-              <View className="mt-2 flex-row items-center justify-between gap-3 border-t border-border/60 pt-3">
-                <View className="flex-1">
-                  <Text className="text-xs font-bold text-foreground">
-                    {subscriberCount === 1
-                      ? '1 Subscriber'
-                      : `${subscriberCount} Subscribers`}
-                  </Text>
-                  <Text className="text-[11px] text-muted" numberOfLines={1}>
-                    {isFollowingStore
-                      ? 'Following for new items & offers'
-                      : 'Follow channel for new items & offers'}
-                  </Text>
-                </View>
-                <Button
-                  size="sm"
-                  variant={isFollowingStore ? 'secondary' : 'primary'}
-                  isDisabled={followBusy}
-                  onPress={() => void toggleFollowStore()}
-                >
-                  <Button.Label>
-                    {followBusy
-                      ? 'Updating…'
-                      : isFollowingStore
-                        ? 'Following ✓'
-                        : 'Follow'}
-                  </Button.Label>
-                </Button>
-              </View>
-            </View>
-          ) : (
-            <View className="gap-2.5 px-4">
-              <View className="rounded-2xl border border-[#ECEEF2] bg-[#FAFAFB] p-3.5">
-                <View className="flex-row items-center justify-between gap-2">
-                  <View className="min-w-0 flex-1 flex-row flex-wrap items-center gap-2">
-                    {typeof data?.store.ratingAverage === 'number' &&
-                    (data.store.ratingCount ?? 0) > 0 ? (
-                      <View className="flex-row items-center gap-1 rounded-full bg-[#1BA672] px-2 py-0.5">
-                        <HugeiconsIcon icon={StarIcon} size={11} color="#FFFFFF" />
-                        <Text className="text-[11px] font-bold text-white">
-                          {data.store.ratingAverage.toFixed(1)} ({data.store.ratingCount})
-                        </Text>
-                      </View>
-                    ) : null}
-                    {typeof data?.store.costForTwo === 'number' ? (
-                      <Text className="text-xs font-semibold text-[#1C1E21]">
-                        ₹{data.store.costForTwo} for two
-                      </Text>
-                    ) : null}
-                    {data?.store.isPureVeg ? (
-                      <View className="flex-row items-center gap-1 rounded-full bg-[#ECFDF5] px-2 py-0.5">
-                        <VegNonVegIndicator isVegetarian size="sm" />
-                        <Text className="text-[10px] font-bold text-[#1BA672]">Pure Veg</Text>
-                      </View>
-                    ) : null}
+                {typeof data.store.distanceKm === 'number' ? (
+                  <View className="flex-row items-center justify-between">
+                    <Text className="text-xs text-muted">Distance</Text>
+                    <Text className="text-xs font-semibold text-foreground">
+                      {data.store.distanceKm.toFixed(1)} km
+                    </Text>
                   </View>
-
-                  <Button
-                    size="sm"
-                    variant={isFollowingStore ? 'secondary' : 'outline'}
-                    isDisabled={followBusy}
-                    className="h-8 rounded-full px-3"
-                    onPress={() => void toggleFollowStore()}
-                  >
-                    <Button.Label className="text-xs font-bold">
-                      {followBusy ? '…' : isFollowingStore ? 'Following ✓' : 'Follow'}
-                    </Button.Label>
-                  </Button>
+                ) : null}
+                {typeof data.store.costForTwo === 'number' ? (
+                  <View className="flex-row items-center justify-between">
+                    <Text className="text-xs text-muted">Cost for two</Text>
+                    <Text className="text-xs font-semibold text-foreground">
+                      ₹{data.store.costForTwo}
+                    </Text>
+                  </View>
+                ) : null}
+                {data.store.cuisines?.length ? (
+                  <View className="flex-row items-center justify-between gap-4">
+                    <Text className="text-xs text-muted">Cuisines</Text>
+                    <Text className="flex-1 text-right text-xs font-semibold text-foreground" numberOfLines={2}>
+                      {data.store.cuisines.join(', ')}
+                    </Text>
+                  </View>
+                ) : null}
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-xs text-muted">Followers</Text>
+                  <Text className="text-xs font-semibold text-foreground">{subscriberCount}</Text>
                 </View>
-
-                {data?.store.cuisines?.length ? (
-                  <Text className="mt-1.5 text-xs text-[#686B78]" numberOfLines={1}>
-                    {data.store.cuisines.join(', ')}
-                  </Text>
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-xs text-muted">{isGroceryMode ? 'Products' : 'Menu items'}</Text>
+                  <Text className="text-xs font-semibold text-foreground">{data.items.length}</Text>
+                </View>
+                {data.store.fssaiLicenseNumber ? (
+                  <View className="flex-row items-center justify-between">
+                    <Text className="text-xs text-muted">FSSAI License</Text>
+                    <Text className="text-xs font-semibold text-foreground">
+                      {data.store.fssaiLicenseNumber}
+                    </Text>
+                  </View>
                 ) : null}
               </View>
             </View>
-          )}
+          ) : null}
 
           {data?.store && !isStoreOpen ? (
             <View
-              className="mx-4 rounded-2xl border border-[#FCA5A5] bg-[#FEF2F2] px-4 py-3"
+              className="mx-4 rounded-2xl border border-danger/30 bg-danger/10 px-4 py-3"
               accessibilityRole="alert"
             >
-              <Text className="text-sm font-bold text-[#DC2626]">Store is currently closed</Text>
-              <Text className="mt-0.5 text-xs text-[#B91C1C]">
+              <Text className="text-sm font-bold text-danger">Store is currently closed</Text>
+              <Text className="mt-0.5 text-xs text-danger/90">
                 Ordering is unavailable right now. You can still browse the menu.
               </Text>
             </View>
           ) : null}
 
-          {data?.offers.length ? (
+          {(channelTab === 'home' || channelTab === 'offers') && data?.offers.length ? (
+            channelTab === 'offers' ? (
+              <View className="gap-2.5 px-4">
+                {data.offers.map((offer) => {
+                  const code = offer.code?.trim();
+                  const isApplied = Boolean(code && appliedOfferCode === code);
+                  return (
+                    <PressableFeedback
+                      key={offer.id}
+                      onPress={() => {
+                        if (!storeId || !code) {
+                          showToast({ title: offer.title, tone: 'info' });
+                          return;
+                        }
+                        if (isApplied) {
+                          clearAppliedOfferCode(storeId);
+                          showToast({
+                            title: 'Coupon removed',
+                            description: `${code} removed from this store.`,
+                            tone: 'info',
+                          });
+                        } else {
+                          setAppliedOfferCode(storeId, code);
+                          showToast({
+                            title: `Coupon ${code} selected`,
+                            description:
+                              'It will be applied automatically in your Cart & Checkout.',
+                            tone: 'success',
+                          });
+                        }
+                      }}
+                      accessibilityRole="button"
+                      className={`flex-row items-center justify-between gap-3 rounded-2xl border p-3.5 ${
+                        isApplied
+                          ? 'border-success bg-success-soft'
+                          : 'border-border bg-surface'
+                      }`}
+                    >
+                      <View className="flex-1 flex-row items-center gap-2.5">
+                        <HugeiconsIcon icon={Tag01Icon} size={16} color={success} />
+                        <View className="flex-1">
+                          <Text className="text-sm font-bold text-foreground">
+                            {offer.title}
+                          </Text>
+                          {code ? (
+                            <Text className="text-xs font-semibold text-muted uppercase">
+                              {isApplied ? `Applied: ${code}` : `Use code ${code}`}
+                            </Text>
+                          ) : null}
+                        </View>
+                      </View>
+                      <Text className="text-xs font-bold text-accent">
+                        {isApplied ? 'Applied ✓' : code ? 'Apply' : ''}
+                      </Text>
+                    </PressableFeedback>
+                  );
+                })}
+              </View>
+            ) : (
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -1302,18 +1291,18 @@ export default function StoreDetailScreen() {
                     accessibilityRole="button"
                     className={`flex-row items-center gap-2 rounded-2xl border px-3.5 py-2 ${
                       isApplied
-                        ? 'border-[#1BA672] bg-[#ECFDF5]'
-                        : 'border-[#E5E7EB] bg-white'
+                        ? 'border-success bg-success-soft'
+                        : 'border-border bg-surface'
                     }`}
                   >
-                    <HugeiconsIcon icon={Tag01Icon} size={14} color="#1BA672" />
+                    <HugeiconsIcon icon={Tag01Icon} size={14} color={success} />
                     <View>
-                      <Text className="text-xs font-bold text-[#1C1E21]">
+                      <Text className="text-xs font-bold text-foreground">
                         {offer.title}
                         {isApplied ? ' ✓' : ''}
                       </Text>
                       {code ? (
-                        <Text className="text-[10px] font-semibold text-[#686B78] uppercase">
+                        <Text className="text-[10px] font-semibold text-muted uppercase">
                           {isApplied ? `Applied: ${code}` : `Use code ${code}`}
                         </Text>
                       ) : null}
@@ -1322,24 +1311,16 @@ export default function StoreDetailScreen() {
                 );
               })}
             </ScrollView>
+            )
           ) : null}
 
+          {channelTab === 'menu' ? (
           <View
-            className={isGroceryMode ? 'gap-3' : 'gap-3 px-4 pt-1'}
+            className={isGroceryMode ? 'gap-3' : 'gap-2.5 px-4 pt-1 pb-1'}
             onLayout={(event) => {
               menuControlsYRef.current = event.nativeEvent.layout.y;
             }}
           >
-            <SearchBar
-              value={search}
-              onChangeText={setSearch}
-              autoFocus={searchFocused}
-              onBlur={() => setSearchFocused(false)}
-              placeholder={isGroceryMode ? 'Search for products...' : 'Search for dishes...'}
-              className="bg-[#F3F4F6] rounded-2xl"
-              inputClassName="bg-[#F3F4F6] text-[#1C1E21]"
-            />
-
             {isGroceryMode ? (
               <CategoryChips
                 categories={groceryCategoryChips}
@@ -1347,113 +1328,147 @@ export default function StoreDetailScreen() {
                 onSelect={(id) => setSelectedCategoryId(id ?? 'all')}
               />
             ) : (
-              <View className="gap-2.5">
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  <View className="flex-row items-center gap-2">
-                    <PressableFeedback
-                      onPress={() => setDietaryFilter((prev) => (prev === 'veg' ? 'all' : 'veg'))}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: dietaryFilter === 'veg' }}
-                      className={`flex-row items-center gap-1.5 rounded-full border px-3.5 py-1.5 ${
-                        dietaryFilter === 'veg'
-                          ? 'border-[#1BA672] bg-[#ECFDF5]'
-                          : 'border-[#E5E7EB] bg-white'
-                      }`}
-                    >
-                      <VegNonVegIndicator isVegetarian size="sm" />
-                      <Text
-                        className={`text-xs font-bold ${
-                          dietaryFilter === 'veg' ? 'text-[#1BA672]' : 'text-[#374151]'
-                        }`}
-                      >
-                        Pure Veg
-                      </Text>
-                    </PressableFeedback>
-
-                    <PressableFeedback
-                      onPress={() => setRatings4PlusOnly((prev) => !prev)}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: ratings4PlusOnly }}
-                      className={`flex-row items-center gap-1.5 rounded-full border px-3.5 py-1.5 ${
-                        ratings4PlusOnly
-                          ? 'border-[#1BA672] bg-[#ECFDF5]'
-                          : 'border-[#E5E7EB] bg-white'
-                      }`}
-                    >
-                      <HugeiconsIcon
-                        icon={StarIcon}
-                        size={12}
-                        color={ratings4PlusOnly ? '#1BA672' : '#686B78'}
-                      />
-                      <Text
-                        className={`text-xs font-bold ${
-                          ratings4PlusOnly ? 'text-[#1BA672]' : 'text-[#374151]'
-                        }`}
-                      >
-                        Ratings 4.0+
-                      </Text>
-                    </PressableFeedback>
-
-                    <PressableFeedback
-                      onPress={() => setBestsellersOnly((prev) => !prev)}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: bestsellersOnly }}
-                      className={`flex-row items-center gap-1.5 rounded-full border px-3.5 py-1.5 ${
-                        bestsellersOnly
-                          ? 'border-[#E46D47] bg-[#FFF3EC]'
-                          : 'border-[#E5E7EB] bg-white'
-                      }`}
-                    >
-                      <Text
-                        className={`text-xs font-bold ${
-                          bestsellersOnly ? 'text-[#E46D47]' : 'text-[#374151]'
-                        }`}
-                      >
-                        Bestseller
-                      </Text>
-                    </PressableFeedback>
-                  </View>
-                </ScrollView>
-
+              <View className="gap-2">
+                {/* 1. Categories row: All, ... */}
                 {sectionTabs.length > 1 ? (
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                    <View className="flex-row gap-5 border-b border-[#ECEEF2] px-1">
-                      {sectionTabs.map((tab) => {
-                        const active = selectedSection === tab;
-                        return (
-                          <PressableFeedback
-                            key={tab}
-                            onPress={() => setSelectedSection(tab)}
-                            accessibilityRole="button"
-                            className={`border-b-2 pb-2.5 ${
-                              active ? 'border-[#1BA672]' : 'border-transparent'
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    className="-mx-4"
+                    contentContainerClassName="flex-row items-center gap-2 px-4"
+                  >
+                    {sectionTabs.map((tab) => {
+                      const active = selectedSection === tab;
+                      return (
+                        <PressableFeedback
+                          key={tab}
+                          onPress={() => setSelectedSection(tab)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: active }}
+                          className={`rounded-full px-3.5 py-1.5 ${
+                            active ? 'bg-foreground' : 'bg-surface-secondary'
+                          }`}
+                        >
+                          <Text
+                            className={`text-xs font-semibold ${
+                              active ? 'text-background' : 'text-muted'
                             }`}
                           >
-                            <Text
-                              className={`text-[13px] font-bold ${
-                                active ? 'text-[#1BA672]' : 'text-[#686B78]'
-                              }`}
-                            >
-                              {tab}
-                            </Text>
-                          </PressableFeedback>
-                        );
-                      })}
-                    </View>
+                            {tab}
+                          </Text>
+                        </PressableFeedback>
+                      );
+                    })}
                   </ScrollView>
                 ) : null}
+
+                {/* 2. Filter badges row: Veg only, Ratings 4.0+, Bestseller */}
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  className="-mx-4"
+                  contentContainerClassName="flex-row items-center gap-2 px-4"
+                >
+                  <PressableFeedback
+                    onPress={() => setDietaryFilter((prev) => (prev === 'veg' ? 'all' : 'veg'))}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: dietaryFilter === 'veg' }}
+                    className={`shrink-0 self-start flex-row items-center gap-1.5 rounded-full border px-3 py-1.5 ${
+                      dietaryFilter === 'veg'
+                        ? 'border-success bg-success/15'
+                        : 'border-border bg-surface'
+                    }`}
+                  >
+                    <VegNonVegIndicator isVegetarian size="sm" />
+                    <Text
+                      className={`text-xs font-semibold ${
+                        dietaryFilter === 'veg' ? 'text-success' : 'text-foreground'
+                      }`}
+                    >
+                      Veg only
+                    </Text>
+                  </PressableFeedback>
+
+                  <PressableFeedback
+                    onPress={() => setRatings4PlusOnly((prev) => !prev)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: ratings4PlusOnly }}
+                    className={`shrink-0 self-start flex-row items-center gap-1.5 rounded-full border px-3 py-1.5 ${
+                      ratings4PlusOnly
+                        ? 'border-success bg-success/15'
+                        : 'border-border bg-surface'
+                    }`}
+                  >
+                    <HugeiconsIcon
+                      icon={StarIcon}
+                      size={12}
+                      color={ratings4PlusOnly ? success : warning}
+                    />
+                    <Text
+                      className={`text-xs font-semibold ${
+                        ratings4PlusOnly ? 'text-success' : 'text-foreground'
+                      }`}
+                    >
+                      Ratings 4.0+
+                    </Text>
+                  </PressableFeedback>
+
+                  <PressableFeedback
+                    onPress={() => setBestsellersOnly((prev) => !prev)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: bestsellersOnly }}
+                    className={`shrink-0 self-start flex-row items-center gap-1.5 rounded-full border px-3 py-1.5 ${
+                      bestsellersOnly
+                        ? 'border-warning bg-warning/15'
+                        : 'border-border bg-surface'
+                    }`}
+                  >
+                    <HugeiconsIcon
+                      icon={Award01Icon}
+                      size={12}
+                      color={bestsellersOnly ? warning : muted}
+                    />
+                    <Text
+                      className={`text-xs font-semibold ${
+                        bestsellersOnly ? 'text-warning' : 'text-foreground'
+                      }`}
+                    >
+                      Bestseller
+                    </Text>
+                  </PressableFeedback>
+                </ScrollView>
               </View>
             )}
-          </View>
 
-          {!isGroceryMode && !search.trim() && recommendedPairs.length > 0 ? (
+            {/* 3. Search bar */}
+            <SearchBar
+              value={search}
+              onChangeText={setSearch}
+              placeholder={isGroceryMode ? 'Search for products...' : 'Search menu items...'}
+              className="rounded-2xl bg-surface-secondary"
+              inputClassName="bg-surface-secondary text-foreground"
+            />
+          </View>
+          ) : null}
+
+          {channelTab === 'home' && !isGroceryMode && !search.trim() && recommendedPairs.length > 0 ? (
             <View className="mt-1">
-              <View className="h-2 bg-[#F4F5F7]" />
+              <View className="h-2 bg-surface-secondary" />
               <View className="gap-3 px-4 py-4">
                 <View className="flex-row items-center justify-between">
-                  <Text className="text-[17px] font-extrabold text-[#1C1E21]">
+                  <Text className="text-[17px] font-extrabold text-foreground">
                     Recommended ({recommendedItems.length})
                   </Text>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onPress={() => setChannelTab('menu')}
+                    className="min-h-9 rounded-xl px-2"
+                  >
+                    <Button.Label className="text-xs font-semibold text-accent">
+                      See full menu →
+                    </Button.Label>
+                  </Button>
                 </View>
 
                 <View className="gap-3">
@@ -1497,7 +1512,7 @@ export default function StoreDetailScreen() {
             </View>
           ) : null}
 
-          {isGroceryMode && !search.trim() && comboMenuItems.length > 0 ? (
+          {channelTab === 'home' && isGroceryMode && !search.trim() && comboMenuItems.length > 0 ? (
             <View className="gap-2.5">
               <View className="flex-row items-center justify-between">
                 <View>
@@ -1526,11 +1541,26 @@ export default function StoreDetailScreen() {
             </View>
           ) : null}
 
-          {visibleItems.length === 0 ? (
+          {channelTab === 'menu' || (channelTab === 'home' && recommendedPairs.length === 0) ? (
+          visibleItems.length === 0 ? (
             <View className="px-4 py-6">
               <AppEmptyState
                 title="No items found"
-                description="Try clearing a filter or searching another dish."
+                description="No items match your search and filters."
+                action={
+                  <Button
+                    onPress={() => {
+                      setSearch('');
+                      setDietaryFilter('all');
+                      setRatings4PlusOnly(false);
+                      setBestsellersOnly(false);
+                      setSelectedSection('All');
+                      setSelectedCategoryId('all');
+                    }}
+                  >
+                    <Button.Label>Clear filters</Button.Label>
+                  </Button>
+                }
               />
             </View>
           ) : isGroceryMode ? (
@@ -1539,10 +1569,10 @@ export default function StoreDetailScreen() {
             <View>
               {groupedMenuSections.map((group) => (
                 <View key={group.sectionName}>
-                  <View className="h-2 bg-[#F4F5F7]" />
+                  <View className="h-2 bg-surface-secondary" />
                   <View className="px-4 pt-4 pb-2">
                     <View className="mb-1 flex-row items-center justify-between">
-                      <Text className="text-[17px] font-extrabold text-[#1C1E21]">
+                      <Text className="text-[17px] font-extrabold text-foreground">
                         {group.sectionName} ({group.items.length})
                       </Text>
                     </View>
@@ -1568,7 +1598,8 @@ export default function StoreDetailScreen() {
                 </View>
               ))}
             </View>
-          )}
+          )
+          ) : null}
 
           {isGroceryMode ? (
             <View className="gap-3">
@@ -1645,7 +1676,7 @@ export default function StoreDetailScreen() {
       </ScrollView>
 
       {storeItems.length > 0 ? (
-        <View className="absolute right-4 bottom-3 left-4">
+        <View className="absolute right-4 left-4" style={{ bottom: insets.bottom + 12 }}>
           <CartFloatingBar
             itemCount={storeCart?.itemCount ?? 0}
             totalLabel={formatPaiseAsInr(storeCart?.subtotalPaise ?? 0)}

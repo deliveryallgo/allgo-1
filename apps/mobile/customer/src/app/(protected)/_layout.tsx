@@ -93,7 +93,10 @@ export default function ProtectedLayout() {
           options={{ headerShown: true, title: 'All Services' }}
         />
         <Stack.Screen name="stores/index" options={{ headerShown: false }} />
-        <Stack.Screen name="stores/[storeId]" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="stores/[storeId]/index"
+          options={{ headerShown: true, title: '' }}
+        />
         <Stack.Screen
           name="support/index"
           options={{ headerShown: true, title: 'Help & Support' }}
